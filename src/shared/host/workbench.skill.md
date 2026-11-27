@@ -114,21 +114,22 @@
 ## 服务与等待
 
 - 提交时会**自动拉起** ComfyUI，不必先手动启动；也不要 kill 它 —— 它可能正在下载或加载模型，打断会让它卡在自己的下载状态里。
-- 一次出图实测中位 115 秒、最长 336 秒。用 `comfyui_runs` 查状态。**工具提交的运行只有排队位置，没有百分比** —— 精确进度只接在面板那两条路径上。
+- 一次出图实测中位 115 秒、最长 336 秒。用 `comfyui_runs` 查状态（含排队位次与实时采样百分比 `progress`）；对话流里的出图卡片也会自动跟踪单图、批量（`comfyui_run_batch`）与重跑（`comfyui_rerun`）的实时进度与逐张浮现的成图。
 - 中间产物（保存节点的来源还被别的计算节点继续消费）**在有正式产物时**会被丢掉、不进资产库；如果这个工作流一个正式产物都没有，就会退而求其次把中间产物收下来。
 
 ## 进度与潜空间预览
 
-开着 `progressStream`（面板「运行设置」或配置项）时，`comfyui_run` / `comfyui_run_batch` / `comfyui_rerun`
-提交的任务会额外写采样进度，并把**最新一帧潜空间预览**缓存在内存里。想看这张图现在画成什么样：
+`progressStream` **默认开启**（可在面板「运行设置」、配置 `progressStream: false` 或 `COMFYUI_PROGRESS_WS=0` 关闭），面板与 `comfyui_run` / `comfyui_run_batch` / `comfyui_rerun` 均共用同一条 `/ws` 连接（同 `clientId` 复用、并发不互踢），实时写采样百分比并把**最新一帧潜空间预览**缓存在内存里（单帧上限 2 MB、全程零落盘）：
 
 ```text
-GET /comfyui-workbench/api/run-preview?promptId=<promptId>
+GET /comfyui-workbench/api/run-status?promptId=<id>        # 单条状态（含 progress / previewSeq）
+GET /comfyui-workbench/api/run-status?promptIds=a,b,c      # 批量状态（最多 50 条）
+GET /comfyui-workbench/api/run-preview?promptId=<id>       # 最新一帧图片字节（no-store）
 ```
 
-- 回的是**图片字节**（`image/png` 或 `image/jpeg`），不是 JSON —— 直接当 `<img src>` 用；
-- 只保留最新一帧，运行进终态（`done` / `failed`）即清，取不到时回 `200 + {"found": false}`；
-- 没有帧不代表出错：开关没开、模型不支持预览、或还没跑到第一个采样步。
+- `/run-preview` 回的是**图片字节**（`image/png` 或 `image/jpeg`），不是 JSON —— 先看 `/run-status` 带了 `previewSeq` 再拉，避免无帧时把 `found: false` 的 JSON 当图解码；
+- 只保留最新一帧，运行进终态（`done` / `failed` / `unknown`）即清，取不到时回 `200 + {"found": false}`；
+- 没有帧不代表出错：开关被手动关掉、ComfyUI 设了 `--preview-method none`、模型不支持预览、或还没跑到第一个采样步。
 
 ## 交付物怎么出现在对话里
 
@@ -139,12 +140,13 @@ GET /comfyui-workbench/api/run-preview?promptId=<promptId>
   几分钟后 watcher 收图时回合已关闭，写进去没人渲染，所以只走 `followup` 通知 + 出图卡片。
 - 想让它进"本轮交付物"，就用同步等待（`wait: true` 或配置 `runWait: sync`）。
 
-## 升级后先体检
+## 升级后先体检（与新装排障）
 
 ComfyUI 更新或装了新节点包之后，`comfyui_workflow { audit: true }` 一次回答"现在还能跑哪几个"：
 缺节点的模板**必然跑不起来**（那套模板就没用了），缺模型的**能提交但会跑偏或报错**（返回里给替代模型建议）。
 
 它依赖 ComfyUI 的节点清单，拿不到时会明说"无法体检"而**不会假装全部健康** —— 看到那句就是服务没连上。
+新装环境遇到服务不通、无模型、产物目录不可写或工作流库为空时，可引导用户在「工作流管理」面板点顶部「环境自检」（`GET /doctor`）定位原因，并在空库态点「一键生成基础模板」（`POST /workflows/bootstrap`）按本机底模直接生成文生图 / 图生图 / 局部重绘模板（已有同名模板一律跳过不覆盖）。
 
 ## 什么时候用哪个
 
