@@ -131,8 +131,13 @@ export function resolveSettings(input: unknown, env: NodeJS.ProcessEnv = process
   const raw = input !== null && typeof input === 'object' ? (input as Record<string, unknown>) : {}
 
   const pick = (key: keyof Settings): unknown => (raw[key] !== undefined ? raw[key] : envSettings[key])
-  /** `COMFYUI_PROGRESS_WS=1|true|yes|on` 打开 WebSocket 进度。 */
-  const envProgress = ['1', 'true', 'yes', 'on'].includes(String(env.COMFYUI_PROGRESS_WS ?? '').trim().toLowerCase())
+  /** `COMFYUI_PROGRESS_WS` 显式开关 WebSocket 进度；未设时默认开启（连不上静默降级）。 */
+  const envProgressRaw = String(env.COMFYUI_PROGRESS_WS ?? '').trim().toLowerCase()
+  const envProgress = ['0', 'false', 'no', 'off'].includes(envProgressRaw)
+    ? false
+    : ['1', 'true', 'yes', 'on'].includes(envProgressRaw)
+      ? true
+      : undefined
 
   const int = (value: unknown, fallback: number, min: number, max: number): number => {
     const n = typeof value === 'number' ? Math.round(value) : Number.parseInt(String(value ?? ''), 10)
@@ -192,7 +197,7 @@ export function resolveSettings(input: unknown, env: NodeJS.ProcessEnv = process
     pollIntervalMs: int(raw.pollIntervalMs, 1_000, 100, 10_000),
     indexMode: oneOf(raw.indexMode, ['auto', 'off'] as const, 'auto'),
     betterSidebarTab: oneOf(raw.betterSidebarTab, ['auto', 'on', 'off'] as const, 'auto'),
-    progressStream: raw.progressStream === true || envProgress === true,
+    progressStream: typeof raw.progressStream === 'boolean' ? raw.progressStream : (envProgress ?? true),
     posesOrigin: (() => {
       const value = str(raw.posesOrigin, DEFAULT_POSES_ORIGIN).replace(/\/+$/, '')
       // 代理只该指向一个 https 图床；配错了回退默认，而不是让配置把出口放开

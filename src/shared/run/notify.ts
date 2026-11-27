@@ -93,6 +93,62 @@ async function syncQueueState(
 }
 
 /**
+ * 订阅一条运行的 `/ws` 进度与潜空间预览帧。
+ *
+ * `watchRun`（对话工具）与 `sweepRun`（面板/无会话通道）共用同一份接线，
+ * 避免再次出现"只接了 sweepRun 却漏掉 watchRun"的分叉。
+ */
+function attachProgress(options: {
+  enabled: boolean
+  client: ComfyClient
+  promptId: string
+  registry?: QueueRegistry | undefined
+  logger?: LoggerLike | undefined
+}): () => void {
+  if (!options.enabled) return () => {}
+
+  const unsubscribe = watchProgress(options.client.baseUrl, options.promptId, tick => {
+    try {
+      const current = options.registry?.get(options.promptId)
+      const patch: Record<string, unknown> = { progress: { value: tick.value, max: tick.max } }
+      // ComfyUI 开始推本任务的采样进度时它一定已经在跑了：不必等到下一次 /queue 轮询
+      if (current?.state === 'queued') {
+        patch.state = 'running'
+        patch.startedAt = current.startedAt ?? Date.now()
+        patch.queuePosition = 0
+      }
+      options.registry?.update(options.promptId, patch)
+    } catch {
+      // 写不进去就算了
+    }
+  }, {
+    clientId: options.client.clientId,
+    onPreview: frame => {
+      try {
+        options.registry?.setPreview?.(options.promptId, frame.mime, frame.bytes)
+      } catch {
+        // 存不进去不影响出图
+      }
+    },
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
+  })
+
+  let stopped = false
+  const stop = (): void => {
+    if (stopped) return
+    stopped = true
+    progressStops.delete(stop)
+    try {
+      unsubscribe()
+    } catch {
+      // 已经断了
+    }
+  }
+  progressStops.add(stop)
+  return stop
+}
+
+/**
  * 后台盯着一次运行，完成时把结果作为插件通知塞回发起它的会话。
  *
  * 这是"对话能不能自己收到结果"的答案：不等用户再问，也不消耗子代理额度 ——
@@ -155,7 +211,10 @@ export function watchRun(options: {
   const maxWaitMs = options.maxWaitMs ?? 30 * 60 * 1000
   const startedAt = Date.now()
 
+  let stopProgress: () => void = () => {}
+
   const stop = (): void => {
+    stopProgress()
     const current = watchers.get(promptId)
     if (current !== undefined) {
       clearInterval(current.timer)
@@ -163,8 +222,15 @@ export function watchRun(options: {
     }
   }
 
-  // 同一个运行只盯一次。
+  // 同一个运行只盯一次。先清场再订阅，避免把自己刚建的连接掐断。
   stop()
+  stopProgress = attachProgress({
+    enabled: options.progressStream === true,
+    client,
+    promptId,
+    registry: options.registry,
+    logger: options.logger,
+  })
 
   /**
    * 并发守卫。
@@ -228,6 +294,7 @@ export function watchRun(options: {
               state: 'unknown',
               finishedAt: Date.now(),
               queuePosition: undefined,
+              progress: undefined,
               error: {
                 code: 'wait_timeout',
                 message: maxWaitMs >= 60_000 ? `等了 ${Math.round(maxWaitMs / 60_000)} 分钟仍未出图。` : `等了 ${Math.round(maxWaitMs / 1000)} 秒仍未出图。`,
@@ -268,6 +335,7 @@ export function watchRun(options: {
           state: 'done',
           finishedAt: Date.now(),
           queuePosition: undefined,
+          progress: undefined,
           artifacts: outcome.artifacts.map(artifact => ({
             path: artifact.path,
             bytes: artifact.bytes,
@@ -318,6 +386,7 @@ export function watchRun(options: {
             // 缺了它一条 failed 记录的"耗时"会一直涨。
             finishedAt: Date.now(),
             queuePosition: undefined,
+            progress: undefined,
             // error 也要落：面板与 comfyui_runs 读的是记录，不是会话通知。
             // 只发通知不写记录 = 留一条无法排查的 unknown。
             error: {
@@ -339,6 +408,7 @@ export function watchRun(options: {
           state: 'failed',
           finishedAt: Date.now(),
           queuePosition: undefined,
+          progress: undefined,
           error: { code, message, ...(kind === undefined ? {} : { kind }) },
         })
         // 日志本身抛错不能挡住通知：logger 是外部注入的，它失败不该让用户收不到消息。
@@ -422,11 +492,7 @@ export function sweepRun(options: {
 
   const stop = (): void => {
     // 进度订阅也要断，否则连接会跟着 watcher 活到进程结束
-    try {
-      stopProgress()
-    } catch {
-      // 已经断了
-    }
+    stopProgress()
     const current = watchers.get(promptId)
     if (current !== undefined) {
       clearInterval(current.timer)
@@ -437,32 +503,13 @@ export function sweepRun(options: {
   stop()
 
   // 清场之后才订阅：拿不到进度不影响出图，只是记录里没有百分比
-  if (options.progressStream === true) {
-    stopProgress = watchProgress(client.baseUrl, promptId, tick => {
-      try {
-        options.registry?.update(promptId, { progress: { value: tick.value, max: tick.max } })
-      } catch {
-        // 写不进去就算了
-      }
-    }, {
-      // 必须复用提交时的 client_id：`progress` 带 sid 发出（`main.py:475`），
-      // 而 sid 是执行开始时由 `extra_data["client_id"]` 赋的（`execution.py:740`）。
-      // 自己另造一个 id 连上去，握手成功、status 能收，但永远收不到本任务的 progress。
-      // 注意同 sid 再连会互踢（`server.py:341-345`），同一 client 只能有一条订阅活着。
-      clientId: client.clientId,
-      // 潜空间预览帧：只留最新一帧在内存里，供 `/run-preview` 直读。
-      // 面板与工具走的是同一条 `watchRun`，这里接一次就全覆盖。
-      onPreview: frame => {
-        try {
-          options.registry?.setPreview?.(promptId, frame.mime, frame.bytes)
-        } catch {
-          // 存不进去不影响出图
-        }
-      },
-      ...(options.logger === undefined ? {} : { logger: options.logger }),
-    })
-    progressStops.add(stopProgress)
-  }
+  stopProgress = attachProgress({
+    enabled: options.progressStream === true,
+    client,
+    promptId,
+    registry: options.registry,
+    logger: options.logger,
+  })
 
   let inflight = false
   let settled = false
@@ -472,7 +519,6 @@ export function sweepRun(options: {
     stop()
     // progress 要清：done 记录还带着 {value:3,max:10} 会让人以为还没跑完
     options.registry?.update(promptId, { ...patch, progress: undefined })
-    progressStops.delete(stopProgress)
   }
 
   const timer = setInterval(() => {

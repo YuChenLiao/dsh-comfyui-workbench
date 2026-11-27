@@ -26,7 +26,7 @@ import { Lightbox } from '../components/panel-gallery/client/Lightbox.js'
 import CSS from '../components/panel-gallery/client/styles.css'
 import { Workbench } from './components/Workbench.js'
 import { ComposerStatusDot, dotKind, statusLabel } from './components/ComposerStatusDot.js'
-import { ToolRunCard, artifactPathsOf, isVideoPath, parseToolResult } from './components/ToolRunCard.js'
+import { ToolRunCard, artifactPathsOf, isVideoPath, parseToolResult, trackedPromptIdsOf } from './components/ToolRunCard.js'
 import { terminalActions } from '../components/panel-terminal/client/buttons.js'
 import { addImageToConversation, addToConversation, findComposerEditor, isVisibleElement, pasteFile, pickComposerEditor } from './conversation.js'
 import { hostLocale, navigateToConversation, navigateToWorkbench } from './host/runtime.js'
@@ -152,6 +152,7 @@ export const __test = {
   dotKind,
   parseToolResult,
   artifactPathsOf,
+  trackedPromptIdsOf,
   isVideoPath,
   mountComposerStatus,
   mountInputDock,

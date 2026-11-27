@@ -61,15 +61,24 @@ test('bytesOfMessage：字符串（JSON 消息）不算二进制', () => {
   assert.notEqual(bytesOfMessage(new ArrayBuffer(4)), null)
 })
 
-test('RunRegistry：只保留最新一帧，进终态即清', () => {
+test('RunRegistry：只保留最新一帧，seq 递增，超限帧拒绝，进终态即清', () => {
   const runs = new RunRegistry()
   runs.submit('p1', 'wf')
 
   runs.setPreview('p1', 'image/png', new Uint8Array([1]))
+  const firstSeq = runs.preview('p1')?.seq
+  assert.equal(typeof firstSeq, 'number', '首次写入应分配 previewSeq')
+
   runs.setPreview('p1', 'image/jpeg', new Uint8Array([2, 3]))
   const latest = runs.preview('p1')
   assert.equal(latest?.mime, 'image/jpeg', '后来的帧覆盖前面的')
   assert.deepEqual([...latest.bytes], [2, 3])
+  assert.ok((latest?.seq ?? 0) > firstSeq, '新帧的 previewSeq 必须递增')
+
+  // 异常超大帧（> 2 MB）与空帧必须被拒绝，不覆盖已有有效帧
+  runs.setPreview('p1', 'image/png', new Uint8Array(0))
+  runs.setPreview('p1', 'image/png', new Uint8Array(2 * 1024 * 1024 + 1))
+  assert.equal(runs.preview('p1')?.seq, latest?.seq, '空帧与超大帧不该覆写正常预览帧')
 
   // 进终态：预览必须消失（否则就是每次出图泄漏几十 KB）
   runs.update('p1', { state: 'done' })
@@ -171,6 +180,142 @@ test('watchProgress：binaryType 必须显式设成 arraybuffer，否则真机�
     stop()
     assert.equal(instances[0].closed, true, '取消函数要关掉连接')
   } finally {
+    globalThis.WebSocket = prev
+  }
+})
+
+test('watchProgress 共享连接：同 clientId 并发多条只建 1 条 WS，按 executing/progress 归属预览帧', async () => {
+  const { watchProgress } = await import('../lib/index.js')
+  const instances = []
+  class FakeWS {
+    constructor(url) {
+      this.url = url
+      this.listeners = new Map()
+      this.binaryType = 'blob'
+      this.closed = false
+      instances.push(this)
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) ?? []
+      list.push(fn)
+      this.listeners.set(type, list)
+    }
+    close() {
+      this.closed = true
+      for (const fn of this.listeners.get('close') ?? []) fn({})
+    }
+    emit(type, event) {
+      for (const fn of this.listeners.get(type) ?? []) fn(event)
+    }
+  }
+
+  const prev = globalThis.WebSocket
+  globalThis.WebSocket = FakeWS
+  try {
+    const ticks1 = []
+    const ticks2 = []
+    const previews1 = []
+    const previews2 = []
+
+    const stop1 = watchProgress('http://127.0.0.1:8188', 'b1', tick => ticks1.push(tick), {
+      clientId: 'shared-client',
+      onPreview: f => previews1.push(f),
+    })
+    const stop2 = watchProgress('http://127.0.0.1:8188', 'b2', tick => ticks2.push(tick), {
+      clientId: 'shared-client',
+      onPreview: f => previews2.push(f),
+    })
+
+    assert.equal(instances.length, 1, '同 clientId 批量并发必须复用同一条 WS，避免 ComfyUI 互踢')
+    const ws = instances[0]
+
+    // b1 开始执行并推送帧
+    ws.emit('message', { data: JSON.stringify({ type: 'executing', data: { node: '3', prompt_id: 'b1' } }) })
+    ws.emit('message', { data: JSON.stringify({ type: 'progress', data: { value: 4, max: 20, prompt_id: 'b1' } }) })
+    ws.emit('message', { data: frame(1, 1, [0xff, 0xd8]).buffer })
+    assert.deepEqual(ticks1, [{ value: 4, max: 20 }])
+    assert.equal(previews1.length, 1)
+    assert.equal(previews2.length, 0, 'b1 执行期间的预览帧不能串到 b2')
+
+    // b1 结束，b2 接手执行：stop1 不应关掉还在服务 b2 的共用 WS
+    stop1()
+    assert.equal(ws.closed, false, '仍有 b2 在订阅时不能关掉共用 WS')
+
+    ws.emit('message', { data: JSON.stringify({ type: 'executing', data: { node: '3', prompt_id: 'b2' } }) })
+    ws.emit('message', { data: JSON.stringify({ type: 'progress', data: { value: 10, max: 20, prompt_id: 'b2' } }) })
+    ws.emit('message', { data: frame(1, 2, [0x89, 0x50]).buffer })
+    assert.deepEqual(ticks2, [{ value: 10, max: 20 }])
+    assert.equal(previews2.length, 1)
+    assert.equal(previews2[0].mime, 'image/png')
+
+    // 最后一条取消，WS 必须关闭
+    stop2()
+    assert.equal(ws.closed, true, '所有订阅者都退出后必须关掉共用 WS')
+  } finally {
+    globalThis.WebSocket = prev
+  }
+})
+
+test('watchRun：对话工具路径开启 progressStream 时真正写入进度与潜空间预览帧', async () => {
+  const { watchRun } = await import('../lib/index.js')
+  const instances = []
+  class FakeWS {
+    constructor(url) {
+      this.url = url
+      this.listeners = new Map()
+      this.binaryType = 'blob'
+      this.closed = false
+      instances.push(this)
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) ?? []
+      list.push(fn)
+      this.listeners.set(type, list)
+    }
+    close() {
+      this.closed = true
+    }
+    emit(type, event) {
+      for (const fn of this.listeners.get(type) ?? []) fn(event)
+    }
+  }
+
+  const prev = globalThis.WebSocket
+  globalThis.WebSocket = FakeWS
+  const runs = new RunRegistry()
+  runs.submit('tool-p1', 'wf')
+  const stop = watchRun({
+    client: {
+      baseUrl: 'http://127.0.0.1:8188',
+      clientId: 'tool-client-1',
+      async queue() { return { running: [], pending: [] } },
+      async history() { return undefined },
+      async view() { return Buffer.alloc(0) },
+    },
+    target: { followup: () => {} },
+    promptId: 'tool-p1',
+    outputDir: '.',
+    intervalMs: 60_000,
+    registry: runs,
+    progressStream: true,
+  })
+  try {
+    assert.equal(instances.length, 1, 'watchRun 必须真的建立 WS 订阅')
+    assert.match(instances[0].url, /clientId=tool-client-1/)
+
+    instances[0].emit('message', {
+      data: JSON.stringify({ type: 'progress', data: { value: 6, max: 20, prompt_id: 'tool-p1' } }),
+    })
+    assert.deepEqual(runs.get('tool-p1')?.progress, { value: 6, max: 20 })
+    assert.equal(runs.get('tool-p1')?.state, 'running', '收到本任务进度应立即从 queued 切到 running')
+
+    instances[0].emit('message', { data: frame(1, 1, [0xff, 0xd8, 0xff]).buffer })
+    const preview = runs.preview('tool-p1')
+    assert.equal(preview?.mime, 'image/jpeg')
+    assert.ok((preview?.seq ?? 0) >= 1)
+  } finally {
+    stop()
+    assert.equal(instances[0]?.closed, true, '停止 watchRun 时要关闭 WS')
     globalThis.WebSocket = prev
   }
 })

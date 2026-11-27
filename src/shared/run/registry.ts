@@ -30,6 +30,8 @@ export interface CachedPreview {
   bytes: Uint8Array
   /** 收到时刻（毫秒）。 */
   at: number
+  /** 单调递增的帧序号：供 `/run-status` 通知前端“已有新帧”，避免空刷与误触发 onError。 */
+  seq: number
 }
 
 /** 进度（P2 接 WebSocket 后会更细；P1 只有排队位）。 */
@@ -79,6 +81,9 @@ export interface RunRecord {
 /** 最多保留多少条。更早的丢弃，避免 runs.json 无限增长。 */
 const MAX_RECORDS = 200
 
+/** 单帧潜空间预览上限（2 MB）：正常 JPEG 几十 KB，超大帧直接丢弃以防异常节点占内存。 */
+export const MAX_PREVIEW_BYTES = 2 * 1024 * 1024
+
 /** 文件名。 */
 const FILE_NAME = 'runs.json'
 
@@ -92,6 +97,8 @@ export class RunRegistry {
   private readonly records = new Map<string, RunRecord>()
   /** 下一个登记序号；从盘上读回时取最大值 +1，重启后仍单调。 */
   private nextSeq = 1
+  /** 下一个预览帧序号（纯内存，每次写入新帧自增）。 */
+  private nextPreviewSeq = 1
   /** 落盘路径；为空则只在内存里。 */
   private readonly filePath: string | undefined
   private writeTimer: NodeJS.Timeout | undefined
@@ -236,7 +243,9 @@ export class RunRegistry {
   setPreview(promptId: string, mime: string, bytes: Uint8Array): void {
     // 没有这条运行记录就别攒垃圾（可能是上一条已结束的迟到帧）。
     if (!this.records.has(promptId)) return
-    this.previews.set(promptId, { mime, bytes, at: Date.now() })
+    // 空帧或超过上限（2 MB）的异常帧直接丢弃，不占内存。
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_PREVIEW_BYTES) return
+    this.previews.set(promptId, { mime, bytes, at: Date.now(), seq: this.nextPreviewSeq++ })
   }
 
   /**

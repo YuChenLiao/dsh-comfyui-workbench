@@ -99,7 +99,7 @@ export interface WorkflowRouteDeps {
      * 可选：`runs` 只在内存里缓存最新一帧，裁剪过的注册表实现可能没有它 ——
      * 缺了就是 `/run-preview` 永远回 `found:false`，不影响其它接口。
      */
-    preview?: (promptId: string) => { mime: string; bytes: Uint8Array } | undefined
+    preview?: (promptId: string) => { mime: string; bytes: Uint8Array; seq?: number } | undefined
   }
   /** 后台 sweep 与进度订阅的日志（不给的话降级与连续失败都留不下痕）。 */
   logger?: LoggerLike | undefined
@@ -209,7 +209,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
         }
         sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '/workflows 只接受 GET（列表）或 POST（批量导出）。' })
       },
-      // 单条运行的状态查询：面板提交完只能弹一句提示，之后看不见进度/结果。
+      // 运行状态查询：支持单条 `?promptId=` 与批量 `?promptIds=a,b,c`。
       // 只读，所以独立成 new path 而不是给 `/run` 加 GET —— 后者是 POST_ONLY，
       // 改它的方法语义会牵到别处（WRITABLE 里也登记过 /run，历史遗留）。
       '/run-status': (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
@@ -217,31 +217,46 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 GET。' })
           return
         }
+        const snapshotOf = (id: string): Record<string, unknown> => {
+          const record = runs.get(id)
+          if (record === undefined) {
+            // 重启后内存里的注册表就空了，但 runs.json 还在 —— 这不是错误，是"查不到"
+            return { found: false, promptId: id }
+          }
+          const preview = runs.preview?.(id)
+          return {
+            found: true,
+            promptId: id,
+            state: record.state,
+            workflowId: record.workflowId,
+            submittedAt: record.submittedAt,
+            ...(record.startedAt === undefined ? {} : { startedAt: record.startedAt }),
+            ...(record.finishedAt === undefined ? {} : { finishedAt: record.finishedAt }),
+            ...(record.queuePosition === undefined ? {} : { queuePosition: record.queuePosition }),
+            ...(record.progress === undefined ? {} : { progress: record.progress }),
+            ...(preview?.seq === undefined ? {} : { previewSeq: preview.seq }),
+            ...(record.error === undefined ? {} : { error: record.error }),
+            ...(record.artifacts === undefined ? {} : { artifacts: record.artifacts }),
+          }
+        }
+
+        const promptIdsRaw = url.searchParams.get('promptIds')
+        if (promptIdsRaw !== null) {
+          const ids = [...new Set(promptIdsRaw.split(',').map(item => item.trim()).filter(Boolean))].slice(0, 50)
+          if (ids.length === 0) {
+            sendJson(res, 400, { ok: false, error: 'bad-request', message: '要给 promptId 或 promptIds。' })
+            return
+          }
+          sendJson(res, 200, { ok: true, runs: ids.map(snapshotOf) })
+          return
+        }
+
         const promptId = url.searchParams.get('promptId') ?? ''
         if (promptId === '') {
           sendJson(res, 400, { ok: false, error: 'bad-request', message: '要给 promptId。' })
           return
         }
-        const record = runs.get(promptId)
-        if (record === undefined) {
-          // 重启后内存里的注册表就空了，但 runs.json 还在 —— 这不是错误，是"查不到"
-          sendJson(res, 200, { ok: true, found: false, promptId })
-          return
-        }
-        sendJson(res, 200, {
-          ok: true,
-          found: true,
-          promptId,
-          state: record.state,
-          workflowId: record.workflowId,
-          submittedAt: record.submittedAt,
-          ...(record.startedAt === undefined ? {} : { startedAt: record.startedAt }),
-          ...(record.finishedAt === undefined ? {} : { finishedAt: record.finishedAt }),
-          ...(record.queuePosition === undefined ? {} : { queuePosition: record.queuePosition }),
-          ...(record.progress === undefined ? {} : { progress: record.progress }),
-          ...(record.error === undefined ? {} : { error: record.error }),
-          ...(record.artifacts === undefined ? {} : { artifacts: record.artifacts }),
-        })
+        sendJson(res, 200, { ok: true, ...snapshotOf(promptId) })
       },
       // 环境自检：把"点了没反应"的四种原因一次性列清。
       // 只读 + `skipEnsure`：它不该顺手把服务拉起来（那会掩盖"服务没起"这个结论）。

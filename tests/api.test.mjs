@@ -574,6 +574,31 @@ test('GET /run-status：查得到刚提交的运行，查不到时 found:false �
     // 非 GET 一律 405
     const post = await fetch(`${app.origin}/comfyui-workbench/api/run-status?promptId=x`, { method: 'POST' })
     assert.equal(post.status, 405)
+
+    // 单条与批量查询：带 previewSeq，且批量一次返回多条
+    const runtime = app.runtime
+    runtime.runs.submit('st-1', 'wf')
+    runtime.runs.submit('st-2', 'wf')
+    runtime.runs.update('st-1', { state: 'running', progress: { value: 5, max: 20 } })
+    runtime.runs.setPreview('st-1', 'image/jpeg', new Uint8Array([0xff, 0xd8]))
+
+    const single = await (await fetch(`${app.origin}/comfyui-workbench/api/run-status?promptId=st-1`)).json()
+    assert.equal(single.ok, true)
+    assert.equal(single.found, true)
+    assert.equal(single.state, 'running')
+    assert.equal(typeof single.previewSeq, 'number', '有预览帧时应返回 previewSeq')
+
+    const batch = await (await fetch(`${app.origin}/comfyui-workbench/api/run-status?promptIds=st-1,st-2,nope`)).json()
+    assert.equal(batch.ok, true)
+    assert.equal(batch.runs.length, 3)
+    assert.equal(batch.runs[0].promptId, 'st-1')
+    assert.equal(batch.runs[0].previewSeq, single.previewSeq)
+    assert.equal(batch.runs[1].promptId, 'st-2')
+    assert.equal('previewSeq' in batch.runs[1], false, '无预览帧时不带 previewSeq')
+    assert.equal(batch.runs[2].found, false)
+
+    // 空 promptIds 400
+    assert.equal((await fetch(`${app.origin}/comfyui-workbench/api/run-status?promptIds=,`)).status, 400)
   } finally {
     await app.close()
   }

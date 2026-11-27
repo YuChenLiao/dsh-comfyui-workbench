@@ -76,7 +76,7 @@ assert.deepEqual(mod.inject, ['slots'])
 assert.equal(typeof mod.apply, 'function')
 assert.ok(mod.__test, '应当导出 __test 便于自检')
 
-const { Gallery, Card, Lightbox, ConfirmRemove, ConfirmBulkRemove, metaLine, planPage, WorkflowRow, ToolRunCard, ComposerStatusDot, parseToolResult, artifactPathsOf, isVideoPath, statusLabel, dotKind } = mod.__test
+const { Gallery, Card, Lightbox, ConfirmRemove, ConfirmBulkRemove, metaLine, planPage, WorkflowRow, ToolRunCard, ComposerStatusDot, parseToolResult, artifactPathsOf, trackedPromptIdsOf, isVideoPath, statusLabel, dotKind } = mod.__test
 const t = key => key
 
 // ── Card：缩略图 + 四个悬浮动作 ──
@@ -569,7 +569,7 @@ assert.match(doneHtml, /<img[^>]+class="ctv-media"/, '图片产物要渲染成 <
 assert.match(doneHtml, /<video[^>]+class="ctv-media"/, '视频产物要渲染成 <video>')
 assert.match(doneHtml, /已完成/)
 
-// result + pending：显示"出图中"，并挂上潜空间预览图的地址
+// result + pending：显示"出图中"；没拿到后端 previewSeq 前不盲挂 <img>，避免首帧 404/JSON 锁死预览
 const pendingHtml = renderToStaticMarkup(React.createElement(ToolRunCard, {
   callId: 'call-pend0001',
   toolName: 'comfyui_run',
@@ -579,7 +579,98 @@ const pendingHtml = renderToStaticMarkup(React.createElement(ToolRunCard, {
   argsRaw: '',
 }))
 assert.match(pendingHtml, /出图中/)
-assert.match(pendingHtml, /run-preview\?promptId=p-123/, '异步运行要挂预览帧地址')
+assert.doesNotMatch(pendingHtml, /<img[^>]+class="ctv-preview"/, '没有 previewSeq 前不该盲挂预览图')
+
+// trackedPromptIdsOf：覆盖单图、批量异步、重跑异步、批量同步完成与部分超时
+assert.deepEqual(trackedPromptIdsOf({ ok: true, pending: true, promptId: 'p1' }), ['p1'])
+assert.deepEqual(trackedPromptIdsOf({ ok: true, promptId: 'p1', artifacts: ['a.png'] }), [])
+assert.deepEqual(
+  trackedPromptIdsOf({
+    ok: true,
+    submitted: 3,
+    failed: 0,
+    promptIds: ['b1', 'b2', 'b3'],
+    results: [
+      { index: 0, ok: true, promptId: 'b1' },
+      { index: 1, ok: true, promptId: 'b2' },
+      { index: 2, ok: true, promptId: 'b3' },
+    ],
+  }),
+  ['b1', 'b2', 'b3'],
+  'comfyui_run_batch 异步结果必须识别为待跟踪任务',
+)
+assert.deepEqual(
+  trackedPromptIdsOf({ ok: true, count: 2, promptIds: ['r1', 'r2'], seeds: [1, 2] }),
+  ['r1', 'r2'],
+  'comfyui_rerun 异步结果必须识别为待跟踪任务',
+)
+assert.deepEqual(
+  trackedPromptIdsOf({
+    ok: true,
+    results: [
+      { index: 0, ok: true, promptId: 'b1', artifacts: ['D:/out/1.png'] },
+      { index: 1, ok: true, promptId: 'b2', pending: true },
+    ],
+  }),
+  ['b2'],
+  '同步批量部分超时只跟踪未完成项',
+)
+
+// comfyui_run_batch 异步提交：绝不能直接显示"已完成"
+const batchPendingHtml = renderToStaticMarkup(React.createElement(ToolRunCard, {
+  callId: 'call-batch01',
+  toolName: 'comfyui_run_batch',
+  phase: 'result',
+  text: JSON.stringify({
+    ok: true,
+    submitted: 3,
+    failed: 0,
+    promptIds: ['b1', 'b2', 'b3'],
+    results: [
+      { index: 0, ok: true, promptId: 'b1' },
+      { index: 1, ok: true, promptId: 'b2' },
+      { index: 2, ok: true, promptId: 'b3' },
+    ],
+  }),
+  isError: false,
+  argsRaw: '',
+}))
+assert.match(batchPendingHtml, /出图中 0\/3/)
+assert.doesNotMatch(batchPendingHtml, /已完成/, '批量异步提交瞬间绝不能显示已完成')
+
+// comfyui_rerun 异步提交：同样不能直接显示"已完成"
+const rerunPendingHtml = renderToStaticMarkup(React.createElement(ToolRunCard, {
+  callId: 'call-rerun01',
+  toolName: 'comfyui_rerun',
+  phase: 'result',
+  text: JSON.stringify({ ok: true, count: 2, promptIds: ['r1', 'r2'], seeds: [1, 2] }),
+  isError: false,
+  argsRaw: '',
+}))
+assert.match(rerunPendingHtml, /出图中 0\/2/)
+assert.doesNotMatch(rerunPendingHtml, /已完成/, '重跑异步提交瞬间绝不能显示已完成')
+
+// 批量同步完成：产物在 results[].artifacts 里，要全部提取渲染
+const batchDoneHtml = renderToStaticMarkup(React.createElement(ToolRunCard, {
+  callId: 'call-batch02',
+  toolName: 'comfyui_run_batch',
+  phase: 'result',
+  text: JSON.stringify({
+    ok: true,
+    submitted: 2,
+    failed: 0,
+    promptIds: ['b1', 'b2'],
+    results: [
+      { index: 0, ok: true, promptId: 'b1', artifacts: ['D:/out/1.png'] },
+      { index: 1, ok: true, promptId: 'b2', artifacts: ['D:/out/2.png'] },
+    ],
+  }),
+  isError: false,
+  argsRaw: '',
+}))
+assert.match(batchDoneHtml, /已完成 2\/2/)
+assert.match(batchDoneHtml, /1\.png/)
+assert.match(batchDoneHtml, /2\.png/)
 
 // 失败：错误文案要出现，不能只显示一个状态标签
 const failHtml = renderToStaticMarkup(React.createElement(ToolRunCard, {
