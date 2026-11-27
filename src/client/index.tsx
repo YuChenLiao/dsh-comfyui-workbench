@@ -28,6 +28,7 @@ import { Workbench } from './components/Workbench.js'
 import { ComposerStatusDot, dotKind, statusLabel } from './components/ComposerStatusDot.js'
 import { ToolRunCard, artifactPathsOf, isVideoPath, parseToolResult, trackedPromptIdsOf } from './components/ToolRunCard.js'
 import { terminalActions } from '../components/panel-terminal/client/buttons.js'
+import { copyPrompt } from './actions.js'
 import { addImageToConversation, addToConversation, findComposerEditor, isVisibleElement, pasteFile, pickComposerEditor } from './conversation.js'
 import { hostLocale, navigateToConversation, navigateToWorkbench } from './host/runtime.js'
 import { composerStatusPropsFrom, inputDockPropsFrom, toolViewPropsFrom } from './host/props.js'
@@ -126,6 +127,7 @@ export const __test = {
   planPage,
   shouldLoadMore,
   shouldAutoFill,
+  copyPrompt,
   addToConversation,
   addImageToConversation,
   pasteFile,
