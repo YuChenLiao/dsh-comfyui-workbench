@@ -53,7 +53,19 @@ test('随包 data/atlas/pack.json 完整版：7389 词条、9 领域、简介与
   assert.equal(m.count, 7389)
   assert.equal(m.collectionCount, 246)
   assert.equal(m.facets.length, 9, '应当有 9 大领域')
-  assert.ok(m.adultCount > 1000 && m.safeCount > 4000)
+  // 只有明确的贴身/泳装/情趣/湿身 6 个类别标 adult（182 条）；绝不能把上游的 age_context/adult_only 误标成成人向
+  assert.equal(m.adultCount, 182)
+  assert.equal(m.safeCount, 7389 - 182)
+
+  // 回归断言：正常体态动作与日常穿搭（上游带 adult_only=true 声明成年人年龄）绝不能被标为成人向
+  const normalSuit = pack.get('DG001')
+  assert.ok(normalSuit !== undefined)
+  assert.notEqual(normalSuit.adult, true, '女扮男装西装不应标为成人向')
+  const normalBodyPoses = pack.search({ category: '身体与动作', subcategory: '体态与动作', limit: 100 })
+  assert.ok(normalBodyPoses.total > 0)
+  assert.equal(normalBodyPoses.items.some(it => it.adult === true), false, '正常体态与动作不应被标为成人向')
+  const intimate = pack.get('IN001')
+  assert.equal(intimate?.adult, true, '情趣主题装扮应保留成人向标记供「只看常规」过滤')
 
   // 检索 art_comics（用户贴的分区）
   const hit = pack.get('XG002')

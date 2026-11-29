@@ -28,6 +28,22 @@ const PAGES_ORIGIN = 'https://gladosai.github.io/female-appearance-atlas'
 /** 与 `src/components/panel-materials/server/atlas-pack.ts` 必须逐字一致（受 tests/arch.mjs 守卫）。 */
 const SAFE_PATH = /^images\/[A-Za-z0-9._-]+\.webp$/
 
+/**
+ * 贴身 / 泳装 / 情趣 / 湿身类别白名单（与衣装库「只看常规」防社死口径对齐）。
+ *
+ * 注意：**绝不能直接拿上游的 `adult_only` 当成人向/NSFW 标记**！
+ * 上游 `adult_only: true`（2164 条）表示的是「仅限成年角色、禁止未成年年龄语境」（连西装、
+ * 耳机、正常体态动作、85 岁高龄日常穿搭都标了它），不是内容露骨/敏感标记。
+ */
+const MATURE_CATEGORIES = new Set([
+  'intimate_costumes', // 情趣主题装扮 (64)
+  'swimwear', // 泳装与海滩服装 (38)
+  'underwear', // 内衣与贴身内搭 (32)
+  'runway_lingerie', // 维密风格秀场装扮 (16)
+  'towel_wraps', // 浴巾裹身 (16)
+  'wet_outfits', // 湿水衣物与内搭 (16)
+])
+
 /** 将 9 大领域 + 类别映射到统一 MaterialRole。 */
 function roleOf(domain, category) {
   if (domain === 'art_styles') return 'style'
@@ -206,7 +222,7 @@ async function runImport() {
       taxonomy: [meta.domainName, categoryName],
       tags,
       ...(typeof raw.en === 'string' && raw.en.trim() !== '' ? { prompt: raw.en.trim() } : {}),
-      ...(raw.adult_only === true ? { adult: true } : {}),
+      ...(MATURE_CATEGORIES.has(raw.category || '') ? { adult: true } : {}),
       media,
       ...(Object.keys(extra).length > 0 ? { extra } : {}),
     })
