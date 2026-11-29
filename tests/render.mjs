@@ -394,9 +394,12 @@ assert.match(shell, /role="tablist"/, '应当有页签条')
 // 测试里的 t 是 identity，所以断言的是文案键而不是中文（文案本身在 i18n-data 里）
 assert.match(shell, />tabAssets</, '应当有资产库页签')
 assert.match(shell, />tabWorkflowAdmin</, '应当有工作流管理页签')
+assert.match(shell, />tabMaterials</, '应当有统一素材库页签')
 assert.match(shell, />tabTags</, '应当有标签库页签')
-assert.match(shell, />tabPoses</, '应当有姿势库页签')
-assert.match(shell, />tabCostumes</, '应当有衣装库页签')
+assert.match(shell, />tabTerminal</, '应当有终端页签')
+assert.doesNotMatch(shell, />tabPoses</, '姿势已收口进统一素材库，不再占独立顶层页签')
+assert.doesNotMatch(shell, />tabCostumes</, '衣装已收口进统一素材库，不再占独立顶层页签')
+assert.doesNotMatch(shell, />tabCharacters</, '角色已收口进统一素材库，不再占独立顶层页签')
 assert.match(shell, /class="cfa-root"/, '默认停在资产库')
 
 // 内联样式必须真的注入了 —— **每一个** `<style>` 都要非空。
@@ -418,8 +421,8 @@ const shellStyle = styleBlocks[0]
 for (const [label, marker] of [
   ['外壳', '.cwb-root'],
   ['标签库', '.ctg-root'],
-  ['姿势库', '.cps-root'],
-  ['衣装库', '.cct-root'],
+  ['统一素材库', '.cma-root'],
+  ['素材弹层', '.cma-modal'],
 ]) {
   assert.ok(shellStyle.includes(marker), `外壳注入的样式里缺 ${label}的 ${marker}`)
 }
@@ -435,29 +438,112 @@ assert.match(tags, /ctg-chip/, '该有大类筛选按钮')
 assert.match(tags, /tagsEmpty/, '没有数据时给提示而不是一片空白')
 assert.match(tags, /class="ctg-sync"/, '该有「更新标签」按钮（断言类名，别被 title 里的文案键满足）')
 
-// 姿势库面板：SSR 不跑 useEffect，首帧要有根节点与筛选器，不能是空白
-const { PosesPanel, POSES_CSS } = mod.__test
-assert.ok(PosesPanel !== undefined, '应当导出 PosesPanel（姿势库面板）')
-assert.match(POSES_CSS, /\.cps-root/, 'POSES_CSS 该有根类')
-const poses = renderToStaticMarkup(React.createElement(PosesPanel, { t, visible: true, goToConversation() {} }))
-assert.match(poses, /cps-root/, '该渲染出面板根节点')
-assert.match(poses, /cps-title/, '该有标题')
-assert.match(poses, /cps-search/, '该有搜索与筛选条')
+// 统一素材库面板与卡片/详情/个人编辑器：SSR 首帧完整
+const { MaterialsPanel, MaterialCard, MaterialDetail, PersonalEditor, cropViewportStyle, MATERIALS_CSS } = mod.__test
+assert.ok(MaterialsPanel !== undefined, '应当导出 MaterialsPanel（统一素材库面板）')
+assert.match(MATERIALS_CSS, /\.cma-root/, 'MATERIALS_CSS 该有根类')
+const materialsHtml = renderToStaticMarkup(React.createElement(MaterialsPanel, { t, visible: true, goToConversation() {} }))
+assert.match(materialsHtml, /cma-root/, '该渲染出素材库根节点')
+assert.match(materialsHtml, /cma-bar/, '该有吸顶筛选条')
+assert.match(materialsHtml, /materialsOnlySafe/, '该有「只看常规」开关')
+assert.match(materialsHtml, /materialsAllPacks/, '该有「全部」跨库入口')
 
-// 衣装库面板：同样的首帧要求（它比姿势库多一行英文关键词）
-const { CostumesPanel, COSTUMES_CSS } = mod.__test
-assert.ok(CostumesPanel !== undefined, '应当导出 CostumesPanel（衣装库面板）')
-assert.match(COSTUMES_CSS, /\.cct-root/, 'COSTUMES_CSS 该有根类')
-const costumes = renderToStaticMarkup(React.createElement(CostumesPanel, { t, visible: true, goToConversation() {} }))
-assert.match(costumes, /cct-root/, '该渲染出面板根节点')
-assert.match(costumes, /cct-title/, '该有标题')
-assert.match(costumes, /cct-search/, '该有搜索与筛选条')
-assert.match(costumes, /cct-toggle/, '该有「只看常规」开关')
-assert.match(costumes, /costumesLoading|costumesSub/, '首帧要说明状态，不能空白')
-assert.match(costumes, /costumesEmpty/, '没有数据时给提示而不是一片空白')
-assert.match(poses, /cps-toggle/, '该有「只看常规」开关')
-assert.match(poses, /posesLoading|posesSub/, '首帧要说明状态，不能空白')
-assert.match(poses, /posesEmpty/, '没有数据时给提示而不是一片空白')
+// 拼图板图鉴卡（crop 裁切视口）+ 纯提示词卡（0 图）+ 个人编辑器 + 灯箱存为素材按钮
+const cropStyle = cropViewportStyle('/img/sheet.webp', { kind: 'rect', x: 768, y: 0, w: 768, h: 501, sheetW: 1536, sheetH: 1024 })
+assert.match(cropStyle.backgroundSize, /200\.000%/)
+assert.match(cropStyle.backgroundPosition, /100\.000% 0\.000%/)
+
+const atlasCardHtml = renderToStaticMarkup(React.createElement(MaterialCard, {
+  item: {
+    id: 'XG002',
+    packId: 'atlas',
+    packName: '外观图鉴',
+    ref: 'atlas:XG002',
+    role: 'style',
+    name: '欧漫清线画风',
+    en: 'Franco-Belgian clear line comics',
+    taxonomy: ['画风与视觉表现', '各地漫画与动画表现'],
+    tags: ['欧漫', '清线'],
+    prompt: 'Franco-Belgian clear line comics',
+    media: [{ slot: 'main', label: '近景', thumb: 'images/sheet.webp', full: 'images/sheet.webp', crop: { kind: 'grid', col: 1, row: 0, cols: 2, rows: 2 } }],
+  },
+  t,
+  busy: '',
+  showPackBadge: true,
+  onOpen() {},
+  onCopyPrompt() {},
+  onAddToChat() {},
+  onMaterialize() {},
+  onCollect() {},
+}))
+assert.match(atlasCardHtml, /cma-crop-box/, '拼图板素材应渲染 crop 裁切视口')
+assert.match(atlasCardHtml, /materialsCollect/, '外部素材卡片应有收藏到个人库按钮')
+
+const promptOnlyCardHtml = renderToStaticMarkup(React.createElement(MaterialCard, {
+  item: {
+    id: 'p_1',
+    packId: 'personal',
+    packName: '我的素材',
+    ref: 'personal:p_1',
+    role: 'prompt',
+    name: '赛博霓虹配方',
+    taxonomy: ['画风'],
+    tags: ['cyberpunk'],
+    prompt: 'cyberpunk neon lighting, rain reflections',
+    media: [],
+  },
+  t,
+  busy: '',
+  onOpen() {},
+  onCopyPrompt() {},
+  onAddToChat() {},
+  onMaterialize() {},
+  onCollect() {},
+  onEdit() {},
+  onDelete() {},
+}))
+assert.match(promptOnlyCardHtml, /cma-prompt-card/, '0 图素材应渲染纯提示词卡')
+assert.match(promptOnlyCardHtml, /materialsEdit/, '个人素材卡应有编辑按钮')
+
+const editorHtml = renderToStaticMarkup(React.createElement(PersonalEditor, {
+  t,
+  initial: { name: 'OC Alice', role: 'character', fromAssetPath: '/tmp/a.png' },
+  onClose() {},
+  onSaved() {},
+}))
+assert.match(editorHtml, /cma-modal/, '个人素材编辑器应使用 cma-modal 弹层')
+assert.match(editorHtml, /materialsCopyFromGallery/, '从相册进入时应提示将复制原图入库')
+assert.match(lightboxHtml, /saveAsMaterial/, '灯箱图片动作栏应有「存为素材」按钮')
+
+const detailHtml = renderToStaticMarkup(React.createElement(MaterialDetail, {
+  item: {
+    id: 'XG001',
+    packId: 'atlas',
+    packName: '外观图鉴',
+    ref: 'atlas:XG001',
+    role: 'style',
+    name: '美式英雄漫画画风',
+    en: 'American superhero comic',
+    description: '粗细变化明显的墨线',
+    taxonomy: ['画风与视觉表现', '各地漫画与动画表现'],
+    tags: ['美漫'],
+    prompt: 'American superhero comic',
+    media: [
+      { slot: 'main', label: '近景', thumb: 'images/a.webp', full: 'images/a.webp', crop: { kind: 'grid', col: 0, row: 0, cols: 2, rows: 2 } },
+      { slot: 'fullbody', label: '全身示意', thumb: 'images/b.webp', full: 'images/b.webp', crop: { kind: 'grid', col: 0, row: 0, cols: 2, rows: 2 } },
+    ],
+    extra: { designTip: '媒介、造型和氛围可以交叉组合' },
+  },
+  t,
+  busy: '',
+  onClose() {},
+  onCopyPrompt() {},
+  onAddToChat() {},
+  onMaterialize() {},
+  onCollect() {},
+}))
+assert.match(detailHtml, /materialsViewSheet/, '图鉴详情应支持切换查看整张参考板')
+assert.match(detailHtml, /materialsDesignTip/, '图鉴详情应展示设计要点')
 
 // 空列表：给出导入指引而不是一片空白
 const panel = renderToStaticMarkup(React.createElement(WorkflowAdmin, {

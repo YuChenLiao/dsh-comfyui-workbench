@@ -19,6 +19,7 @@ import { apply as applyTags } from './entries/tags.js'
 import { apply as applyPoses } from './entries/poses.js'
 import { apply as applyCostumes } from './entries/costumes.js'
 import { apply as applyCharacters } from './entries/characters.js'
+import { apply as applyMaterials } from './entries/materials.js'
 import { apply as applyWorkflow } from './entries/workflow.js'
 import type { HostContext } from './shared/host/types.js'
 import { mountHostRoutes, onHostDispose } from './shared/host/adapter.js'
@@ -109,6 +110,7 @@ export function applyAll(ctx: HostContext, config: unknown): Runtime {
   applyPoses(ctx, config)
   applyCostumes(ctx, config)
   applyCharacters(ctx, config)
+  applyMaterials(ctx, config)
   applyGenerate(ctx, config)
   applyEdit(ctx, config)
   // sync-wait 不注册任何东西，但得在这里也走一遍：否则它的 apply 写坏了
@@ -241,5 +243,34 @@ export type { CharacterRecord, CharacterCatalog, CharactersIndex, CharacterStats
 export { createCharacterRoutes } from './components/panel-characters/server/routes.js'
 export { characterTool } from './components/panel-characters/server/tools.js'
 export { poseTool } from './components/panel-poses/server/tools.js'
+export { posesPackAdapter } from './components/panel-poses/server/adapter.js'
+export { costumesPackAdapter } from './components/panel-costumes/server/adapter.js'
+export { charactersPackAdapter } from './components/panel-characters/server/adapter.js'
+export {
+  createMaterialRegistry,
+  createPackIndex,
+  bundledPackPath,
+  resolveCropRect,
+  cropSheetToPng,
+  resetCropperCache,
+  buildZip as buildMaterialZip,
+  readZip as readMaterialZip,
+  parseRef,
+  formatRef,
+  mediaTypeOf,
+} from './shared/materials/index.js'
+export {
+  ATLAS_PACK_ID,
+  ATLAS_PATH,
+  atlasImageOptions,
+  bundledAtlasPackPath,
+  createAtlasPack,
+} from './components/panel-materials/server/atlas-pack.js'
+export {
+  PERSONAL_PACK_ID,
+  createPersonalMaterialsStore,
+} from './components/panel-materials/server/personal-store.js'
+export { createMaterialsRoutes } from './components/panel-materials/server/routes.js'
+export { materialTool } from './components/panel-materials/server/tools.js'
 export type { SyncJob, SyncJobState } from './components/panel-tags/server/sync-job.js'
 export { acquire, release, componentStateOf, mergedRoutes } from './runtime.js'

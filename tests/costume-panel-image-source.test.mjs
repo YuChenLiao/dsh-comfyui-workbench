@@ -1,9 +1,10 @@
 /**
- * 衣装面板的两个易错点，都是"看起来接好了、实际没生效"：
+ * 统一素材库面板与旧衣装 API 的关键防回归守卫：
  *
- * 1. **切画风后图没换** —— 列表数据按 source 换了，但图片 URL 没带 source，
- *    服务端回退到写实版同号图。这是第一版真踩过的 bug。
- * 2. **筛选区滚走** —— 大列表翻到下面还想换分类/画风时，得滚回去找。
+ * 1. 旧 `costumeImageUrl` / `fetchCostumeFile` 仍带 `source`（兼容外部调用与老接口）；
+ * 2. 新统一面板取图与落盘一律走完整 `ref`（`${packId}:${id}`），`costumes-real:SPR-0001`
+ *    与 `costumes-anime:SPR-0001` 从根上无法串库；
+ * 3. `.cma-bar` 筛选区吸顶且负偏移与 `.cma-root` 的 padding 严格对得上，防止卡片从边缘透出。
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -11,53 +12,37 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-// 用本文件位置推仓库根：硬编码绝对路径会让别的机器上 clone 后 npm test 必红。
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-test('图片 URL 必须带 source —— 否则切到二次元后图还是写实版的', () => {
+test('旧衣装 API 与新统一素材 API 都必须显式带库标识，杜绝同号串库', () => {
   const api = fs.readFileSync(path.join(ROOT, 'src/client/api.ts'), 'utf8')
 
-  // costumeImageUrl 要有 source 参数并拼进查询串
   assert.match(api, /export function costumeImageUrl\([^)]*source\?: CostumeSource\)/, 'costumeImageUrl 必须接 source')
   assert.match(api, /source === 'anime' \? '&source=anime' : ''/, '要把 source 拼进 URL')
-
-  // fetchCostumeFile 同理
   assert.match(api, /export async function fetchCostumeFile\([^)]*source\?: CostumeSource\)/, 'fetchCostumeFile 必须接 source')
   assert.match(api, /source === 'anime' \? \{ id, size, source: 'anime' \} : \{ id, size \}/, '落盘请求要带 source')
 
-  // 面板里调这两处都必须传 source（漏一个就会出现"部分图没换"）
-  const panel = fs.readFileSync(path.join(ROOT, 'src/components/panel-costumes/client/CostumesPanel.tsx'), 'utf8')
-  const calls = [...panel.matchAll(/costumeImageUrl\(([^)]*)\)|fetchCostumeFile\(([^)]*)\)/g)]
-  assert.ok(calls.length >= 3, `面板里该有三处取图调用，实际 ${calls.length}`)
-  for (const call of calls) {
-    const args = call[1] ?? call[2]
-    assert.match(args, /source/, `这一处漏了 source：${call[0]}`)
-  }
+  assert.match(api, /export function materialImageUrl\(ref: string/, 'materialImageUrl 必须按完整 ref 寻址')
+  assert.match(api, /new URLSearchParams\(\{ ref, size \}\)/, 'materialImageUrl 必须把 ref 写入查询串')
+
+  const panel = fs.readFileSync(path.join(ROOT, 'src/components/panel-materials/client/MaterialsPanel.tsx'), 'utf8')
+  assert.match(panel, /materialImageUrl\(item\.ref,/, 'MaterialsPanel 取图必须传 item.ref')
+  assert.match(panel, /ref: item\.ref,/, 'MaterialsPanel 落盘必须传 item.ref')
 })
 
-test('筛选区吸顶：sticky + 抵消滚动容器的 padding', () => {
-  const css = fs.readFileSync(path.join(ROOT, 'src/components/panel-costumes/client/styles.css'), 'utf8')
-  const rule = /\.cct-search\{([^}]*)\}/.exec(css)
-
-  assert.ok(rule !== null, '找不到 .cct-search 规则')
-  const body = rule[1]
-
-  assert.match(body, /position:sticky/, '筛选区要吸顶')
-  // .cct-root 的 padding 是 14px/20px —— 不抵消的话卡片会从 padding 区透出来
-  assert.match(body, /top:-14px/, 'top 要抵消 .cct-root 的 padding-top')
-  assert.match(body, /margin:0 -20px/, '左右要抵消 .cct-root 的 padding')
-  assert.match(body, /background:var\(--w-bg\)/, '背景必须实色，否则卡片会透出来')
-})
-
-test('.cct-root 的 padding 与吸顶用的负偏移必须对得上', () => {
-  const css = fs.readFileSync(path.join(ROOT, 'src/components/panel-costumes/client/styles.css'), 'utf8')
-  const rootRule = /\.cct-root\{([^}]*)\}/.exec(css)
-  assert.ok(rootRule !== null)
+test('统一素材库筛选区吸顶：sticky + 抵消 .cma-root 的 padding + 实色背景', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'src/components/panel-materials/client/styles.css'), 'utf8')
+  const rootRule = /\.cma-root\{([^}]*)\}/.exec(css)
+  assert.ok(rootRule !== null, '找不到 .cma-root 规则')
   const padding = /padding:(\d+)px (\d+)px/.exec(rootRule[1])
-  assert.ok(padding !== null, '.cct-root 的 padding 形式变了？')
+  assert.ok(padding !== null, '.cma-root 的 padding 形式变了？')
   const [, vertical, horizontal] = padding
 
-  const search = /\.cct-search\{([^}]*)\}/.exec(css)[1]
-  assert.ok(search.includes(`top:-${vertical}px`), `.cct-root 的 padding-top 是 ${vertical}px，吸顶要写 top:-${vertical}px`)
-  assert.ok(search.includes(`margin:0 -${horizontal}px`), `.cct-root 的左右 padding 是 ${horizontal}px，吸顶要抵消它`)
+  const barRule = /\.cma-bar\{([^}]*)\}/.exec(css)
+  assert.ok(barRule !== null, '找不到 .cma-bar 规则')
+  const body = barRule[1]
+  assert.match(body, /position:sticky/, '筛选区要吸顶')
+  assert.ok(body.includes(`top:-${vertical}px`), `.cma-root padding-top=${vertical}px，吸顶必须写 top:-${vertical}px`)
+  assert.ok(body.includes(`margin:0 -${horizontal}px`), `.cma-root 左右 padding=${horizontal}px，吸顶必须抵消`)
+  assert.match(body, /background:var\(--w-bg\)/, '背景必须实色，否则卡片会透出来')
 })

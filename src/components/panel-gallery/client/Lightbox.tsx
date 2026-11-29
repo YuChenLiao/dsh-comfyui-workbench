@@ -140,9 +140,13 @@ export function Lightbox(props: LightboxProps): React.ReactElement {
 
   const act = (kind: ActionKind) => (event: React.MouseEvent): void => {
     event.stopPropagation()
-    // 灯箱已经拉到全文时直接复用，避免点击「复制提示词」再发一次 /meta
-    if (kind === 'copyPrompt' && matchedMeta?.prompt !== undefined && matchedMeta.prompt !== '') {
-      onAction(kind, { ...item, prompt: matchedMeta.prompt, promptClipped: false })
+    // 灯箱已经拉到全文时直接复用，避免点击「复制提示词」或「存为素材」再发一次 /meta
+    if ((kind === 'copyPrompt' || kind === 'saveAsMaterial') && matchedMeta !== null) {
+      onAction(kind, {
+        ...item,
+        ...(matchedMeta.prompt === undefined ? {} : { prompt: matchedMeta.prompt, promptClipped: false }),
+        ...(matchedMeta.negativePrompt === undefined ? {} : { negativePrompt: matchedMeta.negativePrompt, negativePromptClipped: false }),
+      })
       return
     }
     onAction(kind, item)
@@ -254,6 +258,7 @@ export function Lightbox(props: LightboxProps): React.ReactElement {
           <button type="button" className="cfa-btn" onClick={act('copyPrompt')}><Icon name="text" size={14} />{t('copyPrompt')}</button>
           {isImage ? <button type="button" className="cfa-btn" onClick={act('mask')} title={t('maskHint')}><Icon name="image" size={14} />{t('maskEditor')}</button> : null}
           {isImage ? <button type="button" className="cfa-btn" onClick={act('sendToWorkflow')} title={t('sendHint')}><Icon name="workflow" size={14} />{t('sendToWorkflow')}</button> : null}
+          {isImage ? <button type="button" className="cfa-btn" onClick={act('saveAsMaterial')}><Icon name="album" size={14} />{t('saveAsMaterial')}</button> : null}
           <button type="button" className="cfa-btn" onClick={act('exportWorkflow')}><Icon name="download" size={14} />{t('exportWorkflow')}</button>
           {/* 只有 PNG 里才可能有工作流文本块：jpg/webp 上点一下会白下载整张再吃 400 */}
           {/\.png$/i.test(item.name)

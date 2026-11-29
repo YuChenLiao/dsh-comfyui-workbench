@@ -34,9 +34,7 @@ function sources(dir) {
 const STYLE_FILES = [
   path.join(root, 'src', 'components', 'panel-gallery', 'client', 'styles.css'),
   path.join(root, 'src', 'components', 'panel-tags', 'client', 'styles.css'),
-  path.join(root, 'src', 'components', 'panel-poses', 'client', 'styles.css'),
-  path.join(root, 'src', 'components', 'panel-costumes', 'client', 'styles.css'),
-  path.join(root, 'src', 'components', 'panel-characters', 'client', 'styles.css'),
+  path.join(root, 'src', 'components', 'panel-materials', 'client', 'styles.css'),
   path.join(root, 'src', 'components', 'panel-terminal', 'client', 'styles.css'),
   path.join(clientDir, 'styles.css'),
   // 对话流里的出图卡片（`tool.call.toolview`）与输入框状态点，样式与组件同目录
@@ -49,7 +47,7 @@ const STYLE_FILES = [
  * 也不进 used —— 检查看起来全绿，实际那个面板完全没被校验（终端面板漏了整整一轮，
  * 直到样式迁移时才被发现：加了它的 .css 却没加 `cwt`，校验是空转的）。
  */
-const PREFIXES = 'cwb|cwf|cfa|cwa|ctg|cps|cct|cwt|ctv|cst|cch|cmf|csf|csm|cpm'
+const PREFIXES = 'cwb|cwf|cfa|cwa|ctg|cma|cwt|ctv|cst|cmf|csf|csm|cpm'
 
 /** 样式表里定义过的类名。 */
 const defined = new Set()
@@ -58,10 +56,11 @@ for (const file of STYLE_FILES) {
   for (const match of text.matchAll(new RegExp(`\\.((?:${PREFIXES})-[a-z0-9-]+)`, 'g'))) defined.add(match[1])
 }
 
-/** 组件源码里引用过的类名（含模板字符串里的静态片段）。 */
+/** 组件源码里引用过的类名（只扫客户端 UI 文件，避免把服务端 schema 标识如 `cwb-material-pack/v1` 误判成 CSS 类名）。 */
 const used = new Map()
 for (const file of sources(srcDir)) {
-  // 只扫源码（.ts/.tsx）；样式表在 STYLE_FILES 里，本来就不在这个集合中
+  const rel = path.relative(root, file).split(path.sep).join('/')
+  if (!rel.startsWith('src/client/') && !rel.includes('/client/')) continue
   const text = fs.readFileSync(file, 'utf8')
   for (const match of text.matchAll(new RegExp(`\\b((?:${PREFIXES})-[a-z0-9-]+)`, 'g'))) {
     const name = match[1]
@@ -91,20 +90,26 @@ console.log(`classes: 全部通过（${used.size} 个类名都有定义${unused.
  */
 const galleryStyles = path.join(root, 'src', 'components', 'panel-gallery', 'client', 'styles.css')
 const galleryCss = fs.readFileSync(galleryStyles, 'utf8')
-const zIndexOf = selector => {
-  const match = new RegExp(`${selector.replace('.', '\\.')}[^{]*\\{[^}]*z-index:\\s*(\\d+)`).exec(galleryCss)
+const materialsCss = fs.readFileSync(path.join(root, 'src', 'components', 'panel-materials', 'client', 'styles.css'), 'utf8')
+const zIndexOf = (css, selector) => {
+  const match = new RegExp(`${selector.replace('.', '\\.')}[^{]*\\{[^}]*z-index:\\s*(\\d+)`).exec(css)
   return match === null ? NaN : Number(match[1])
 }
-const lightboxZ = zIndexOf('.cfa-lb')
+const lightboxZ = zIndexOf(galleryCss, '.cfa-lb')
 assert.ok(Number.isFinite(lightboxZ), '找不到 .cfa-lb 的 z-index —— 这条检查本身需要跟着改')
 for (const selector of ['.cmf-root', '.csf-root', '.csm-root', '.cpm-root']) {
-  const z = zIndexOf(selector)
+  const z = zIndexOf(galleryCss, selector)
   assert.ok(
     Number.isFinite(z) && z > lightboxZ,
     `${selector} 的 z-index（${z}）必须高于灯箱 ${lightboxZ}：入口在灯箱里，盖住就等于功能不可用`,
   )
 }
-console.log(`层级: 弹层 ${zIndexOf('.cmf-root')} / ${zIndexOf('.csf-root')} > 灯箱 ${lightboxZ}`)
+const materialsModalZ = zIndexOf(materialsCss, '.cma-modal')
+assert.ok(
+  Number.isFinite(materialsModalZ) && materialsModalZ > lightboxZ,
+  `.cma-modal 的 z-index（${materialsModalZ}）必须高于灯箱 ${lightboxZ}：灯箱「存为素材」弹层不能被盖住`,
+)
+console.log(`层级: 弹层 ${zIndexOf(galleryCss, '.cmf-root')} / ${zIndexOf(galleryCss, '.csf-root')} / ${materialsModalZ} > 灯箱 ${lightboxZ}`)
 
 /**
  * 滚动区里的组不能被 flex 压扁。

@@ -78,7 +78,7 @@ export function createDispatch(ctx: HostContext): (req: IncomingMessage, res: Se
       const selfManaged = sub === '/workflows' || sub.startsWith('/workflows/')
         || sub === '/terminal' || sub === '/config'
         || sub.startsWith('/tags/') || sub.startsWith('/poses/') || sub.startsWith('/costumes/')
-        || sub.startsWith('/characters/')
+        || sub.startsWith('/characters/') || sub.startsWith('/materials/')
       const writable = WRITABLE.has(sub)
       const methodOk = POST_ONLY.has(sub)
         ? req.method === 'POST'

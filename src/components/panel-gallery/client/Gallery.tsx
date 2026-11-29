@@ -20,6 +20,7 @@ import { Card } from './Card.js'
 import { ConfirmBulkRemove, ConfirmRemove } from './Confirm.js'
 import { Lightbox } from './Lightbox.js'
 import { Toolbar } from './Toolbar.js'
+import { PersonalEditor } from '../../panel-materials/client/PersonalEditor.js'
 
 export interface GalleryProps {
   t: Translate
@@ -66,6 +67,8 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
   const [maskTarget, setMaskTarget] = useState<GalleryItem | null>(null)
   /** 「送入其他吃图工作流」的目标图。 */
   const [sendTarget, setSendTarget] = useState<GalleryItem | null>(null)
+  /** 「存为个人素材」的目标图（相册 Lightbox 一键复制入库）。 */
+  const [materialTarget, setMaterialTarget] = useState<GalleryItem | null>(null)
   /** 回收站弹层。 */
   const [trashOpen, setTrashOpen] = useState(false)
   /** 双图对比：恰好选中两张时打开。 */
@@ -247,6 +250,10 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
       return
     }
     // 作为输入出图：其余参数照旧、换图 + 换新 seed（服务端读 sidecar，不需要选工作流）
+    if (kind === 'saveAsMaterial') {
+      setMaterialTarget(item)
+      return
+    }
     if (kind === 'useAsInput') {
       const key = `useAsInput:${item.path}`
       if (busy === key) return
@@ -602,6 +609,25 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
             // 盯住这次运行：相册本身不轮询，不盯的话用户只会看到 2.8 秒的 toast，
             // 然后什么都没有，直到手动切页签（`rerunAsInput` 早就为此加过同一段）
             if (promptId !== undefined) setWatching(promptId)
+          }}
+        />
+      ) : null}
+      {materialTarget !== null ? (
+        <PersonalEditor
+          t={t}
+          initial={{
+            name: materialTarget.name.replace(/\.[^.]+$/, ''),
+            role: 'character',
+            category: '相册收藏',
+            ...(materialTarget.prompt === undefined ? {} : { prompt: materialTarget.prompt }),
+            ...(materialTarget.negativePrompt === undefined ? {} : { negativePrompt: materialTarget.negativePrompt }),
+            fromAssetPath: materialTarget.path,
+            fromAssetPreviewUrl: fileUrl(materialTarget.path),
+          }}
+          onClose={() => setMaterialTarget(null)}
+          onSaved={saved => {
+            setMaterialTarget(null)
+            setNotice({ kind: 'ok', text: `${t('savedAsMaterial')}${saved.name}` })
           }}
         />
       ) : null}

@@ -722,7 +722,7 @@ test('POST /tags/sync 不能被子方法校验拦成 405（走真实 dispatch）
   }
 })
 
-test('工具注册：13 个工具都带必要字段', async () => {
+test('工具注册：14 个工具都带必要字段', async () => {
   const dirs = tmpDirs()
   const app = await boot({ roots: [dirs.out], outputDir: dirs.out, workflowsDir: dirs.workflows, uploadsDir: dirs.uploads, indexFile: dirs.index })
   try {
@@ -731,6 +731,7 @@ test('工具注册：13 个工具都带必要字段', async () => {
       'comfyui_character',
       'comfyui_compose',
       'comfyui_costume',
+      'comfyui_material',
       'comfyui_node_search',
       'comfyui_pose',
       'comfyui_rerun',
@@ -1680,6 +1681,112 @@ test('issue #7：/items 阈值提高至 4000/2000 且超限时标 *Clipped，cop
       if (prevNavDescriptor !== undefined) Object.defineProperty(globalThis, 'navigator', prevNavDescriptor)
       else delete globalThis.navigator
     }
+  } finally {
+    await app.close()
+  }
+})
+
+test('统一素材中心真入口（boot + fetch）：packs / search / collections / personal CRUD / export & import / fetch', async () => {
+  const dirs = tmpDirs()
+  const personalDir = path.join(dirs.base, 'personal')
+  const assetImg = path.join(dirs.out, 'from-gallery.png')
+  fs.writeFileSync(assetImg, TINY_PNG)
+
+  const app = await boot({
+    roots: [dirs.out],
+    outputDir: dirs.out,
+    workflowsDir: dirs.workflows,
+    uploadsDir: dirs.uploads,
+    personalMaterialsDir: personalDir,
+  })
+  const base = `${app.origin}/comfyui-workbench`
+
+  try {
+    // 1. 列出已注册包：含 personal / atlas / costumes-real / costumes-anime / poses / characters
+    const packsRes = await (await fetch(`${base}/api/materials/packs`)).json()
+    assert.equal(packsRes.ok, true)
+    const ids = packsRes.packs.map(p => p.id)
+    for (const expected of ['personal', 'atlas', 'costumes-real', 'costumes-anime', 'poses', 'characters']) {
+      assert.ok(ids.includes(expected), `应包含素材包 ${expected}，实际：${ids.join(', ')}`)
+    }
+
+    // 2. 检索外观图鉴与组合卡
+    const searchRes = await (await fetch(`${base}/api/materials/search?pack=atlas&q=${encodeURIComponent('欧漫')}&limit=5`)).json()
+    assert.equal(searchRes.ok, true)
+    assert.ok(searchRes.items.some(it => it.ref === 'atlas:XG002'))
+
+    const colRes = await (await fetch(`${base}/api/materials/collections?pack=atlas&q=${encodeURIComponent('魔女')}&limit=5`)).json()
+    assert.equal(colRes.ok, true)
+    assert.ok(colRes.total >= 1)
+
+    // 3. 个人素材库真写路由：新建（从相册安全复制）→ 读图 → 落盘 → 编辑 → 导出 ZIP → 删除 → 再导入
+    const createRes = await (await fetch(`${base}/api/materials/personal/entries`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'api_oc',
+        name: 'API测试角色',
+        role: 'character',
+        taxonomy: ['OC'],
+        tags: ['测试'],
+        prompt: 'api_oc, 1girl',
+        fromAssetPath: assetImg,
+      }),
+    })).json()
+    assert.equal(createRes.ok, true)
+    assert.equal(createRes.entry.ref, 'personal:api_oc')
+
+    const imgRes = await fetch(`${base}/api/materials/image?ref=${encodeURIComponent('personal:api_oc')}&slot=main&size=full`)
+    assert.equal(imgRes.status, 200)
+    assert.equal(imgRes.headers.get('content-type'), 'image/png')
+
+    const fetchRes = await (await fetch(`${base}/api/materials/fetch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: 'personal:api_oc', slot: 'main' }),
+    })).json()
+    assert.equal(fetchRes.ok, true)
+    assert.ok(fs.existsSync(fetchRes.file))
+
+    // 前端 Canvas 裁切 PNG 直传落盘通道
+    const cropFetch = await (await fetch(`${base}/api/materials/fetch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ref: 'atlas:XG002',
+        slot: 'main',
+        croppedDataUrl: `data:image/png;base64,${TINY_PNG.toString('base64')}`,
+      }),
+    })).json()
+    assert.equal(cropFetch.ok, true)
+    assert.equal(cropFetch.cropped, true)
+    assert.ok(fs.existsSync(cropFetch.file))
+
+    const updateRes = await (await fetch(`${base}/api/materials/personal/entry`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'api_oc', name: 'API测试角色·改' }),
+    })).json()
+    assert.equal(updateRes.ok, true)
+    assert.equal(updateRes.entry.name, 'API测试角色·改')
+
+    const zipRes = await fetch(`${base}/api/materials/personal/export`)
+    assert.equal(zipRes.status, 200)
+    const zipBuf = Buffer.from(await zipRes.arrayBuffer())
+    assert.ok(zipBuf.length > 50)
+
+    const delRes = await (await fetch(`${base}/api/materials/personal/entry?id=api_oc`, { method: 'DELETE' })).json()
+    assert.equal(delRes.ok, true)
+
+    const importRes = await (await fetch(`${base}/api/materials/personal/import?mode=merge`, {
+      method: 'POST',
+      body: zipBuf,
+    })).json()
+    assert.equal(importRes.ok, true)
+    assert.equal(importRes.added, 1)
+
+    // 确认 comfyui_material 工具已注册
+    assert.ok(app.tools.some(tool => tool.name === 'comfyui_material'), '应注册 comfyui_material 工具')
   } finally {
     await app.close()
   }

@@ -64,6 +64,8 @@ export function apply(ctx: HostContext, config: unknown): void {
     assertWritable: rt.assertWritable,
     // 惰性取：姿势库/衣装库的 apply 可能晚于本 entry
     getMaterials: () => rt.materials,
+    getMaterialRegistry: () => rt.materialRegistry,
+    uploadsDir: () => rt.uploadsDir,
     logger: rt.logger,
   }, {
     enabled: TOOL_GROUPS.filter(group => group.component === 'tool.generate').map(group => group.name),

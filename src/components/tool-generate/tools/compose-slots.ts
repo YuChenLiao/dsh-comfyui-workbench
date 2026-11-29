@@ -12,13 +12,14 @@
  */
 
 /** 素材角色。`base` / `mask` 是工作流要的输入图，不是我们库里的素材。 */
-export type MaterialRole = 'character' | 'pose' | 'costume' | 'base' | 'mask'
+export type MaterialRole = 'character' | 'pose' | 'costume' | 'style' | 'base' | 'mask'
 
 /** 角色中文名（写给模型看的说明用）。 */
 export const ROLE_CN: Record<MaterialRole, string> = {
   character: '角色设定参考',
   pose: '姿势参考',
   costume: '服装参考',
+  style: '画风/风格参考',
   base: '待处理的底图',
   mask: '重绘蒙版',
 }
@@ -58,6 +59,7 @@ const ROLE_WORDS: Array<[MaterialRole, string[]]> = [
   ['character', ['角色', '三视图', '立绘', 'character', 'turnaround']],
   ['pose', ['姿势', '姿态', '骨架', 'pose', 'openpose', 'skeleton']],
   ['costume', ['服装', '衣装', '衣服', 'costume', 'cloth', 'outfit', 'dress']],
+  ['style', ['画风', '风格', 'style', 'ipadapter', 'redux', 'reference']],
   ['base', ['原图', '底图', '原照', 'source', 'base', 'photo']],
   ['mask', ['蒙版', '遮罩', 'mask', 'inpaint', '重绘']],
 ]

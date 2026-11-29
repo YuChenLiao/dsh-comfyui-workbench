@@ -15,10 +15,12 @@ import { WorkflowAdmin, WorkflowRow } from '../components/panel-workflow/client/
 import { groupWorkflows, groupsToExpandForAudit, isFiltering, matchesFilter, modelGroupOf, resolveExpanded, TAIL_LABEL } from '../components/panel-workflow/client/grouping.js'
 import { TagsPanel } from '../components/panel-tags/client/TagsPanel.js'
 import TAGS_CSS from '../components/panel-tags/client/styles.css'
-import { PosesPanel } from '../components/panel-poses/client/PosesPanel.js'
-import POSES_CSS from '../components/panel-poses/client/styles.css'
-import { CostumesPanel } from '../components/panel-costumes/client/CostumesPanel.js'
-import COSTUMES_CSS from '../components/panel-costumes/client/styles.css'
+import { MaterialsPanel } from '../components/panel-materials/client/MaterialsPanel.js'
+import { MaterialCard } from '../components/panel-materials/client/MaterialCard.js'
+import { MaterialDetail } from '../components/panel-materials/client/MaterialDetail.js'
+import { PersonalEditor } from '../components/panel-materials/client/PersonalEditor.js'
+import { cropViewportStyle } from '../components/panel-materials/client/crop-canvas.js'
+import MATERIALS_CSS from '../components/panel-materials/client/styles.css'
 import { Card } from '../components/panel-gallery/client/Card.js'
 import { ConfirmBulkRemove, ConfirmRemove } from '../components/panel-gallery/client/Confirm.js'
 import { Gallery } from '../components/panel-gallery/client/Gallery.js'
@@ -119,10 +121,12 @@ export const __test = {
   TagsPanel,
   TAGS_CSS,
   terminalActions,
-  PosesPanel,
-  POSES_CSS,
-  CostumesPanel,
-  COSTUMES_CSS,
+  MaterialsPanel,
+  MaterialCard,
+  MaterialDetail,
+  PersonalEditor,
+  cropViewportStyle,
+  MATERIALS_CSS,
   metaLine,
   planPage,
   shouldLoadMore,
