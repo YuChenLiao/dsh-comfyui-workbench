@@ -27,7 +27,7 @@
 .cwf-status{display:flex;align-items:center;gap:12px;font-size:.85em;color:var(--w-muted);white-space:nowrap}
 .cwf-status .cwf-dot{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-success-primary,#5ba97a);display:inline-block;margin-right:6px}
 .cwf-status .cwf-dot.off{background:var(--w-muted)}
-.cwf-ghost{appearance:none;border:0;background:transparent;color:var(--w-muted);font-size:.9em;cursor:pointer;padding:4px 6px;border-radius:6px}
+.cwf-ghost{appearance:none;border:0;background:transparent;color:var(--w-muted);font-size:.9em;cursor:pointer;padding:4px 6px;border-radius:6px;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .cwf-ghost:hover{background:var(--w-surface);color:var(--w-text)}
 
 .cwf-main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.32fr) minmax(330px,1fr);overflow:hidden}
@@ -145,8 +145,8 @@
 .cwa-note{width:100%;resize:vertical;min-height:46px;border-radius:9px;border:1px solid var(--w-line);background:var(--w-bg);color:var(--w-text);font-size:.86em;line-height:1.55;padding:7px 9px}
 .cwa-note:focus{border-color:var(--w-accent);outline:none}
 .cwa-note::placeholder{color:var(--w-muted)}
-.cwa-actions{display:flex;align-items:center;gap:8px;justify-content:flex-end}
-.cwa-actions label.cwf-ghost{display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin-right:auto}
+.cwa-actions{display:flex;align-items:center;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.cwa-actions label.cwf-ghost{margin-right:auto}
 .cwa-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .cwa-strip-facts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.8em;color:var(--w-muted)}
 /* ── 工作流管理：紧凑控制条、分组折叠、卡片详情 ── */

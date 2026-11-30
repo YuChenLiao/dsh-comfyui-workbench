@@ -883,3 +883,4 @@ assert.match(adminSource, /runBootstrap/, '空态要有一键生成模板入口'
 assert.match(adminSource, /bootstrapWorkflowTemplates/, '生成动作要真的调接口')
 assert.match(adminSource, /startService/, '工作流状态条离线时应能直接拉起 ComfyUI')
 assert.match(adminSource, /cwa-confirm-bar/, '工作流同名覆盖导入应使用内联确认条')
+assert.match(mod.__test.WORKBENCH_CSS, /\.cwf-ghost\{[^}]*display:inline-flex[^}]*align-items:center/, '.cwf-ghost 必须使用 inline-flex 居中对齐，防止内部 block 图标与文字换行')
