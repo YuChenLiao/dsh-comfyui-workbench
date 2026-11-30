@@ -63,7 +63,7 @@ export function ComposerStatusDot(props: ComposerStatusDotProps): React.ReactEle
   const [running, setRunning] = useState(0)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -87,7 +87,19 @@ export function ComposerStatusDot(props: ComposerStatusDotProps): React.ReactEle
 
   useEffect(() => {
     let alive = true
+    let inflight = false
+    const schedule = (): void => {
+      if (!alive) return
+      if (timerRef.current !== null) clearTimeout(timerRef.current)
+      timerRef.current = setTimeout(() => { void pull() }, POLL_MS)
+    }
     const pull = async (): Promise<void> => {
+      if (!alive || inflight) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        schedule()
+        return
+      }
+      inflight = true
       try {
         const res = await fetch('/comfyui-workbench/api/service/stats')
         if (!res.ok) return
@@ -100,13 +112,20 @@ export function ComposerStatusDot(props: ComposerStatusDotProps): React.ReactEle
       } catch {
         // 插件没起 / 接口 404：算离线，不要一直显示"未知"
         if (alive) setFailed(true)
+      } finally {
+        inflight = false
+        schedule()
       }
     }
+    const onVisibility = (): void => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') void pull()
+    }
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
     void pull()
-    timerRef.current = setInterval(() => { void pull() }, POLL_MS)
     return () => {
       alive = false
-      if (timerRef.current !== null) clearInterval(timerRef.current)
+      if (timerRef.current !== null) clearTimeout(timerRef.current)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [])
 
@@ -118,7 +137,7 @@ export function ComposerStatusDot(props: ComposerStatusDotProps): React.ReactEle
   const start = async (): Promise<void> => {
     setBusy(true)
     try {
-      await fetch('/comfyui-workbench/api/terminal?action=start', { method: 'POST' })
+      await fetch('/comfyui-workbench/api/service/start', { method: 'POST' })
     } catch {
       // 拉不起来的原因会从下一轮状态里反映
     } finally {

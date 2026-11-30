@@ -24,11 +24,13 @@ import MATERIALS_CSS from '../components/panel-materials/client/styles.css'
 import { Card } from '../components/panel-gallery/client/Card.js'
 import { ConfirmBulkRemove, ConfirmRemove } from '../components/panel-gallery/client/Confirm.js'
 import { Gallery } from '../components/panel-gallery/client/Gallery.js'
-import { Lightbox } from '../components/panel-gallery/client/Lightbox.js'
+import { isEditableEventTarget, Lightbox } from '../components/panel-gallery/client/Lightbox.js'
+import { TrashModal } from '../components/panel-gallery/client/TrashModal.js'
 import CSS from '../components/panel-gallery/client/styles.css'
 import { Workbench } from './components/Workbench.js'
 import { ComposerStatusDot, dotKind, statusLabel } from './components/ComposerStatusDot.js'
 import { ToolRunCard, artifactPathsOf, isVideoPath, parseToolResult, trackedPromptIdsOf } from './components/ToolRunCard.js'
+import { Terminal } from '../components/panel-terminal/client/Terminal.js'
 import { terminalActions } from '../components/panel-terminal/client/buttons.js'
 import { copyPrompt } from './actions.js'
 import { addImageToConversation, addToConversation, findComposerEditor, isVisibleElement, pasteFile, pickComposerEditor } from './conversation.js'
@@ -113,6 +115,8 @@ export const __test = {
   Gallery,
   Card,
   Lightbox,
+  isEditableEventTarget,
+  TrashModal,
   ConfirmRemove,
   ConfirmBulkRemove,
   Workbench,
@@ -120,6 +124,7 @@ export const __test = {
   WorkflowRow,
   TagsPanel,
   TAGS_CSS,
+  Terminal,
   terminalActions,
   MaterialsPanel,
   MaterialCard,

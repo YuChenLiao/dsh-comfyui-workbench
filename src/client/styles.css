@@ -204,6 +204,8 @@
 .cwa-link{border:0;background:transparent;color:var(--w-accent);font:inherit;font-size:.78em;cursor:pointer;padding:0;text-align:left}
 .cwa-hint{font-size:.78em;color:var(--w-muted);line-height:1.5}
 .cwa-confirm-text{flex:1;text-align:left}
+.cwa-confirm-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 8px;border-radius:8px;border:1px solid var(--w-danger);background:var(--w-bg)}
+.cwa-start-btn{color:var(--w-accent)}
 .cwa-save{flex-shrink:0}
 .cwa-queue{display:flex;flex-direction:column;gap:6px}
 .cwa-settings{display:flex;flex-direction:column;gap:0}

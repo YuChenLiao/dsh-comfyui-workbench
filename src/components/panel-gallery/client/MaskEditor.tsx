@@ -22,6 +22,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { Icon } from '../../../client/icons.js'
 import type { Translate } from '../../../client/i18n.js'
+import { isEditableEventTarget } from './Lightbox.js'
 
 export interface MaskEditorProps {
   /** 底图地址（灯箱里那张图的 `/file` 地址）。 */
@@ -197,6 +198,33 @@ export function MaskEditor({ src, t, onCancel, onDone }: MaskEditorProps): React
     setPainted(true)
   }
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (isEditableEventTarget(event.target)) return
+      if (event.key === 'Escape') {
+        if (!saving) {
+          event.preventDefault()
+          onCancel()
+        }
+        return
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        undo()
+        return
+      }
+      if (event.key === '[') {
+        event.preventDefault()
+        setBrush(previous => Math.max(8, previous - 8))
+      } else if (event.key === ']') {
+        event.preventDefault()
+        setBrush(previous => Math.min(200, previous + 8))
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [saving, onCancel])
+
   const clearMask = (): void => {
     const mask = maskRef.current
     const view = viewRef.current
@@ -243,7 +271,13 @@ export function MaskEditor({ src, t, onCancel, onDone }: MaskEditorProps): React
   }
 
   return (
-    <div className="cmf-root" role="dialog" aria-modal="true" aria-label={t('maskEditorTitle')}>
+    <div
+      className="cmf-root"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('maskEditorTitle')}
+      onClick={event => { if (event.target === event.currentTarget && !saving) onCancel() }}
+    >
       <div className="cmf-panel">
         <header className="cmf-head">
           <div className="cmf-title">{t('maskEditorTitle')}</div>

@@ -36,6 +36,7 @@
 .ctg-badge{border:1px solid var(--w-line);border-radius:5px;padding:0 5px;background:var(--w-bg);color:var(--w-text)}
 .ctg-hot{font-variant-numeric:tabular-nums}
 .ctg-alias{max-width:180px;overflow:hidden;text-overflow:ellipsis}
+.ctg-row-actions{display:flex;align-items:center;gap:6px}
 .ctg-copy{border-radius:7px;border:1px solid var(--w-line);background:var(--w-bg);color:var(--w-text);font-size:.76em;padding:3px 8px;cursor:pointer}
 .ctg-copy:hover{border-color:var(--w-accent)}
 .ctg-empty{font-size:.86em;color:var(--w-muted);padding:18px 0;text-align:center}

@@ -77,6 +77,8 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
   const [facetWorkflow, setFacetWorkflow] = useState('')
   const [facetCheckpoint, setFacetCheckpoint] = useState('')
   const [facetAspect, setFacetAspect] = useState('')
+  /** 累计见过的工作流 id：选中某一个工作流后不丢掉其他可选条目，切 root / includeBare 时清空重收。 */
+  const [seenWorkflows, setSeenWorkflows] = useState<string[]>([])
   const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false)
@@ -98,6 +100,24 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
    */
   const reloadRef = useRef(reload)
   reloadRef.current = reload
+
+  useEffect(() => {
+    setSeenWorkflows([])
+  }, [root, includeBare])
+
+  useEffect(() => {
+    setSeenWorkflows(previous => {
+      const next = new Set(previous)
+      let changed = false
+      for (const row of items) {
+        if (typeof row.workflowId === 'string' && row.workflowId !== '' && !next.has(row.workflowId)) {
+          next.add(row.workflowId)
+          changed = true
+        }
+      }
+      return changed ? [...next].sort() : previous
+    })
+  }, [items])
 
   // NSFW 过滤只作用在渲染层：数据仍全量在内存里，切回去立刻可见，不用重新拉。
   const nsfwFlags = items.map(item => isNsfw({
@@ -523,8 +543,11 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
         facetWorkflow={facetWorkflow}
         facetCheckpoint={facetCheckpoint}
         facetAspect={facetAspect}
-        // 下拉选项只从**已加载**的条目里收：多一次请求去拿全量列表不值得
-        facetWorkflowOptions={[...new Set(items.map(row => row.workflowId).filter((id): id is string => typeof id === 'string' && id !== ''))].sort()}
+        facetWorkflowOptions={
+          facetWorkflow !== '' && !seenWorkflows.includes(facetWorkflow)
+            ? [...seenWorkflows, facetWorkflow].sort()
+            : seenWorkflows
+        }
         onFacetWorkflow={value => setFacetWorkflow(value)}
         onFacetCheckpoint={value => setFacetCheckpoint(value)}
         onFacetAspect={value => setFacetAspect(value)}
@@ -584,6 +607,7 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
           index={activeIndex}
           count={visibleItems.length}
           t={t}
+          shortcutsDisabled={materialTarget !== null || pendingDelete !== null}
           onClose={() => setActivePath(null)}
           onAction={onAction}
           onPrev={() => stepActive(-1)}

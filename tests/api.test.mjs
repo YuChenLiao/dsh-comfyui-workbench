@@ -1051,6 +1051,15 @@ test('写接口真入口：/delete、/delete-many、/assets/rebuild、/free、/s
     const stop = await fetch(`${base}/service/stop`, { method: 'POST' })
     assert.equal(stop.status, 200, '405 就说明 WRITABLE 漏了 /service/stop')
     assert.equal(typeof (await stop.json()).ok, 'boolean')
+
+    // 6) 拉起服务：走真实 api/service/start 入口，POST 放行并立即返回 ok:true + started:true，GET 仍该 405
+    const startPost = await fetch(`${app.origin}/comfyui-workbench/api/service/start`, { method: 'POST' })
+    assert.equal(startPost.status, 200, '405 就说明 POST_ONLY 漏了 /service/start')
+    const startBody = await startPost.json()
+    assert.equal(startBody.ok, true)
+    assert.equal(startBody.started, true)
+    const startGet = await fetch(`${app.origin}/comfyui-workbench/api/service/start`)
+    assert.equal(startGet.status, 405, 'GET /service/start 应当 405')
   } finally {
     await app.close()
   }

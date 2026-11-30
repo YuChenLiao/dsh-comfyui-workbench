@@ -59,12 +59,45 @@ test('GET /tags：按大类筛，且总数与命中数分开给（面板要显�
   assert.equal(none.body.items.length, 0)
 })
 
-test('GET /tags：空查询按热度排（面板一打开不能是空白）', async () => {
+test('GET /tags：空查询按热度排（面板一打开不能是空白），且分类分页保持降序稳定', async () => {
   const routes = createTagsRoutes(createTagsIndex(path.join(os.homedir(), '.dsh-nonexistent')))
   const { body } = await call(routes, '/tags', '/tags?limit=3')
   assert.equal(body.items.length, 3)
   assert.ok(body.items[0].postCount >= body.items[1].postCount, '第一条该是最热的')
+  assert.ok(body.items[1].postCount >= body.items[2].postCount, '前三条严格按热度降序')
   assert.ok(body.total > 90_000, `总数该是四类合计，实际 ${body.total}`)
+
+  const catP1 = await call(routes, '/tags', '/tags?category=clothing&limit=5&offset=0')
+  const catP2 = await call(routes, '/tags', '/tags?category=clothing&limit=5&offset=5')
+  assert.equal(catP1.body.items.length, 5)
+  assert.equal(catP2.body.items.length, 5)
+  assert.ok(catP1.body.items[4].postCount >= catP2.body.items[0].postCount, '分类分页必须保持预排序降序边界')
+
+  // 跨类别 + 非有序输入：初始化必须按热度全局预排，不能受文件顺序或类别加载顺序影响
+  const unsortedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cwf-tags-sort-'))
+  try {
+    fs.mkdirSync(path.join(unsortedDir, 'danbooru'), { recursive: true })
+    fs.writeFileSync(path.join(unsortedDir, 'danbooru', 'characters.jsonl'), `${JSON.stringify({ tag: 'char_mid', kind: 'character', postCount: 50, names: [], updatedAt: '' })}\n`)
+    fs.writeFileSync(path.join(unsortedDir, 'danbooru', 'artists.jsonl'), `${JSON.stringify({ tag: 'art_low', kind: 'artist', postCount: 25, names: [], updatedAt: '' })}\n`)
+    fs.writeFileSync(path.join(unsortedDir, 'danbooru', 'copyrights.jsonl'), `${JSON.stringify({ tag: 'copy_low', kind: 'copyright', postCount: 10, names: [], updatedAt: '' })}\n`)
+    fs.writeFileSync(
+      path.join(unsortedDir, 'danbooru', 'general.jsonl'),
+      [
+        JSON.stringify({ tag: 'gen_low', kind: 'general', postCount: 1, names: [], updatedAt: '' }),
+        JSON.stringify({ tag: 'gen_high', kind: 'general', postCount: 100, names: [], updatedAt: '' }),
+      ].join('\n') + '\n',
+    )
+    const unsortedRoutes = createTagsRoutes(createTagsIndex(unsortedDir))
+    const p1 = await call(unsortedRoutes, '/tags', '/tags?limit=3&offset=0')
+    const p2 = await call(unsortedRoutes, '/tags', '/tags?limit=3&offset=3')
+    assert.deepEqual(
+      [...p1.body.items, ...p2.body.items].map(i => i.tag),
+      ['gen_high', 'char_mid', 'art_low', 'copy_low', 'gen_low'],
+      '即使文件内部乱序且 general 在 character 之后加载，空查询分页也必须全局按 postCount 降序',
+    )
+  } finally {
+    fs.rmSync(unsortedDir, { recursive: true, force: true })
+  }
 })
 
 test('GET /tags/stats：四类计数与数据一致，大类有中文名', async () => {

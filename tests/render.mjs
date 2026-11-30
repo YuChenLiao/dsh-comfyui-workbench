@@ -76,7 +76,7 @@ assert.deepEqual(mod.inject, ['slots'])
 assert.equal(typeof mod.apply, 'function')
 assert.ok(mod.__test, '应当导出 __test 便于自检')
 
-const { Gallery, Card, Lightbox, ConfirmRemove, ConfirmBulkRemove, metaLine, planPage, WorkflowRow, ToolRunCard, ComposerStatusDot, parseToolResult, artifactPathsOf, trackedPromptIdsOf, isVideoPath, statusLabel, dotKind } = mod.__test
+const { Gallery, Card, Lightbox, isEditableEventTarget, TrashModal, ConfirmRemove, ConfirmBulkRemove, metaLine, planPage, WorkflowRow, ToolRunCard, ComposerStatusDot, parseToolResult, artifactPathsOf, trackedPromptIdsOf, isVideoPath, statusLabel, dotKind } = mod.__test
 const t = key => key
 
 // ── Card：缩略图 + 四个悬浮动作 ──
@@ -113,6 +113,7 @@ assert.doesNotMatch(videoHtml, /<img/, '视频卡片不该再用 <img>')
 // 图片语义的动作对视频点了只会报错（createImageBitmap / 图片附件都不收 mp4）
 assert.doesNotMatch(videoHtml, /aria-label="copyImage"/, '视频卡片不该有「复制图片」')
 assert.doesNotMatch(videoHtml, /aria-label="addToChat"/, '视频卡片不该有「送进对话」')
+assert.doesNotMatch(videoHtml, /aria-label="useAsInput"/, '视频卡片不该有「作为输入出图」')
 assert.match(videoHtml, /aria-label="copyPrompt"/, '有 sidecar 时复制提示词仍然可用')
 assert.match(videoHtml, /aria-label="remove"/, '删除永远可用')
 // 图片卡片不受影响
@@ -637,11 +638,52 @@ assert.match(rowOpen, /slotsTitle/, '槽位区要有标题（t 是 identity，�
 assert.match(rowOpen, /night/, '预设名要显示出来')
 assert.match(rowOpen, /sendToChat/, '要有「送进对话」入口')
 
-// ── Lightbox：截断提示词回源 /meta 补全文（issue #7） ──
+// ── Lightbox：截断提示词回源 /meta 补全文（issue #7）与可编辑焦点守卫 ──
 const lightboxSource = fs.readFileSync(path.join(here, '..', 'src/components/panel-gallery/client/Lightbox.tsx'), 'utf8')
 assert.match(lightboxSource, /fetchMeta/, '灯箱在提示词被截断时应回源 /meta 取全文')
 assert.match(lightboxSource, /promptClipped/, '灯箱应按服务端 promptClipped 标记判定，而不是猜末尾省略号')
 assert.match(lightboxSource, /negativePromptClipped/, '灯箱应同步补拉被截断的负向提示词')
+assert.match(lightboxSource, /if\s*\(\s*isEditableEventTarget\(event\.target\)\s*\)\s*return/, '灯箱全局缩放快捷键必须跳过可编辑输入框')
+assert.match(lightboxSource, /shortcutsDisabled/, '灯箱必须支持在上层弹层打开时禁用快捷键')
+assert.equal(isEditableEventTarget({ tagName: 'INPUT' }), true)
+assert.equal(isEditableEventTarget({ tagName: 'textarea' }), true)
+assert.equal(isEditableEventTarget({ tagName: 'SELECT' }), true)
+assert.equal(isEditableEventTarget({ tagName: 'DIV', isContentEditable: true }), true)
+assert.equal(isEditableEventTarget({ tagName: 'DIV', isContentEditable: false }), false)
+assert.equal(isEditableEventTarget(null), false)
+
+// ── 全客户端代码零 window.confirm，且旧面板增强项完整 ──
+{
+  const clientFiles = []
+  const collectClient = dir => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) collectClient(full)
+      else if (/\.(ts|tsx)$/.test(entry.name)) {
+        const rel = path.relative(path.join(here, '..'), full).split(path.sep).join('/')
+        if (rel.startsWith('src/client/') || rel.includes('/client/')) clientFiles.push({ rel, text: fs.readFileSync(full, 'utf8') })
+      }
+    }
+  }
+  collectClient(path.join(here, '..', 'src'))
+  const confirmCalls = clientFiles.filter(f => /\bwindow\.confirm\b/.test(f.text)).map(f => f.rel)
+  assert.deepEqual(confirmCalls, [], `客户端代码应使用内联/内置确认态，禁止残留 window.confirm：${confirmCalls.join(', ')}`)
+}
+
+const trashHtml = renderToStaticMarkup(React.createElement(TrashModal, { t, onClose() {}, onChanged() {} }))
+assert.match(trashHtml, /csm-root/, '回收站应渲染弹窗容器')
+const trashSource = fs.readFileSync(path.join(here, '..', 'src/components/panel-gallery/client/TrashModal.tsx'), 'utf8')
+assert.match(trashSource, /csm-thumb/, '回收站列表应展示缩略图')
+
+const tagsPanelSource = fs.readFileSync(path.join(here, '..', 'src/components/panel-tags/client/TagsPanel.tsx'), 'utf8')
+assert.match(tagsPanelSource, /tagsSendPrompt/, '标签行应提供发进对话按钮')
+assert.match(tagsPanelSource, /fetchTagSync/, '打开标签面板应同步检查后台更新状态')
+
+const { Terminal } = mod.__test
+const termHtml = renderToStaticMarkup(React.createElement(Terminal, { t, visible: true }))
+assert.match(termHtml, /termCopy/, '终端工具栏应提供复制日志按钮')
+const termSource = fs.readFileSync(path.join(here, '..', 'src/components/panel-terminal/client/Terminal.tsx'), 'utf8')
+assert.doesNotMatch(termSource, /setLines\(\[\]\)\s*void pull\(\)/, '终端禁止在 inflight 锁未释放前递归调用 pull()')
 
 // ── ToolRunCard：对话流里的出图卡片 ──
 // 纯函数先钉住：结果文本不是 JSON 时不能抛，产物路径两种形状都要认
@@ -839,3 +881,5 @@ const adminSource = fs.readFileSync(path.join(here, '..', 'src/components/panel-
 assert.match(adminSource, /doctorRun/, '状态条要有环境自检入口')
 assert.match(adminSource, /runBootstrap/, '空态要有一键生成模板入口')
 assert.match(adminSource, /bootstrapWorkflowTemplates/, '生成动作要真的调接口')
+assert.match(adminSource, /startService/, '工作流状态条离线时应能直接拉起 ComfyUI')
+assert.match(adminSource, /cwa-confirm-bar/, '工作流同名覆盖导入应使用内联确认条')

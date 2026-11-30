@@ -10,6 +10,20 @@ function clampZoom(value: number): number {
   return Math.min(8, Math.max(0.2, value))
 }
 
+/** 键盘焦点正在可编辑元素内时，不拦截全局快捷键以免吃掉用户输入。 */
+export function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (target === null || typeof target !== 'object') return false
+  const el = target as { tagName?: unknown; isContentEditable?: unknown; getAttribute?: unknown }
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : ''
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  if (el.isContentEditable === true) return true
+  if (typeof el.getAttribute === 'function') {
+    const ce = (el as { getAttribute: (name: string) => string | null }).getAttribute('contenteditable')
+    if (ce !== null && ce !== 'false') return true
+  }
+  return false
+}
+
 function Kv({ k, v }: { k: string; v: string | number }): React.ReactElement {
   return (
     <>
@@ -24,6 +38,8 @@ export interface LightboxProps {
   index: number
   count: number
   t: Translate
+  /** 上层有弹层（如存为素材/删除确认）时禁用灯箱全局缩放快捷键。 */
+  shortcutsDisabled?: boolean
   onClose: () => void
   onAction: (kind: ActionKind, item: GalleryItem) => void
   onPrev: () => void
@@ -90,9 +106,11 @@ export function Lightbox(props: LightboxProps): React.ReactElement {
     return () => node.removeEventListener('wheel', onWheel)
   }, [item.path])
 
-  // 缩放快捷键只在灯箱打开时生效。
+  // 缩放快捷键只在灯箱打开且未被上层弹层/输入框抢占时生效。
   useEffect(() => {
+    if (props.shortcutsDisabled === true) return undefined
     const onKey = (event: KeyboardEvent): void => {
+      if (isEditableEventTarget(event.target)) return
       if (event.key === '+' || event.key === '=') {
         event.preventDefault()
         setZoom(previous => clampZoom(previous * 1.2))
@@ -107,7 +125,7 @@ export function Lightbox(props: LightboxProps): React.ReactElement {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [])
+  }, [props.shortcutsDisabled])
 
   const resetZoom = (): void => {
     setZoom(1)

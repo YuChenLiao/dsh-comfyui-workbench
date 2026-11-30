@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { copyTextToClipboard } from '../../../client/clipboard.js'
 import type { Translate } from '../../../client/i18n.js'
 import { terminalActions } from './buttons.js'
 import TERMINAL_CSS from './styles.css'
@@ -61,18 +62,34 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
   const [paused, setPaused] = useState(false)
   /** 受管实例是否正在出图（决定关机要不要二次确认）。 */
   const [busy, setBusy] = useState(false)
+  const [confirmStop, setConfirmStop] = useState(false)
+  const [actionBusy, setActionBusy] = useState<'' | 'start' | 'stop' | 'clear'>('')
+  const [actionNote, setActionNote] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
 
   const cursor = useRef(0)
   /** 记住当前缓冲的代号；变了说明插件热重载过。 */
   const epochRef = useRef('')
   /** 有没有请求还在路上。 */
   const inflight = useRef(false)
+  const mountedRef = useRef(true)
   const boxRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  useEffect(() => {
+    if (actionNote === null) return undefined
+    const timer = setTimeout(() => setActionNote(null), 2500)
+    return () => clearTimeout(timer)
+  }, [actionNote])
 
   const pull = useCallback(async (): Promise<void> => {
     // 上一轮还没回来就再发一次，会拿到同一段增量并重复 append（React key 也会重复）。
     if (inflight.current) return
     inflight.current = true
+    let repull = false
     try {
       const res = await fetch(`/comfyui-workbench/api/terminal?since=${cursor.current}`, {
         headers: { Accept: 'application/json' },
@@ -88,13 +105,15 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
         : data.status))
       setBusy(data.busy === true)
       setDropped(data.dropped)
-      // 缓冲被重建（插件热重载）：序号与屏上内容都不再可信，丢掉旧屏全量重拉。
-      // 靠"序号是否连续"判不出来 —— 新缓冲可能已经输出到旧 cursor 之后，看起来完全连续。
-      if (data.epoch !== epochRef.current) {
+      if (epochRef.current === '') {
+        // 首次挂载直接认领当前 epoch，正常消费本次返回的 lines 与 cursor，不再丢弃重拉。
+        epochRef.current = data.epoch
+      } else if (data.epoch !== epochRef.current) {
+        // 运行中缓冲被重建（插件热重载）：丢掉旧屏、重置游标，等 finally 解锁后再重拉。
         epochRef.current = data.epoch
         cursor.current = 0
         setLines([])
-        void pull()
+        repull = true
         return
       }
       if (data.lines.length > 0) {
@@ -110,14 +129,26 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
       // 拉取失败不打断界面：下一轮继续试
     } finally {
       inflight.current = false
+      if (repull && mountedRef.current) void pull()
     }
   }, [])
 
   useEffect(() => {
     if (!visible || paused) return undefined
-    void pull()
-    const timer = setInterval(() => { void pull() }, POLL_MS)
-    return () => { clearInterval(timer) }
+    const tick = (): void => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void pull()
+    }
+    tick()
+    const timer = setInterval(tick, POLL_MS)
+    const onVisibility = (): void => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') tick()
+    }
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearInterval(timer)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [visible, paused, pull])
 
   // 跟着底部走：只在用户没有往上翻时才自动滚
@@ -135,43 +166,86 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
   }
 
   const clear = async (): Promise<void> => {
+    if (actionBusy !== '') return
+    setActionBusy('clear')
     try {
       const res = await fetch('/comfyui-workbench/api/terminal', { method: 'POST' })
       // 必须看状态码：接口被拦（405/404）时不改本地状态，否则界面清空了、
       // 下一轮 since=0 又把整屏拉回来，看起来像灵异现象。
-      if (!res.ok) return
-    } catch {
-      return
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: unknown } | null
+        setActionNote({ kind: 'err', text: typeof body?.message === 'string' ? body.message : `HTTP ${res.status}` })
+        return
+      }
+      setLines([])
+      cursor.current = 0
+      setDropped(0)
+    } catch (error) {
+      setActionNote({ kind: 'err', text: error instanceof Error ? error.message : String(error) })
+    } finally {
+      setActionBusy('')
     }
-    setLines([])
-    cursor.current = 0
-    setDropped(0)
   }
 
   const start = async (): Promise<void> => {
+    if (actionBusy !== '') return
+    setActionBusy('start')
+    setConfirmStop(false)
     try {
-      await fetch('/comfyui-workbench/api/terminal?action=start', { method: 'POST' })
-    } catch {
-      // 拉不起来的原因会从下一轮 status.detail 里反映出来
+      const res = await fetch('/comfyui-workbench/api/terminal?action=start', { method: 'POST' })
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: unknown } | null
+        setActionNote({ kind: 'err', text: typeof body?.message === 'string' ? body.message : `HTTP ${res.status}` })
+      }
+    } catch (error) {
+      setActionNote({ kind: 'err', text: error instanceof Error ? error.message : String(error) })
+    } finally {
+      setActionBusy('')
+      void pull()
     }
-    void pull()
   }
 
-  const stop = async (): Promise<void> => {
-    const actions = terminalActions({ hasStatus: status !== undefined, state, managed, busy })
-    // 正在出图时先说清楚会丢什么：一句话确认比事后解释任务为什么没了便宜得多。
-    if (actions.confirmBeforeStop && !window.confirm(t('termStopBusy'))) return
+  const execStop = async (): Promise<void> => {
+    if (actionBusy !== '') return
+    setConfirmStop(false)
+    setActionBusy('stop')
     try {
-      await fetch('/comfyui-workbench/api/terminal?action=stop', { method: 'POST' })
-    } catch {
-      // 停不掉的原因会从下一轮 status.detail 里反映出来
+      const res = await fetch('/comfyui-workbench/api/terminal?action=stop', { method: 'POST' })
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: unknown } | null
+        setActionNote({ kind: 'err', text: typeof body?.message === 'string' ? body.message : `HTTP ${res.status}` })
+      }
+    } catch (error) {
+      setActionNote({ kind: 'err', text: error instanceof Error ? error.message : String(error) })
+    } finally {
+      setActionBusy('')
+      void pull()
     }
-    void pull()
+  }
+
+  const stop = (): void => {
+    const actions = terminalActions({ hasStatus: status !== undefined, state, managed, busy })
+    // 正在出图时先用内联确认条说清楚会丢什么，避免阻断浏览器的原生弹窗。
+    if (actions.confirmBeforeStop && !confirmStop) {
+      setConfirmStop(true)
+      return
+    }
+    void execStop()
   }
 
   const shown = filter.trim() === ''
     ? lines
     : lines.filter(line => line.text.toLowerCase().includes(filter.trim().toLowerCase()))
+
+  const copyLogs = async (): Promise<void> => {
+    if (shown.length === 0) return
+    try {
+      await copyTextToClipboard(shown.map(line => line.text).join('\n'))
+      setActionNote({ kind: 'ok', text: t('termCopied') })
+    } catch (error) {
+      setActionNote({ kind: 'err', text: error instanceof Error ? error.message : String(error) })
+    }
+  }
 
   const managed = status?.managed === true
   const state = status?.state ?? 'unknown'
@@ -218,6 +292,7 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
           <button
             type="button"
             className="cwt-btn cwt-btn-primary"
+            disabled={actionBusy !== ''}
             onClick={() => { void start() }}
           >{t('termStart')}</button>
         ) : null}
@@ -225,7 +300,8 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
           <button
             type="button"
             className="cwt-btn cwt-btn-warn"
-            onClick={() => { void stop() }}
+            disabled={actionBusy !== ''}
+            onClick={stop}
           >{actions.canceling ? t('termCancelStart') : t('termStop')}</button>
         ) : null}
         {actions.stopDisabled ? (
@@ -234,9 +310,28 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
             <button type="button" className="cwt-btn" disabled>{t('termStop')}</button>
           </span>
         ) : null}
-        <button type="button" className="cwt-btn" onClick={() => { void clear() }}>{t('termClear')}</button>
+        <button type="button" className="cwt-btn" disabled={shown.length === 0} onClick={() => { void copyLogs() }}>
+          {t('termCopy')}
+        </button>
+        <button type="button" className="cwt-btn" disabled={actionBusy !== ''} onClick={() => { void clear() }}>
+          {t('termClear')}
+        </button>
       </div>
 
+      {confirmStop && actions.canStop ? (
+        <div className="cwt-confirm">
+          <span className="cwt-confirm-text">{t('termStopBusy')}</span>
+          <button type="button" className="cwt-btn" disabled={actionBusy !== ''} onClick={() => setConfirmStop(false)}>
+            {t('cancel')}
+          </button>
+          <button type="button" className="cwt-btn cwt-btn-warn" disabled={actionBusy !== ''} onClick={() => { void execStop() }}>
+            {t('termStopConfirm')}
+          </button>
+        </div>
+      ) : null}
+      {actionNote !== null ? (
+        <div className={`cwt-action-note${actionNote.kind === 'err' ? ' err' : ''}`}>{actionNote.text}</div>
+      ) : null}
       {dropped > 0 ? <div className="cwt-note">{t('termDropped').replace('{n}', String(dropped))}</div> : null}
       {hint !== '' ? <div className="cwt-hint">{hint}</div> : null}
 

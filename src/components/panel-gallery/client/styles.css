@@ -156,12 +156,16 @@
 .csm-empty{padding:14px 4px;font-size:.84em;color:var(--dsw-alias-label-secondary)}
 .csm-list{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;overflow:auto}
 .csm-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2)}
-.csm-meta{display:flex;flex-direction:column;gap:2px;min-width:0}
+.csm-thumb{width:40px;height:40px;object-fit:cover;border-radius:6px;flex-shrink:0;background:var(--dsw-alias-bg-layer-1)}
+.csm-thumb-fallback{width:40px;height:40px;border-radius:6px;flex-shrink:0;display:grid;place-items:center;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l1)}
+.csm-meta{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
 .csm-name{font-size:.86em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .csm-sub{font-size:.74em;color:var(--dsw-alias-label-secondary)}
 .csm-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .csm-hint{flex:1;min-width:200px;font-size:.76em;color:var(--dsw-alias-label-secondary)}
 .csm-actions{display:flex;gap:8px}
+.csm-confirm{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.csm-confirm-text{font-size:.78em;color:var(--dsw-alias-state-error-primary)}
 .csm-panel .cfa-btn{width:auto;padding:0 10px}
 
 /* 双图对比：并排 / 拉杆 + 右侧参数差异。层级与其余弹层一致（高于灯箱 2600）。 */

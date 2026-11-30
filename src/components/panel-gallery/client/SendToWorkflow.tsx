@@ -58,6 +58,17 @@ export function SendToWorkflow({ item, t, onCancel, onStarted }: SendToWorkflowP
     return () => { alive = false }
   }, [t])
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && busyId === '') {
+        event.preventDefault()
+        onCancel()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [busyId, onCancel])
+
   const start = async (row: WorkflowListItem): Promise<void> => {
     const slot = row.imageSlots?.[0]
     if (slot === undefined) return
@@ -84,7 +95,13 @@ export function SendToWorkflow({ item, t, onCancel, onStarted }: SendToWorkflowP
   const loading = items === null && error === ''
 
   return (
-    <div className="csf-root" role="dialog" aria-modal="true" aria-label={t('sendToWorkflow')}>
+    <div
+      className="csf-root"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('sendToWorkflow')}
+      onClick={event => { if (event.target === event.currentTarget && busyId === '') onCancel() }}
+    >
       <div className="csf-panel">
         <header className="csf-head">
           <div className="csf-title">{t('sendToWorkflow')}</div>

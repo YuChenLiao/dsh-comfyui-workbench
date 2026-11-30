@@ -572,6 +572,17 @@ export async function emptyTrash(): Promise<number> {
   return Number(body.removed) || 0
 }
 
+/** 触发拉起本机托管或复用外部 ComfyUI（非阻塞，进度由 `/service/stats` 反映）。 */
+export async function startService(): Promise<{ started: boolean; service?: unknown }> {
+  const res = await fetch(`${API}/service/start`, { method: 'POST' })
+  const body = await res.json().catch(() => null)
+  if (!res.ok || body?.ok !== true) throw new Error(body?.message ?? `启动失败：HTTP ${res.status}`)
+  return {
+    started: body.started === true,
+    ...(body.service === undefined ? {} : { service: body.service }),
+  }
+}
+
 /** 停掉本插件拉起的 ComfyUI 进程（外部实例不会被停）。 */
 export async function stopService(): Promise<{ stopped: boolean; message?: string }> {
   const res = await fetch(`${API}/service/stop`, { method: 'POST' })

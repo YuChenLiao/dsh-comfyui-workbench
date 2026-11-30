@@ -35,6 +35,12 @@
 - **工作流分组红点补齐**：[grouping.ts](src/components/panel-workflow/client/grouping.ts) 组头告警红点与「有告警」筛选同步纳入全库体检的 `dead`（缺节点）与 `degraded`（缺模型）。
 - **模型工具与编排升级**：新增统一 `comfyui_material` 工具（检索/取用图鉴、个人库、组合卡及跨库联合搜索，工具总数增至 14 个）；`comfyui_compose` 新增通用 `materials[]` 参数与 `style` 槽位语义识别，自动拼接纯提示词卡并拦截未裁切拼图板防误塞图槽。
 
+### 既有面板交互与性能收口
+
+- **相册灯箱与弹层体验统一**：[Lightbox.tsx](src/components/panel-gallery/client/Lightbox.tsx) 全局缩放快捷键跳过可编辑输入元素并在上层弹层打开时禁用（防止「存为素材」表单输入 `0`/`-`/`_`/`+`/`=` 被吃掉）；[useGalleryData.ts](src/components/panel-gallery/client/hooks/useGalleryData.ts) 为底模输入框补齐 240ms 防抖；[Gallery.tsx](src/components/panel-gallery/client/Gallery.tsx) 累计保留已见过的工作流下拉选项；[Toolbar.tsx](src/components/panel-gallery/client/Toolbar.tsx) 显示真实加载/可见总量 `n / total`；[Card.tsx](src/components/panel-gallery/client/Card.tsx) 对音视频隐藏「作为输入出图」；[TrashModal.tsx](src/components/panel-gallery/client/TrashModal.tsx) 增加 `40×40` 缩略图预览与内联清空确认；[SendToWorkflow.tsx](src/components/panel-gallery/client/SendToWorkflow.tsx) / [CompareModal.tsx](src/components/panel-gallery/client/CompareModal.tsx) / [Confirm.tsx](src/components/panel-gallery/client/Confirm.tsx) / [MaskEditor.tsx](src/components/panel-gallery/client/MaskEditor.tsx) 全部支持 `Esc` 关闭（`MaskEditor` 另增 `Ctrl/Cmd+Z` 撤销与 `[`/`]` 调笔刷大小）。
+- **终端面板与后台轮询优化**：修复 [Terminal.tsx](src/components/panel-terminal/client/Terminal.tsx) 首屏因 `epochRef` 空串在 `inflight` 锁内递归 `pull()` 导致首屏日志被丢弃空等 1 秒的竞态；增加「复制日志」、操作防连点 `actionBusy`、可读错误提示与停服内联确认条；[Terminal.tsx](src/components/panel-terminal/client/Terminal.tsx)、[WorkflowAdmin.tsx](src/components/panel-workflow/client/WorkflowAdmin.tsx) 与 [ComposerStatusDot.tsx](src/client/components/ComposerStatusDot.tsx) 统一接入 `visibilitychange` 后台暂停（切回立即补拉），并将 `ComposerStatusDot` 轮询改为串行 `setTimeout`。
+- **工作流控制条与标签面板对齐**：工作流后端新增自洽启动接口 `POST /service/start`（[service-api.ts](src/components/panel-workflow/server/service-api.ts)），[WorkflowAdmin.tsx](src/components/panel-workflow/client/WorkflowAdmin.tsx) 离线/失败时支持直接点「启动 ComfyUI」、批量拖放 `.json` 保留原文件名、同名覆盖改用内联确认条、展开卡片支持 `Ctrl/Cmd+S` 保存；[panel-tags/server/api.ts](src/components/panel-tags/server/api.ts) 初始化即按热度预排 99,372 条数据消除翻页重排；[TagsPanel.tsx](src/components/panel-tags/client/TagsPanel.tsx) 进面板同步拉取后台 `sync` 状态、切分类/类别零防抖立即响应、新增「发进对话」并自动清理复制提示。全插件客户端已彻底清零原生 `window.confirm`。
+
 ## 0.8.3 — 2026-11-28
 
 ### 修复（对应 issue #7）

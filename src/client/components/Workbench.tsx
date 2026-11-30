@@ -107,7 +107,7 @@ export function Workbench({ t, visible, embedded, goToConversation, openSidebar 
             ) : current === 'materials' ? (
               <MaterialsPanel t={t} visible={visible} goToConversation={goToConversation} />
             ) : current === 'tags' ? (
-              <TagsPanel t={t} visible={visible} />
+              <TagsPanel t={t} visible={visible} goToConversation={goToConversation} />
             ) : current === 'terminal' ? (
               <Terminal t={t} visible={visible} />
             ) : null}
