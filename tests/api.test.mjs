@@ -1785,6 +1785,33 @@ test('统一素材中心真入口（boot + fetch）：packs / search / collectio
     assert.equal(importRes.ok, true)
     assert.equal(importRes.added, 1)
 
+    // 4. 按图板路径取图（同板共享浏览器缓存）+ 路径穿越与非法后缀拦截
+    const tinyWebp = Buffer.from('UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=', 'base64')
+    const cachedSheet = path.join(isoHome, '.dsh-comfyui-workbench', 'cache', 'atlas', 'images', 'sheet-test-cache.webp')
+    fs.mkdirSync(path.dirname(cachedSheet), { recursive: true })
+    fs.writeFileSync(cachedSheet, tinyWebp)
+    const sheetOk = await fetch(`${base}/api/materials/image?pack=atlas&file=${encodeURIComponent('images/sheet-test-cache.webp')}`)
+    assert.equal(sheetOk.status, 200)
+    assert.equal(sheetOk.headers.get('content-type'), 'image/webp')
+
+    const sheetTrav = await fetch(`${base}/api/materials/image?pack=atlas&file=${encodeURIComponent('images/../secret.webp')}`)
+    assert.equal(sheetTrav.status, 400)
+    assert.equal((await sheetTrav.json()).error, 'bad-path')
+
+    const sheetExt = await fetch(`${base}/api/materials/image?pack=atlas&file=${encodeURIComponent('images/bad.png')}`)
+    assert.equal(sheetExt.status, 400)
+    assert.equal((await sheetExt.json()).error, 'bad-path')
+
+    // 5. 个人组合卡创建与删除闭环
+    const colCreate = await (await fetch(`${base}/api/materials/personal/collections`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'api_col', name: '测试组合', refs: ['personal:api_oc'], prompt: '1girl' }),
+    })).json()
+    assert.equal(colCreate.ok, true)
+    const colDel = await (await fetch(`${base}/api/materials/personal/collections?id=api_col`, { method: 'DELETE' })).json()
+    assert.equal(colDel.ok, true)
+
     // 确认 comfyui_material 工具已注册
     assert.ok(app.tools.some(tool => tool.name === 'comfyui_material'), '应注册 comfyui_material 工具')
   } finally {

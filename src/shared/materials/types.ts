@@ -224,6 +224,8 @@ export interface MaterialPackProvider {
   get: (id: string) => MaterialEntry | undefined
   collections?: (query?: string) => MaterialCollection[]
   fetchImage: (id: string, slot: string, size: 'thumb' | 'full') => Promise<MaterialImageResult>
+  /** 可选：按图板相对路径取图（远端拼图板用于同板多格共享浏览器 HTTP 缓存）。 */
+  fetchFile?: (relativePath: string) => Promise<MaterialImageResult>
   materialize: (id: string, slot: string, size: 'thumb' | 'full', uploadsDir: string) => Promise<MaterializeResult>
   cacheStats?: () => ImageCacheStats
   invalidate?: () => void

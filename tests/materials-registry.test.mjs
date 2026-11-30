@@ -20,6 +20,7 @@ import {
   createPosesIndex,
   parseRef,
   posesPackAdapter,
+  scoreMaterialMatch,
 } from '../lib/index.js'
 
 const LIB_URL = new URL('../lib/index.js', import.meta.url).href
@@ -104,4 +105,72 @@ test('老三库 Adapter 挂入同一 MaterialRegistry：顺序稳定、同号隔
   disposeChar()
   disposeReal()
   disposeAnime()
+})
+
+test('跨库搜索相关度排序：精确标题命中排在长简介命中前，同分多库轮换不被大库独占', () => {
+  const makeEntry = (id, name, desc) => ({
+    id,
+    role: 'costume',
+    name,
+    description: desc,
+    taxonomy: ['测试'],
+    tags: [],
+    media: [],
+  })
+  const atlasEntries = [
+    makeEntry('A1', '长款外套', '适合搭配连衣裙的配件'),
+    makeEntry('A2', '短款披肩', '适合搭配连衣裙的披肩'),
+    makeEntry('A3', '日常连衣裙', '基础款式'),
+  ]
+  const costumeEntries = [
+    makeEntry('C1', '连衣裙', '写实衣装'),
+    makeEntry('C2', '夏季连衣裙', '轻薄款'),
+  ]
+
+  // 验证评分权重梯度
+  assert.ok(scoreMaterialMatch(costumeEntries[0], ['连衣裙']) > scoreMaterialMatch(costumeEntries[1], ['连衣裙']))
+  assert.ok(scoreMaterialMatch(costumeEntries[1], ['连衣裙']) > scoreMaterialMatch(atlasEntries[0], ['连衣裙']))
+
+  const makeMockPack = (id, name, entries) => ({
+    id,
+    manifest: () => ({
+      id,
+      name,
+      version: '1',
+      kind: 'local',
+      writable: false,
+      defaultRole: 'costume',
+      count: entries.length,
+      adultCount: 0,
+      safeCount: entries.length,
+      collectionCount: 0,
+      facets: [],
+      roles: { costume: entries.length },
+    }),
+    search: ({ query = '', offset = 0, limit = 40 }) => {
+      const q = query.trim().toLowerCase()
+      const matched = q === ''
+        ? entries
+        : entries.filter(e => `${e.name} ${e.description ?? ''}`.toLowerCase().includes(q))
+      return {
+        total: matched.length,
+        items: matched.slice(offset, offset + limit).map(e => ({ ...e, packId: id, packName: name, ref: `${id}:${e.id}` })),
+      }
+    },
+    get: id2 => entries.find(e => e.id === id2),
+    fetchImage: async () => { throw new Error('unused') },
+    materialize: async () => { throw new Error('unused') },
+  })
+
+  const reg = createMaterialRegistry()
+  reg.register(makeMockPack('atlas', '图鉴', atlasEntries))
+  reg.register(makeMockPack('costumes-real', '衣装', costumeEntries))
+
+  const res = reg.search({ pack: 'all', query: '连衣裙', limit: 5 })
+  assert.equal(res.total, 5)
+  assert.deepEqual(res.countsByPack, { atlas: 3, 'costumes-real': 2 })
+  assert.equal(res.items[0].ref, 'costumes-real:C1', '精确命中标题的衣装库条目必须排在第一位')
+  // 次档同为「标题包含」（+40）：A3 与 C2 轮换出现，排在仅长简介命中（+6）的 A1/A2 之前
+  const refs = res.items.map(it => it.ref)
+  assert.ok(refs.indexOf('costumes-real:C2') < refs.indexOf('atlas:A1'), '标题包含必须排在仅简介命中之前')
 })

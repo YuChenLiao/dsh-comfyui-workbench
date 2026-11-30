@@ -40,22 +40,27 @@ test('resolveCropRect 精确换算 rect（含缩放）与 grid 等分，并防�
   )
 })
 
-test('随包 data/atlas/pack.json 完整版：7389 词条、9 领域、简介与 246 组合卡全量可读', () => {
+test('随包 data/atlas/pack.json 完整版：7539 词条、9 领域、简介与 246 组合卡全量可读且无损补全', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cwb-atlas-'))
+  let fetchedRel = ''
   const pack = createAtlasPack({
     dataDir: tmp,
     origin: 'https://gladosai.github.io/female-appearance-atlas',
     bundledFile: bundledAtlasPackPath(LIB_URL),
+    fetchImpl: async url => {
+      fetchedRel = String(url)
+      return new Response(TINY_WEBP, { status: 200 })
+    },
     cropOptions: { disableNative: true },
   })
   const m = pack.manifest()
   assert.equal(m.id, 'atlas')
-  assert.equal(m.count, 7389)
+  assert.equal(m.count, 7539)
   assert.equal(m.collectionCount, 246)
   assert.equal(m.facets.length, 9, '应当有 9 大领域')
   // 只有明确的贴身/泳装/情趣/湿身 6 个类别标 adult（182 条）；绝不能把上游的 age_context/adult_only 误标成成人向
   assert.equal(m.adultCount, 182)
-  assert.equal(m.safeCount, 7389 - 182)
+  assert.equal(m.safeCount, 7539 - 182)
 
   // 回归断言：正常体态动作与日常穿搭（上游带 adult_only=true 声明成年人年龄）绝不能被标为成人向
   const normalSuit = pack.get('DG001')
@@ -67,15 +72,24 @@ test('随包 data/atlas/pack.json 完整版：7389 词条、9 领域、简介与
   const intimate = pack.get('IN001')
   assert.equal(intimate?.adult, true, '情趣主题装扮应保留成人向标记供「只看常规」过滤')
 
-  // 检索 art_comics（用户贴的分区）
+  // 检索 art_comics（用户贴的分区）与无损补全检查
   const hit = pack.get('XG002')
   assert.ok(hit !== undefined)
   assert.equal(hit.name, '欧漫清线画风')
   assert.equal(hit.role, 'style')
+  assert.equal(hit.prompt, hit.en, 'pack-index 应无损补全被瘦身省略的 prompt')
+  assert.equal(hit.media[0].thumb, hit.media[0].full, 'pack-index 应无损补全被瘦身省略的 thumb')
   assert.ok(hit.description && hit.description.length > 5, '完整版必须包含中文简介')
   assert.ok(hit.extra?.designTip, '完整版必须包含设计要点')
   assert.equal(hit.media.length, 2, 'XG002 应带近景与全身两个槽位')
   assert.ok(ATLAS_PATH.test(hit.media[0].full))
+
+  // fetchFile 放行合法拼图板路径，拒绝路径穿越与非 webp
+  const okImg = await pack.fetchFile(hit.media[0].full)
+  assert.equal(okImg.mediaType, 'image/webp')
+  assert.match(fetchedRel, new RegExp(hit.media[0].full.replace('.', '\\.')))
+  await assert.rejects(() => pack.fetchFile('../secret.webp'), /路径无效/)
+  await assert.rejects(() => pack.fetchFile('images/evil.png'), /路径无效/)
 
   // onlySafe 收窄生效
   const all = pack.search({ limit: 1 })

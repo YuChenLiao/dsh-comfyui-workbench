@@ -10,12 +10,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
+  deletePersonalCollection,
   deletePersonalMaterial,
   exportPersonalMaterialsUrl,
   fetchMaterialCollections,
+  fetchMaterialEntry,
   fetchMaterialPacks,
   importPersonalMaterials,
-  materialImageUrl,
+  materialMediaUrl,
   materializeMaterial,
   savePersonalCollection,
   searchMaterials,
@@ -25,7 +27,7 @@ import type {
   MaterialHitView,
   MaterialPackManifestView,
 } from '../../../client/api.js'
-import { addImageToConversation } from '../../../client/conversation.js'
+import { addImageToConversation, sendTextToComposer } from '../../../client/conversation.js'
 import type { Translate } from '../../../client/i18n.js'
 import { shouldAutoFill, shouldLoadMore } from '../../../client/scroll.js'
 import { readPref, writePref } from '../../../shared/host/prefs.js'
@@ -84,6 +86,7 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
 
   const [items, setItems] = useState<MaterialHitView[]>([])
   const [total, setTotal] = useState(0)
+  const [packCounts, setPackCounts] = useState<Record<string, number> | null>(null)
   const [collections, setCollections] = useState<MaterialCollectionHitView[]>([])
   const [collectionsTotal, setCollectionsTotal] = useState(0)
   const [loading, setLoading] = useState(false)
@@ -92,6 +95,18 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
   const [busy, setBusy] = useState('')
   const [detailItem, setDetailItem] = useState<MaterialHitView | null>(null)
   const [editorInitial, setEditorInitial] = useState<PersonalEditorInitial | null>(null)
+  const [pendingDelete, setPendingDelete] = useState<
+    | null
+    | { kind: 'entry'; id: string; name: string }
+    | { kind: 'collection'; id: string; name: string }
+  >(null)
+  const [colEditorOpen, setColEditorOpen] = useState(false)
+  const [colName, setColName] = useState('')
+  const [colDesc, setColDesc] = useState('')
+  const [colPalette, setColPalette] = useState('')
+  const [colRefsText, setColRefsText] = useState('')
+  const [colPrompt, setColPrompt] = useState('')
+  const [colSaving, setColSaving] = useState(false)
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const seq = useRef(0)
@@ -107,9 +122,8 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
   const currentFacets = currentPackMeta?.facets ?? []
   const currentFacetNode = currentFacets.find(f => f.name === category)
   const subCategories = currentFacetNode?.children !== undefined ? Object.keys(currentFacetNode.children) : []
-  const hasCollections = activePack === 'all'
-    ? packs.some(p => p.collectionCount > 0)
-    : (currentPackMeta?.collectionCount ?? 0) > 0
+  const hasCollections = activePack === 'personal'
+    || (activePack === 'all' ? packs.some(p => p.collectionCount > 0) : (currentPackMeta?.collectionCount ?? 0) > 0)
 
   const refreshPacks = useCallback(async (): Promise<MaterialPackManifestView[]> => {
     const list = await fetchMaterialPacks()
@@ -146,6 +160,7 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
       itemsRef.current = next
       setItems(next)
       setTotal(res.total)
+      setPackCounts(params.pack === 'all' ? (res.countsByPack ?? null) : null)
     } catch (err) {
       if (seq.current !== mine) return
       setError(err instanceof Error ? err.message : String(err))
@@ -153,6 +168,7 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
         itemsRef.current = []
         setItems([])
         setTotal(0)
+        setPackCounts(null)
       }
     } finally {
       if (seq.current === mine) setLoading(false)
@@ -284,6 +300,21 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
     }
   }, [visible, viewMode, loading, items.length, total, activePack, query, role, category, subcategory, onlySafe, loadEntries])
 
+  // 顶层内置确认层 / 组合卡弹窗优先接管 Esc，不连带关掉底下的详情弹层
+  useEffect(() => {
+    if (pendingDelete === null && !colEditorOpen) return undefined
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (pendingDelete !== null) setPendingDelete(null)
+        else setColEditorOpen(false)
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [pendingDelete, colEditorOpen])
+
   const handleCopyPrompt = async (item: MaterialHitView): Promise<void> => {
     const text = item.prompt ?? item.en ?? item.name
     try {
@@ -294,13 +325,39 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
     }
   }
 
+  const handleSendPromptText = async (text: string): Promise<void> => {
+    const trimmed = text.trim()
+    if (trimmed === '') return
+    const ok = await sendTextToComposer(trimmed, { goToConversation })
+    if (ok) setNotice(t('materialsSentPrompt'))
+    else setError(t('materialsSendPromptFailed'))
+  }
+
+  const handleOpenRef = async (ref: string): Promise<void> => {
+    const local = itemsRef.current.find(it => it.ref === ref)
+    if (local !== undefined) {
+      setDetailItem(local)
+      return
+    }
+    setBusy(ref)
+    setError('')
+    try {
+      const entry = await fetchMaterialEntry(ref)
+      setDetailItem(entry)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
   const handleAddToChat = async (item: MaterialHitView, slotArg?: string): Promise<void> => {
     const media = (slotArg !== undefined && slotArg !== '' ? item.media.find(m => m.slot === slotArg) : undefined) ?? item.media[0]
     if (media === undefined) return
     setBusy(item.ref)
     setError('')
     try {
-      const url = materialImageUrl(item.ref, media.slot, 'full')
+      const url = materialMediaUrl(item, media, 'full')
       if (media.crop !== undefined) {
         const { blob } = await cropImageUrlToPng(url, media.crop)
         await addImageToConversation(blob, `${item.id}_${media.slot}.png`, { goToConversation })
@@ -327,7 +384,7 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
       let croppedDataUrl: string | undefined
       if (media.crop !== undefined) {
         try {
-          const url = materialImageUrl(item.ref, media.slot, 'full')
+          const url = materialMediaUrl(item, media, 'full')
           const { dataUrl } = await cropImageUrlToPng(url, media.crop)
           croppedDataUrl = dataUrl
         } catch {
@@ -355,11 +412,46 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
     try {
       const pendingImages: Array<{ slot: string; label: string; dataUrl: string }> = []
       if (media !== undefined) {
-        const url = materialImageUrl(item.ref, media.slot, 'full')
+        const url = materialMediaUrl(item, media, 'full')
         const dataUrl = media.crop !== undefined
           ? (await cropImageUrlToPng(url, media.crop)).dataUrl
           : await fetchUrlAsDataUrl(url)
         pendingImages.push({ slot: 'main', label: media.label || '主图', dataUrl })
+      }
+      setEditorInitial({
+        name: item.name,
+        ...(item.en === undefined ? {} : { en: item.en }),
+        role: item.role,
+        category: item.taxonomy.join(' / '),
+        tags: item.tags,
+        ...(item.prompt === undefined ? {} : { prompt: item.prompt }),
+        ...(item.description === undefined ? {} : { description: item.description }),
+        adult: item.adult === true,
+        pendingImages,
+      })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const handleCollectAll = async (item: MaterialHitView): Promise<void> => {
+    setBusy(item.ref)
+    setError('')
+    try {
+      const pendingImages: Array<{ slot: string; label: string; dataUrl: string }> = []
+      for (let i = 0; i < item.media.length; i += 1) {
+        const media = item.media[i]!
+        const url = materialMediaUrl(item, media, 'full')
+        const dataUrl = media.crop !== undefined
+          ? (await cropImageUrlToPng(url, media.crop)).dataUrl
+          : await fetchUrlAsDataUrl(url)
+        pendingImages.push({
+          slot: media.slot || `slot_${i + 1}`,
+          label: media.label || media.slot || `视图 ${i + 1}`,
+          dataUrl,
+        })
       }
       setEditorInitial({
         name: item.name,
@@ -396,20 +488,60 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
     })
   }
 
-  const handleDelete = async (item: MaterialHitView): Promise<void> => {
-    if (typeof window !== 'undefined' && !window.confirm(t('materialsDeleteConfirm').replace('{name}', item.name))) return
-    setBusy(item.ref)
+  const confirmDeleteAction = async (): Promise<void> => {
+    const target = pendingDelete
+    if (target === null) return
+    setPendingDelete(null)
+    setBusy(target.id)
     setError('')
     try {
-      await deletePersonalMaterial(item.id)
-      setDetailItem(null)
-      setNotice(`${t('materialsDeleted')}${item.name}`)
+      if (target.kind === 'entry') {
+        await deletePersonalMaterial(target.id)
+        if (detailItem?.id === target.id && detailItem.packId === 'personal') setDetailItem(null)
+        setNotice(`${t('materialsDeleted')}${target.name}`)
+      } else {
+        await deletePersonalCollection(target.id)
+        setNotice(`${t('materialsColDeleted')}${target.name}`)
+      }
       await refreshPacks()
       triggerLoad({ immediate: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy('')
+    }
+  }
+
+  const submitNewCollection = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault()
+    if (colName.trim() === '') {
+      setError(t('materialsColNameRequired'))
+      return
+    }
+    setColSaving(true)
+    setError('')
+    try {
+      const refs = colRefsText.split(/[,，\s\n]+/).map(s => s.trim()).filter(Boolean)
+      await savePersonalCollection({
+        name: colName.trim(),
+        ...(colDesc.trim() === '' ? {} : { description: colDesc.trim() }),
+        ...(colPalette.trim() === '' ? {} : { palette: colPalette.trim() }),
+        refs,
+        ...(colPrompt.trim() === '' ? {} : { prompt: colPrompt.trim() }),
+      })
+      setNotice(`${t('materialsColSaved')}${colName.trim()}`)
+      setColName('')
+      setColDesc('')
+      setColPalette('')
+      setColRefsText('')
+      setColPrompt('')
+      setColEditorOpen(false)
+      await refreshPacks()
+      triggerLoad({ mode: 'collections', immediate: true })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setColSaving(false)
     }
   }
 
@@ -450,6 +582,7 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
   }
 
   const totalCountAll = packs.reduce((sum, p) => sum + p.count, 0)
+  const filteringAll = activePack === 'all' && viewMode === 'entries' && (query.trim() !== '' || role !== '') && packCounts !== null
 
   return (
     <div className="cma-root" ref={scroller} onScroll={onScroll}>
@@ -463,21 +596,25 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
             onClick={() => selectPack('all')}
           >
             <span>{t('materialsAllPacks')}</span>
-            <span className="cma-pack-cnt">{totalCountAll}</span>
+            <span className="cma-pack-cnt">{filteringAll ? total : totalCountAll}</span>
           </button>
-          {packs.map(p => (
-            <button
-              key={p.id}
-              type="button"
-              role="tab"
-              aria-selected={activePack === p.id}
-              className={`cma-pack-btn${activePack === p.id ? ' on' : ''}`}
-              onClick={() => selectPack(p.id)}
-            >
-              <span>{p.name}</span>
-              <span className="cma-pack-cnt">{p.count}</span>
-            </button>
-          ))}
+          {packs.map(p => {
+            const shownCount = filteringAll ? (packCounts[p.id] ?? 0) : p.count
+            const dimmed = filteringAll && shownCount === 0
+            return (
+              <button
+                key={p.id}
+                type="button"
+                role="tab"
+                aria-selected={activePack === p.id}
+                className={`cma-pack-btn${activePack === p.id ? ' on' : ''}${dimmed ? ' dim' : ''}`}
+                onClick={() => selectPack(p.id)}
+              >
+                <span>{p.name}</span>
+                <span className="cma-pack-cnt">{shownCount}</span>
+              </button>
+            )
+          })}
         </div>
 
         <div className="cma-controls">
@@ -518,6 +655,15 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
               >
                 {t('materialsNewBtn')}
               </button>
+              {viewMode === 'collections' ? (
+                <button
+                  type="button"
+                  className="cma-btn"
+                  onClick={() => setColEditorOpen(true)}
+                >
+                  {t('materialsNewColBtn')}
+                </button>
+              ) : null}
               <label className="cma-btn">
                 {t('materialsImportBtn')}
                 <input
@@ -637,27 +783,54 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
                 {col.description !== undefined ? <p className="cma-col-desc">{col.description}</p> : null}
                 {col.palette !== undefined ? <div className="cma-muted">{`${t('materialsPalette')}${col.palette}`}</div> : null}
                 <div className="cma-col-refs">
-                  {col.refs.map(ref => <span key={ref} className="cma-badge">{ref}</span>)}
+                  {col.refs.map(ref => (
+                    <button
+                      key={ref}
+                      type="button"
+                      className="cma-badge cma-ref-btn"
+                      disabled={busy === ref}
+                      onClick={() => { void handleOpenRef(ref) }}
+                    >
+                      {ref}
+                    </button>
+                  ))}
                 </div>
                 <div className="cma-card-actions">
-                  {col.prompt !== undefined ? (
+                  {col.prompt !== undefined && col.prompt !== '' ? (
+                    <>
+                      <button
+                        type="button"
+                        className="cma-btn"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(col.prompt ?? '').then(() => {
+                            setNotice(`${t('materialsCopiedPrompt')}${(col.prompt ?? '').slice(0, 80)}`)
+                          }).catch(() => setNotice(col.prompt ?? ''))
+                        }}
+                      >
+                        {t('materialsCopyPrompt')}
+                      </button>
+                      <button
+                        type="button"
+                        className="cma-btn"
+                        onClick={() => { void handleSendPromptText(col.prompt ?? '') }}
+                      >
+                        {t('materialsSendPrompt')}
+                      </button>
+                    </>
+                  ) : null}
+                  {col.packId === 'personal' ? (
                     <button
                       type="button"
-                      className="cma-btn"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(col.prompt ?? '').then(() => {
-                          setNotice(`${t('materialsCopiedPrompt')}${(col.prompt ?? '').slice(0, 80)}`)
-                        }).catch(() => setNotice(col.prompt ?? ''))
-                      }}
+                      className="cma-btn cma-btn-danger"
+                      onClick={() => setPendingDelete({ kind: 'collection', id: col.id, name: col.name })}
                     >
-                      {t('materialsCopyPrompt')}
+                      {t('remove')}
                     </button>
-                  ) : null}
-                  {col.packId !== 'personal' ? (
+                  ) : (
                     <button type="button" className="cma-btn" onClick={() => { void handleSaveCollection(col) }}>
                       {t('materialsSaveCol')}
                     </button>
-                  ) : null}
+                  )}
                 </div>
               </article>
             ))}
@@ -678,10 +851,14 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
               showPackBadge={activePack === 'all'}
               onOpen={setDetailItem}
               onCopyPrompt={it => { void handleCopyPrompt(it) }}
+              onSendPrompt={it => { void handleSendPromptText(it.prompt ?? it.en ?? '') }}
               onAddToChat={it => { void handleAddToChat(it) }}
               onMaterialize={it => { void handleMaterialize(it) }}
               onCollect={it => { void handleCollect(it) }}
-              {...(item.packId === 'personal' ? { onEdit: handleEdit, onDelete: it => { void handleDelete(it) } } : {})}
+              {...(item.packId === 'personal' ? {
+                onEdit: handleEdit,
+                onDelete: it => setPendingDelete({ kind: 'entry', id: it.id, name: it.name }),
+              } : {})}
             />
           ))}
         </div>
@@ -698,12 +875,18 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
           item={detailItem}
           t={t}
           busy={busy}
+          disableEsc={editorInitial !== null || pendingDelete !== null || colEditorOpen}
           onClose={() => setDetailItem(null)}
           onCopyPrompt={it => { void handleCopyPrompt(it) }}
+          onSendPrompt={it => { void handleSendPromptText(it.prompt ?? it.en ?? '') }}
           onAddToChat={(it, slot) => { void handleAddToChat(it, slot) }}
           onMaterialize={(it, slot) => { void handleMaterialize(it, slot) }}
           onCollect={(it, slot) => { void handleCollect(it, slot) }}
-          {...(detailItem.packId === 'personal' ? { onEdit: handleEdit, onDelete: it => { void handleDelete(it) } } : {})}
+          onCollectAll={it => { void handleCollectAll(it) }}
+          {...(detailItem.packId === 'personal' ? {
+            onEdit: handleEdit,
+            onDelete: it => setPendingDelete({ kind: 'entry', id: it.id, name: it.name }),
+          } : {})}
         />
       ) : null}
 
@@ -720,6 +903,90 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
             })
           }}
         />
+      ) : null}
+
+      {colEditorOpen ? (
+        <div className="cma-modal" role="dialog" aria-modal="true" onClick={() => setColEditorOpen(false)}>
+          <form className="cma-modal-card" onClick={e => e.stopPropagation()} onSubmit={e => { void submitNewCollection(e) }}>
+            <div className="cma-modal-head">
+              <strong>{t('materialsColTitle')}</strong>
+              <button type="button" className="cma-btn" onClick={() => setColEditorOpen(false)}>{t('close')}</button>
+            </div>
+            <div className="cma-form">
+              <label className="cma-field">
+                <span>{t('materialsColFieldName')}</span>
+                <input
+                  type="text"
+                  className="cma-input"
+                  value={colName}
+                  onChange={e => setColName(e.target.value)}
+                  placeholder={t('materialsColFieldNamePh')}
+                  required
+                />
+              </label>
+              <label className="cma-field">
+                <span>{t('materialsColFieldPalette')}</span>
+                <input
+                  type="text"
+                  className="cma-input"
+                  value={colPalette}
+                  onChange={e => setColPalette(e.target.value)}
+                />
+              </label>
+              <label className="cma-field">
+                <span>{t('materialsColFieldRefs')}</span>
+                <input
+                  type="text"
+                  className="cma-input"
+                  value={colRefsText}
+                  onChange={e => setColRefsText(e.target.value)}
+                />
+              </label>
+              <label className="cma-field">
+                <span>{t('materialsFieldPrompt')}</span>
+                <textarea
+                  className="cma-textarea"
+                  rows={2}
+                  value={colPrompt}
+                  onChange={e => setColPrompt(e.target.value)}
+                />
+              </label>
+              <label className="cma-field">
+                <span>{t('materialsFieldDesc')}</span>
+                <textarea
+                  className="cma-textarea"
+                  rows={2}
+                  value={colDesc}
+                  onChange={e => setColDesc(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="cma-modal-foot">
+              <button type="button" className="cma-btn" onClick={() => setColEditorOpen(false)} disabled={colSaving}>{t('cancel')}</button>
+              <button type="submit" className="cma-btn cma-btn-primary" disabled={colSaving}>
+                {colSaving ? t('materialsSaving') : t('materialsSaveBtn')}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {pendingDelete !== null ? (
+        <div className="cma-modal" role="dialog" aria-modal="true" onClick={() => setPendingDelete(null)}>
+          <div className="cma-confirm-card" onClick={e => e.stopPropagation()}>
+            <div className="cma-modal-head">
+              <strong>{t('materialsDeleteTitle')}</strong>
+              <button type="button" className="cma-btn" onClick={() => setPendingDelete(null)}>{t('close')}</button>
+            </div>
+            <p className="cma-confirm-body">
+              {(pendingDelete.kind === 'entry' ? t('materialsDeleteConfirm') : t('materialsColDeleteConfirm')).replace('{name}', pendingDelete.name)}
+            </p>
+            <div className="cma-modal-foot">
+              <button type="button" className="cma-btn" onClick={() => setPendingDelete(null)}>{t('cancel')}</button>
+              <button type="button" className="cma-btn cma-btn-danger" onClick={() => { void confirmDeleteAction() }}>{t('remove')}</button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   )

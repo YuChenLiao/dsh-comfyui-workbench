@@ -8,7 +8,7 @@
 | 模板 | `workflows/` 下的 **API 格式** JSON（`.meta.json` 另存启用状态、备注与 `presets`） | 改参数用 vars；要把新值**存回模板**才用 `comfyui_workflow_edit` |
 | 变量 | 模板的输入面 | `comfyui_run` 的 `vars`（可用 `preset` 铺底），键名来自 `inputs` |
 | 产物 | `outputDir`（图片 / 视频 / 音频）+ 同名 `.json` sidecar | 只读，sidecar 是复现凭据；`tags` 在同步与异步路径都会写进 sidecar 与索引 |
-| 素材 | 统一素材中心（个人素材库 + 外观图鉴 7389 词条/246 组合卡 + 衣装 1407+1320 + 姿势 288 组 + 角色 20 设定板）+ Danbooru 标签 99372 | 外部库只读按需代理；个人素材库本地可写，全部可经 `comfyui_material` 检索并接入 `comfyui_compose` |
+| 素材 | 统一素材中心（个人素材库 + 外观图鉴 7539 词条/246 组合卡 + 衣装 1407+1320 + 姿势 288 组 + 角色 20 设定板）+ Danbooru 标签 99372 | 外部库只读按需代理；个人素材库本地可写，全部可经 `comfyui_material` 检索并接入 `comfyui_compose` |
 
 ## 跑一次图的标准路径
 

@@ -2,8 +2,8 @@
 
 - **上游项目**：https://github.com/GladosAI/female-appearance-atlas
 - **在线图鉴**：https://gladosai.github.io/female-appearance-atlas/
-- **锁定版本**：内容版 `v80.0`（commit `fdb9fa72f7ae16bbe7db0eb2d07cbd0a52ed0e30`）
-- **转换规模**：7389 个配图词条 / 213 个类别 / 246 套系统角色组合卡 / 745 张 WebP 拼图板
+- **锁定版本**：内容版 `v81.0`（commit `685b1f79cca1d7bf40ee851648126df2d0ed5f48`）
+- **转换规模**：7539 个配图词条 / 219 个类别 / 246 套系统角色组合卡 / 781 张 WebP 拼图板
 
 ## 许可与使用边界
 

@@ -10,6 +10,7 @@
 .cma-pack-btn{appearance:none;border:1px solid var(--w-line);background:var(--w-surface);color:var(--w-muted);border-radius:999px;padding:4px 11px;font-size:.84em;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:all .12s ease}
 .cma-pack-btn:hover{color:var(--w-text);border-color:var(--w-muted)}
 .cma-pack-btn.on{background:color-mix(in srgb,var(--w-accent) 14%,transparent);border-color:var(--w-accent);color:var(--w-text);font-weight:500}
+.cma-pack-btn.dim{opacity:.45}
 .cma-pack-cnt{font-size:.82em;opacity:.75;font-variant-numeric:tabular-nums}
 .cma-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .cma-search{flex:1;min-width:180px;height:34px;border-radius:8px;border:1px solid var(--w-line);background:var(--w-surface);color:var(--w-text);padding:0 10px;font-size:.9em}
@@ -25,7 +26,7 @@
 .cma-card:hover{border-color:color-mix(in srgb,var(--w-accent) 55%,var(--w-line))}
 .cma-thumb{position:relative;aspect-ratio:1/1;background:var(--w-sunken);overflow:hidden;cursor:pointer;display:grid;place-items:center}
 .cma-thumb img{width:100%;height:100%;object-fit:contain;display:block}
-.cma-crop-box{width:100%;height:100%;display:block}
+.cma-crop-box{display:block;max-width:100%;max-height:100%}
 .cma-prompt-card{padding:12px;width:100%;height:100%;display:flex;flex-direction:column;gap:8px;align-items:flex-start;justify-content:flex-start;text-align:left;background:var(--w-surface)}
 .cma-prompt-card-tag{font-size:.75em;padding:2px 7px;border-radius:999px;background:color-mix(in srgb,var(--w-accent) 15%,transparent);color:var(--w-text)}
 .cma-prompt-card-text{margin:0;font-size:.82em;line-height:1.45;color:var(--w-muted);display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
@@ -55,6 +56,10 @@
 .cma-col-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .cma-col-desc{font-size:.84em;color:var(--w-muted);margin:0}
 .cma-col-refs{display:flex;gap:4px;flex-wrap:wrap}
+.cma-ref-btn{appearance:none;cursor:pointer;font-family:inherit;transition:border-color .12s ease,background-color .12s ease}
+.cma-ref-btn:hover{border-color:var(--w-accent);background:color-mix(in srgb,var(--w-accent) 14%,transparent)}
+.cma-confirm-card{width:min(420px,100%);border-radius:12px;background:var(--w-bg);color:var(--w-text);border:1px solid var(--w-line);padding:16px;display:flex;flex-direction:column;gap:12px;box-shadow:0 16px 40px rgba(0,0,0,.35)}
+.cma-confirm-body{margin:0;font-size:.9em;line-height:1.5;color:var(--w-muted)}
 /* ── 弹层：z-index 2700 必须高于相册灯箱 .cfa-lb（2600） ── */
 .cma-modal{position:fixed;inset:0;z-index:2700;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:20px}
 .cma-modal-card{width:min(640px,100%);max-height:90vh;overflow:auto;border-radius:12px;background:var(--w-bg);color:var(--w-text);border:1px solid var(--w-line);padding:16px;display:flex;flex-direction:column;gap:12px;box-shadow:0 16px 40px rgba(0,0,0,.35)}
@@ -64,7 +69,8 @@
 .cma-detail-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .cma-detail-body{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;align-items:start}
 .cma-detail-stage{display:flex;flex-direction:column;gap:8px;background:var(--w-sunken);border-radius:10px;padding:10px}
-.cma-detail-crop{width:100%;aspect-ratio:1/1;border-radius:6px}
+.cma-detail-crop-wrap{width:100%;aspect-ratio:1/1;max-height:58vh;display:grid;place-items:center;overflow:hidden;border-radius:6px}
+.cma-detail-crop{border-radius:6px;display:block;max-width:100%;max-height:100%}
 .cma-detail-img{width:100%;max-height:58vh;object-fit:contain;border-radius:6px;display:block}
 .cma-detail-stage-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .cma-slot-tabs{display:flex;gap:5px;flex-wrap:wrap}

@@ -250,6 +250,7 @@ export {
   createMaterialRegistry,
   createPackIndex,
   bundledPackPath,
+  scoreMaterialMatch,
   resolveCropRect,
   cropSheetToPng,
   resetCropperCache,

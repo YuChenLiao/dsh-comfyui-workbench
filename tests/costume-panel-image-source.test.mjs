@@ -24,9 +24,15 @@ test('旧衣装 API 与新统一素材 API 都必须显式带库标识，杜绝�
 
   assert.match(api, /export function materialImageUrl\(ref: string/, 'materialImageUrl 必须按完整 ref 寻址')
   assert.match(api, /new URLSearchParams\(\{ ref, size \}\)/, 'materialImageUrl 必须把 ref 写入查询串')
+  assert.match(api, /export function materialMediaUrl\(/, 'materialMediaUrl 应为拼图板按图板路径寻址并回退 materialImageUrl')
+  assert.match(api, /return materialImageUrl\(item\.ref, media\.slot, size\)/, '非拼图板素材必须仍走 ref 寻址')
 
   const panel = fs.readFileSync(path.join(ROOT, 'src/components/panel-materials/client/MaterialsPanel.tsx'), 'utf8')
-  assert.match(panel, /materialImageUrl\(item\.ref,/, 'MaterialsPanel 取图必须传 item.ref')
+  const card = fs.readFileSync(path.join(ROOT, 'src/components/panel-materials/client/MaterialCard.tsx'), 'utf8')
+  const detail = fs.readFileSync(path.join(ROOT, 'src/components/panel-materials/client/MaterialDetail.tsx'), 'utf8')
+  assert.match(panel, /materialMediaUrl\(item,/, 'MaterialsPanel 取图必须传完整 item 含 packId/ref')
+  assert.match(card, /materialMediaUrl\(item,/, 'MaterialCard 取图必须传完整 item 含 packId/ref')
+  assert.match(detail, /materialMediaUrl\(item,/, 'MaterialDetail 取图必须传完整 item 含 packId/ref')
   assert.match(panel, /ref: item\.ref,/, 'MaterialsPanel 落盘必须传 item.ref')
 })
 

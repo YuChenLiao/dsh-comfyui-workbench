@@ -6,11 +6,40 @@
  */
 import type { MaterialCrop } from '../../../shared/materials/types.js'
 
-/** 纯函数：计算 CSS 背景定位样式，供卡片零 Canvas 开销高帧率裁切展示。 */
+/** 计算裁切单格的自然宽高比（用于防止非正方形格子被硬拉成 1:1）。 */
+export function cropAspectOf(crop: MaterialCrop, fallbackAspect?: number): number {
+  if (crop.kind === 'rect') {
+    return Math.max(1, crop.w) / Math.max(1, crop.h)
+  }
+  return typeof fallbackAspect === 'number' && Number.isFinite(fallbackAspect) && fallbackAspect > 0
+    ? fallbackAspect
+    : 1
+}
+
+export interface CropViewportStyle {
+  backgroundImage: string
+  backgroundSize: string
+  backgroundPosition: string
+  backgroundRepeat: string
+  aspectRatio: string
+  width: string
+  height: string
+  maxWidth: string
+  maxHeight: string
+}
+
+/** 纯函数：计算 CSS 等比内接容器与背景定位样式，供卡片零 Canvas 开销高帧率裁切展示。 */
 export function cropViewportStyle(
   imageUrl: string,
   crop: MaterialCrop,
-): { backgroundImage: string; backgroundSize: string; backgroundPosition: string; backgroundRepeat: string } {
+  fallbackAspect?: number,
+): CropViewportStyle {
+  const aspect = cropAspectOf(crop, fallbackAspect)
+  const roundedAspect = Math.round(aspect * 1000) / 1000
+  const boxSizing = aspect >= 1
+    ? { width: '100%', height: 'auto', maxWidth: '100%', maxHeight: '100%', aspectRatio: String(roundedAspect) }
+    : { width: 'auto', height: '100%', maxWidth: '100%', maxHeight: '100%', aspectRatio: String(roundedAspect) }
+
   if (crop.kind === 'rect') {
     const sw = Math.max(1, crop.sheetW)
     const sh = Math.max(1, crop.sheetH)
@@ -21,6 +50,7 @@ export function cropViewportStyle(
     const posX = sw > w ? (crop.x / (sw - w)) * 100 : 0
     const posY = sh > h ? (crop.y / (sh - h)) * 100 : 0
     return {
+      ...boxSizing,
       backgroundImage: `url("${imageUrl}")`,
       backgroundSize: `${sizeX.toFixed(3)}% ${sizeY.toFixed(3)}%`,
       backgroundPosition: `${posX.toFixed(3)}% ${posY.toFixed(3)}%`,
@@ -32,6 +62,7 @@ export function cropViewportStyle(
   const posX = cols > 1 ? (crop.col / (cols - 1)) * 100 : 0
   const posY = rows > 1 ? (crop.row / (rows - 1)) * 100 : 0
   return {
+    ...boxSizing,
     backgroundImage: `url("${imageUrl}")`,
     backgroundSize: `${cols * 100}% ${rows * 100}%`,
     backgroundPosition: `${posX.toFixed(3)}% ${posY.toFixed(3)}%`,

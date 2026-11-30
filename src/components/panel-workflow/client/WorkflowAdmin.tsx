@@ -103,8 +103,11 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
   /** 多文件导入的逐条结果（`load()` 会清 error，所以单独放一个不会被清的地方）。 */
   const [batchReport, setBatchReport] = useState<string[]>([])
 
-  /** 分组结果：搜索/筛选/排序都在这一个纯函数里。 */
-  const groups = groupWorkflows(items, { query, filter })
+  /** 分组结果：搜索/筛选/排序都在这一个纯函数里（组头红点同时反映缺模型与体检死/降级）。 */
+  const auditWarnIds = audit === null
+    ? undefined
+    : new Set([...audit.dead.map(row => row.workflowId), ...audit.degraded.map(row => row.workflowId)])
+  const groups = groupWorkflows(items, { query, filter, ...(auditWarnIds === undefined ? {} : { auditWarnIds }) })
   const filtering = isFiltering(query, filter)
   /** 搜索或筛选时强制全展 —— 否则"搜到了却因为组是折叠的而看不见"。 */
   const shown = resolveExpanded(groups, expanded, filtering)

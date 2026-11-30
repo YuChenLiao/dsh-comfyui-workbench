@@ -19,7 +19,7 @@ import { MaterialsPanel } from '../components/panel-materials/client/MaterialsPa
 import { MaterialCard } from '../components/panel-materials/client/MaterialCard.js'
 import { MaterialDetail } from '../components/panel-materials/client/MaterialDetail.js'
 import { PersonalEditor } from '../components/panel-materials/client/PersonalEditor.js'
-import { cropViewportStyle } from '../components/panel-materials/client/crop-canvas.js'
+import { cropAspectOf, cropViewportStyle } from '../components/panel-materials/client/crop-canvas.js'
 import MATERIALS_CSS from '../components/panel-materials/client/styles.css'
 import { Card } from '../components/panel-gallery/client/Card.js'
 import { ConfirmBulkRemove, ConfirmRemove } from '../components/panel-gallery/client/Confirm.js'
@@ -125,6 +125,7 @@ export const __test = {
   MaterialCard,
   MaterialDetail,
   PersonalEditor,
+  cropAspectOf,
   cropViewportStyle,
   MATERIALS_CSS,
   metaLine,

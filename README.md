@@ -30,7 +30,7 @@
 | `comfyui-workbench:poses` | 面板 + 工具 | 姿势库：288 组人体姿势 / 1439 个角度，搜索与体系、分类筛选，取线稿存进 uploads 当工作流输入图；另出 `comfyui_pose` 一个工具（给 `query` 搜、给 `id` 取图） |
 | `comfyui-workbench:costumes` | 面板 + 工具 | 衣装库：**面板可在写实 / 二次元两套之间切换**（1407 套实拍照风 + 1320 套二次元）；工具侧用 `comfyui_costume { source: "anime" }` 指定二次元版。两批都不含人物，搜索与分类筛选，**每条都带英文关键词**，取图存进 uploads 当参考图；另出 `comfyui_costume` 一个工具（给 `query` 搜、给 `id` 取图） |
 | `comfyui-workbench:characters` | 子库 + 工具 | 角色库：20 个 AI 娘设定板（三视图 / 表情 / 服装 / 道具 / 整板），来自 lmy414/ai-chan-sheets，**CC BY-NC-SA 4.0 仅非商业参考**；另出 `comfyui_character` 一个工具（给 `query` 搜、给 `id`+`view` 取图） |
-| `comfyui-workbench:materials` | 面板 + 工具 | 统一素材中心：挂载统一 `/materials/*` 路由、**女性角色外观图鉴**（`GladosAI/female-appearance-atlas` v80.0，7389 词条 / 246 组合卡，**CC BY-NC 4.0 仅非商业使用**，拼图板按需代理与单格裁切）与**本地个人素材库**（支持相册复制存图、外部库收藏、多槽位 OC 设定、纯提示词卡、标准 ZIP 导入导出）；另出 `comfyui_material` 统一检索/取用工具 |
+| `comfyui-workbench:materials` | 面板 + 工具 | 统一素材中心：挂载统一 `/materials/*` 路由、**女性角色外观图鉴**（`GladosAI/female-appearance-atlas` v81.0，7539 词条 / 246 组合卡，**CC BY-NC 4.0 仅非商业使用**，拼图板按需代理与单格裁切）与**本地个人素材库**（支持相册复制存图、外部库收藏、多槽位 OC 设定、纯提示词卡、标准 ZIP 导入导出）；另出 `comfyui_material` 统一检索/取用工具 |
 | `comfyui-workbench:generate` | 工具 | `comfyui_workflow`、`comfyui_run`、`comfyui_run_batch`、`comfyui_rerun`、`comfyui_runs`、`comfyui_node_search`、`comfyui_compose` |
 | `comfyui-workbench:edit` | 工具 | `comfyui_workflow_edit` |
 | `comfyui-workbench:sync-wait` | 工具（能力开关） | 决定三个出图工具是否暴露 `wait` 参数；关掉后一律异步、面板上「同步等结果」开关一并隐藏。本身不注册工具或路由，**只能通过 `disabledComponents` 关**（见下） |

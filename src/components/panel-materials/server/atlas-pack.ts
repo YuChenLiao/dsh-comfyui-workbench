@@ -96,6 +96,13 @@ export function createAtlasPack(options: CreateAtlasPackOptions): MaterialPackPr
       return images.fetch(size === 'full' ? media.full : media.thumb)
     },
 
+    fetchFile: async relativePath => {
+      if (!ATLAS_PATH.test(relativePath)) {
+        throw new Error(`图鉴图片路径无效：${relativePath}`)
+      }
+      return images.fetch(relativePath)
+    },
+
     materialize: async (id, slot, size, uploadsDir) => {
       const entry = index.get(id)
       if (entry === undefined) throw new Error(`图鉴里没有这个词条：${id}`)

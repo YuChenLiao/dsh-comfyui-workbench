@@ -439,7 +439,7 @@ assert.match(tags, /tagsEmpty/, '没有数据时给提示而不是一片空白')
 assert.match(tags, /class="ctg-sync"/, '该有「更新标签」按钮（断言类名，别被 title 里的文案键满足）')
 
 // 统一素材库面板与卡片/详情/个人编辑器：SSR 首帧完整
-const { MaterialsPanel, MaterialCard, MaterialDetail, PersonalEditor, cropViewportStyle, MATERIALS_CSS } = mod.__test
+const { MaterialsPanel, MaterialCard, MaterialDetail, PersonalEditor, cropAspectOf, cropViewportStyle, MATERIALS_CSS } = mod.__test
 assert.ok(MaterialsPanel !== undefined, '应当导出 MaterialsPanel（统一素材库面板）')
 assert.match(MATERIALS_CSS, /\.cma-root/, 'MATERIALS_CSS 该有根类')
 const materialsHtml = renderToStaticMarkup(React.createElement(MaterialsPanel, { t, visible: true, goToConversation() {} }))
@@ -448,10 +448,19 @@ assert.match(materialsHtml, /cma-bar/, '该有吸顶筛选条')
 assert.match(materialsHtml, /materialsOnlySafe/, '该有「只看常规」开关')
 assert.match(materialsHtml, /materialsAllPacks/, '该有「全部」跨库入口')
 
-// 拼图板图鉴卡（crop 裁切视口）+ 纯提示词卡（0 图）+ 个人编辑器 + 灯箱存为素材按钮
+// 拼图板图鉴卡（crop 等比裁切视口）+ 纯提示词卡（0 图）+ 个人编辑器 + 灯箱存为素材按钮
 const cropStyle = cropViewportStyle('/img/sheet.webp', { kind: 'rect', x: 768, y: 0, w: 768, h: 501, sheetW: 1536, sheetH: 1024 })
 assert.match(cropStyle.backgroundSize, /200\.000%/)
 assert.match(cropStyle.backgroundPosition, /100\.000% 0\.000%/)
+assert.equal(cropStyle.width, '100%', '横幅单格应贴满宽、高度自适应，禁止硬拉成正方形')
+assert.equal(cropStyle.height, 'auto')
+assert.equal(cropStyle.aspectRatio, '1.533')
+
+const portraitCropStyle = cropViewportStyle('/img/sheet.webp', { kind: 'rect', x: 0, y: 0, w: 512, h: 736, sheetW: 1024, sheetH: 1472 })
+assert.equal(portraitCropStyle.height, '100%', '竖幅单格应贴满高、宽度自适应，禁止硬拉成正方形')
+assert.equal(portraitCropStyle.width, 'auto')
+assert.equal(portraitCropStyle.aspectRatio, '0.696')
+assert.equal(cropAspectOf({ kind: 'grid', col: 0, row: 0, cols: 2, rows: 2 }, 0.7), 0.7)
 
 const atlasCardHtml = renderToStaticMarkup(React.createElement(MaterialCard, {
   item: {
@@ -472,12 +481,15 @@ const atlasCardHtml = renderToStaticMarkup(React.createElement(MaterialCard, {
   showPackBadge: true,
   onOpen() {},
   onCopyPrompt() {},
+  onSendPrompt() {},
   onAddToChat() {},
   onMaterialize() {},
   onCollect() {},
 }))
 assert.match(atlasCardHtml, /cma-crop-box/, '拼图板素材应渲染 crop 裁切视口')
+assert.match(atlasCardHtml, /pack=atlas&amp;file=images%2Fsheet\.webp/, '图鉴拼图板应按文件路径寻址以共享浏览器缓存')
 assert.match(atlasCardHtml, /materialsCollect/, '外部素材卡片应有收藏到个人库按钮')
+assert.match(atlasCardHtml, /materialsSendPrompt/, '带提示词的素材卡应有「发提示词」按钮')
 
 const promptOnlyCardHtml = renderToStaticMarkup(React.createElement(MaterialCard, {
   item: {
@@ -538,12 +550,21 @@ const detailHtml = renderToStaticMarkup(React.createElement(MaterialDetail, {
   busy: '',
   onClose() {},
   onCopyPrompt() {},
+  onSendPrompt() {},
   onAddToChat() {},
   onMaterialize() {},
   onCollect() {},
+  onCollectAll() {},
 }))
+assert.match(detailHtml, /cma-detail-crop-wrap/, '详情裁切容器应按真实宽高比居中')
 assert.match(detailHtml, /materialsViewSheet/, '图鉴详情应支持切换查看整张参考板')
 assert.match(detailHtml, /materialsDesignTip/, '图鉴详情应展示设计要点')
+assert.match(detailHtml, /materialsCollectAll/, '多槽位外部素材详情应支持收藏全部槽位')
+
+const materialsPanelSource = fs.readFileSync(path.join(here, '..', 'src/components/panel-materials/client/MaterialsPanel.tsx'), 'utf8')
+assert.doesNotMatch(materialsPanelSource, /window\.confirm/, '素材库删除应使用内置确认弹层，不用原生 window.confirm')
+assert.match(materialsPanelSource, /cma-ref-btn/, '组合卡成员引用应可点击预览')
+assert.match(materialsPanelSource, /cma-confirm-card/, '素材库应包含内置删除确认弹层')
 
 // 空列表：给出导入指引而不是一片空白
 const panel = renderToStaticMarkup(React.createElement(WorkflowAdmin, {

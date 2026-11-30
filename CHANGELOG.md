@@ -29,9 +29,10 @@
 ### 统一素材层、外观图鉴与个人素材库
 
 - **统一素材契约与转换层（`cwb-material-pack/v1`）**：新增 `src/shared/materials/`（`types` / `image-cache` / `pack-index` / `crop` / `zip` / `registry`），建立跨 entry 共享的 `rt.materialRegistry`；既有姿势 / 衣装（写实+二次元）/ 角色库通过运行时 Adapter 零破坏接入统一层，旧 `catalog.json`、旧 HTTP 路由与旧工具保持 100% 兼容。
-- **接入女性角色外观图鉴（`GladosAI/female-appearance-atlas` v80.0 完整版）**：通过 `scripts/import-atlas.mjs` 转换 **7,389 个配图词条**（含完整中文简介、设计要点、英文术语、9 大领域 / 213 类别、贴身/泳装/情趣/湿身 6 类常规筛选标记与精确裁切坐标）及 **246 套系统角色组合卡**；仓库仅随包元数据 + `data/atlas/NOTICE.md`（CC BY-NC 4.0 非商业署名说明），图片走 GitHub Pages WebP 按需代理缓存；针对拼图板采用「前端 CSS 裁切渲染 + 前端 Canvas 单格导出 + 服务端 sharp / ComfyUI Python-Pillow 探测裁切与诚实降级」两栖策略。
-- **个人素材库（`personal`，本地可写）**：落盘于 `~/.dsh-comfyui-workbench/personal-materials/`，支持 0 图纯提示词卡、单图参考、多槽位 OC 设定卡与个人组合卡；打通 **相册 Lightbox 一键「存为素材」**（经授权根校验后复制原图入库，不因清理相册断链）、**外部素材库一键「★ 收藏」**（图鉴自动裁单格本地存图）以及零依赖标准 ZIP（Store / Deflate）导入导出。
-- **统一「素材库」面板与顶层页签收口**：工作台顶层页签收敛为 5 个（`资产 | 工作流 | 素材库 | 标签 | 终端`），在「素材库」内统一提供子库切换、「全部」跨库搜索、1~2 级分类级联、角色组合卡浏览与持久化 `materials.onlySafe` 隐私开关；下线原 3 个独立旧前端面板避免双份死代码。
+- **接入女性角色外观图鉴（`GladosAI/female-appearance-atlas` v81.0 完整版）**：通过 `scripts/import-atlas.mjs` 转换 **7,539 个配图词条**（含完整中文简介、设计要点、英文术语、9 大领域 / 213 类别、贴身/泳装/情趣/湿身 6 类常规筛选标记与精确裁切坐标）及 **246 套系统角色组合卡**；仓库仅随包元数据 + `data/atlas/NOTICE.md`（CC BY-NC 4.0 非商业署名说明），图片走 GitHub Pages WebP 按需代理缓存；针对拼图板采用「前端 CSS 等比裁切渲染 + 同板浏览器缓存复用 + 前端 Canvas 单格导出 + 服务端 sharp / ComfyUI Python-Pillow 探测裁切与诚实降级」策略；`pack.json` 省略与 `en`/`full` 重复字段无损减重至 3.93 MB。
+- **个人素材库（`personal`，本地可写）**：落盘于 `~/.dsh-comfyui-workbench/personal-materials/`，支持 0 图纯提示词卡、单图参考、多槽位 OC 设定卡与个人组合卡 CRUD；打通 **相册 Lightbox 一键「存为素材」**（经授权根校验后复制原图入库，不因清理相册断链）、**外部素材库一键「★ 收藏 / ★ 收藏全部槽位」**（图鉴自动裁单格本地存图）以及零依赖标准 ZIP（Store / Deflate）导入导出。
+- **统一「素材库」面板与顶层页签收口**：工作台顶层页签收敛为 5 个（`资产 | 工作流 | 素材库 | 标签 | 终端`），在「素材库」内统一提供子库切换、「全部」跨库搜索（带 `countsByPack` 分库命中计数直达与相关度轮换排序）、1~2 级分类级联、组合卡成员点击预览与发提示词进对话、内置确认弹层与 `Esc` 层级关闭、持久化 `materials.onlySafe` 隐私开关；下线原 3 个独立旧前端面板避免双份死代码。
+- **工作流分组红点补齐**：[grouping.ts](src/components/panel-workflow/client/grouping.ts) 组头告警红点与「有告警」筛选同步纳入全库体检的 `dead`（缺节点）与 `degraded`（缺模型）。
 - **模型工具与编排升级**：新增统一 `comfyui_material` 工具（检索/取用图鉴、个人库、组合卡及跨库联合搜索，工具总数增至 14 个）；`comfyui_compose` 新增通用 `materials[]` 参数与 `style` 槽位语义识别，自动拼接纯提示词卡并拦截未裁切拼图板防误塞图槽。
 
 ## 0.8.3 — 2026-11-28

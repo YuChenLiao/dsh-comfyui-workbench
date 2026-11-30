@@ -91,7 +91,6 @@ function toMedia(visual, slot, label) {
   return {
     slot,
     label,
-    thumb: webp,
     full: webp,
     ...(aspect === undefined ? {} : { aspect }),
     crop,
@@ -221,7 +220,6 @@ async function runImport() {
         : {}),
       taxonomy: [meta.domainName, categoryName],
       tags,
-      ...(typeof raw.en === 'string' && raw.en.trim() !== '' ? { prompt: raw.en.trim() } : {}),
       ...(MATURE_CATEGORIES.has(raw.category || '') ? { adult: true } : {}),
       media,
       ...(Object.keys(extra).length > 0 ? { extra } : {}),
@@ -304,7 +302,8 @@ function runCheck() {
     if (typeof e.description === 'string' && e.description.length > 0) withDesc += 1
     assert.ok(Array.isArray(e.media) && e.media.length >= 1, `缺少媒体：${e.id}`)
     for (const m of e.media) {
-      assert.ok(SAFE_PATH.test(m.thumb) && SAFE_PATH.test(m.full), `不合规路径：${e.id} -> ${m.full}`)
+      const thumb = m.thumb ?? m.full
+      assert.ok(SAFE_PATH.test(thumb) && SAFE_PATH.test(m.full), `不合规路径：${e.id} -> ${m.full}`)
       assert.ok(m.crop && (m.crop.kind === 'rect' || m.crop.kind === 'grid'), `缺少合法裁切：${e.id}`)
       withCrop += 1
     }

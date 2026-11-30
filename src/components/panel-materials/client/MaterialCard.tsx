@@ -3,7 +3,7 @@
  */
 import { useState } from 'react'
 
-import { materialImageUrl } from '../../../client/api.js'
+import { materialMediaUrl } from '../../../client/api.js'
 import type { MaterialHitView } from '../../../client/api.js'
 import type { Translate } from '../../../client/i18n.js'
 import { cropViewportStyle } from './crop-canvas.js'
@@ -15,6 +15,7 @@ export interface MaterialCardProps {
   showPackBadge?: boolean
   onOpen: (item: MaterialHitView) => void
   onCopyPrompt: (item: MaterialHitView) => void
+  onSendPrompt?: (item: MaterialHitView) => void
   onAddToChat: (item: MaterialHitView) => void
   onMaterialize: (item: MaterialHitView) => void
   onCollect: (item: MaterialHitView) => void
@@ -29,6 +30,7 @@ export function MaterialCard({
   showPackBadge,
   onOpen,
   onCopyPrompt,
+  onSendPrompt,
   onAddToChat,
   onMaterialize,
   onCollect,
@@ -38,7 +40,7 @@ export function MaterialCard({
   const [imgBroken, setImgBroken] = useState(false)
   const cover = item.media[0]
   const isPersonal = item.packId === 'personal'
-  const coverUrl = cover !== undefined ? materialImageUrl(item.ref, cover.slot, 'thumb') : ''
+  const coverUrl = cover !== undefined ? materialMediaUrl(item, cover, 'thumb') : ''
   const isBusy = busy === item.ref
 
   return (
@@ -52,7 +54,7 @@ export function MaterialCard({
         ) : cover.crop !== undefined ? (
           <div
             className="cma-crop-box"
-            style={cropViewportStyle(coverUrl, cover.crop)}
+            style={cropViewportStyle(coverUrl, cover.crop, cover.aspect)}
             aria-label={item.name}
           />
         ) : imgBroken ? (
@@ -86,9 +88,16 @@ export function MaterialCard({
 
       <div className="cma-card-actions">
         {item.prompt !== undefined && item.prompt !== '' ? (
-          <button type="button" className="cma-btn" onClick={() => onCopyPrompt(item)} title={t('materialsCopyPrompt')}>
-            {t('materialsCopyPromptShort')}
-          </button>
+          <>
+            <button type="button" className="cma-btn" onClick={() => onCopyPrompt(item)} title={t('materialsCopyPrompt')}>
+              {t('materialsCopyPromptShort')}
+            </button>
+            {onSendPrompt !== undefined ? (
+              <button type="button" className="cma-btn" onClick={() => onSendPrompt(item)}>
+                {t('materialsSendPrompt')}
+              </button>
+            ) : null}
+          </>
         ) : null}
         {cover !== undefined ? (
           <button type="button" className="cma-btn" disabled={isBusy} onClick={() => onAddToChat(item)}>

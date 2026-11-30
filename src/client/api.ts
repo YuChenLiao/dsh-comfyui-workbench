@@ -998,6 +998,7 @@ export async function bootstrapWorkflowTemplates(kinds?: readonly string[]): Pro
 import type {
   MaterialCollectionHit,
   MaterialHit,
+  MaterialMedia,
   MaterialPackManifest,
   MaterialRole,
 } from '../shared/materials/types.js'
@@ -1056,11 +1057,36 @@ export async function fetchMaterialCollections(params: {
   }
 }
 
+/** 读取单条素材完整详情（组合卡成员点击预览用）。 */
+export async function fetchMaterialEntry(ref: string): Promise<MaterialHitView> {
+  const data = await apiJson('/materials/entry', { ref })
+  if (data.entry === undefined || data.entry === null) {
+    throw new Error(`找不到素材：${ref}`)
+  }
+  return data.entry as MaterialHitView
+}
+
 /** 统一素材取图 URL：强制携带完整 `ref`（`${packId}:${id}`）与 `slot`，跨库零撞号。 */
 export function materialImageUrl(ref: string, slot = '', size: 'thumb' | 'full' = 'thumb'): string {
   const qs = new URLSearchParams({ ref, size })
   if (slot !== '') qs.set('slot', slot)
   return `${API}/materials/image?${qs.toString()}`
+}
+
+/** 为带 crop 的远端拼图板返回按图板路径稳定寻址的 URL，同板多格共享浏览器缓存。 */
+export function materialMediaUrl(
+  item: Pick<MaterialHitView, 'packId' | 'ref'>,
+  media: Pick<MaterialMedia, 'slot' | 'thumb' | 'full' | 'crop'>,
+  size: 'thumb' | 'full' = 'thumb',
+): string {
+  if (media.crop !== undefined && item.packId === 'atlas') {
+    const file = size === 'full' ? media.full : (media.thumb || media.full)
+    if (file !== '') {
+      const qs = new URLSearchParams({ pack: item.packId, file })
+      return `${API}/materials/image?${qs.toString()}`
+    }
+  }
+  return materialImageUrl(item.ref, media.slot, size)
 }
 
 export async function materializeMaterial(body: {
@@ -1141,6 +1167,15 @@ export async function savePersonalCollection(body: {
   const bag = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : null
   if (!res.ok || bag?.ok !== true) {
     throw new Error(typeof bag?.message === 'string' ? bag.message : `保存组合卡失败：HTTP ${res.status}`)
+  }
+}
+
+export async function deletePersonalCollection(id: string): Promise<void> {
+  const res = await fetch(`${API}/materials/personal/collections?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+  const data: unknown = await res.json().catch(() => null)
+  const bag = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : null
+  if (!res.ok || bag?.ok !== true) {
+    throw new Error(typeof bag?.message === 'string' ? bag.message : `删除组合卡失败：HTTP ${res.status}`)
   }
 }
 

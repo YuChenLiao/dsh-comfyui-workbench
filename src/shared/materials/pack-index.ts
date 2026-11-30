@@ -10,6 +10,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { searchWithPrefixFallback } from '../search/fallback.js'
+import { scoreMaterialMatch } from './registry.js'
 import { formatRef } from './types.js'
 import type {
   MaterialCollection,
@@ -174,6 +175,19 @@ export function createPackIndex(options: CreatePackIndexOptions): PackIndex {
       if (parsed.schema !== 'cwb-material-pack/v1' || !Array.isArray(parsed.entries)) {
         throw new Error(`素材包格式不对（期望 cwb-material-pack/v1）：${file}`)
       }
+      // 读取时无损补全精简包省略的冗余字段（prompt ??= en，thumb ||= full）
+      for (const entry of parsed.entries) {
+        if (entry.prompt === undefined && entry.en !== undefined && entry.en !== '') {
+          entry.prompt = entry.en
+        }
+        if (Array.isArray(entry.media)) {
+          for (const media of entry.media) {
+            if (typeof media.thumb !== 'string' || media.thumb === '') {
+              media.thumb = media.full
+            }
+          }
+        }
+      }
       loaded = parsed
       for (const entry of parsed.entries) {
         byId.set(entry.id, entry)
@@ -225,9 +239,15 @@ export function createPackIndex(options: CreatePackIndexOptions): PackIndex {
       }
 
       const outcome = searchWithPrefixFallback(query, filterWith)
+      const usedTerms = outcome.usedQuery.trim() === ''
+        ? []
+        : outcome.usedQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
+      const ranked = usedTerms.length > 0
+        ? [...outcome.list].sort((a, b) => scoreMaterialMatch(b, usedTerms) - scoreMaterialMatch(a, usedTerms))
+        : outcome.list
       return {
-        total: outcome.list.length,
-        items: outcome.list.slice(offset, offset + limit).map(entry => toHit(pack, entry)),
+        total: ranked.length,
+        items: ranked.slice(offset, offset + limit).map(entry => toHit(pack, entry)),
         usedQuery: outcome.usedQuery,
         fellBack: outcome.fellBack,
         droppedTail: outcome.droppedTail,

@@ -186,6 +186,38 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
           return
         }
         const p = url.searchParams
+        const packId = (p.get('pack') ?? '').trim()
+        const file = (p.get('file') ?? '').trim()
+        if (packId !== '' || file !== '') {
+          if (packId === '' || file === '') {
+            sendJson(res, 400, { ok: false, error: 'bad-path', message: '缺少 pack 或 file 参数。' })
+            return
+          }
+          if (file.includes('..') || file.includes('\\') || file.startsWith('/')) {
+            sendJson(res, 400, { ok: false, error: 'bad-path', message: '无效的图片路径。' })
+            return
+          }
+          const provider = registry.getPack(packId)
+          if (provider === undefined || provider.fetchFile === undefined) {
+            sendJson(res, 404, { ok: false, error: 'not-found', message: `不支持按路径取图的素材包：${packId}` })
+            return
+          }
+          try {
+            const image = await provider.fetchFile(file)
+            res.writeHead(200, {
+              'Content-Type': image.mediaType,
+              'Cache-Control': image.from === 'local' ? 'no-cache' : 'public, max-age=86400',
+              'Content-Length': String(image.buffer.length),
+            })
+            res.end(image.buffer)
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error)
+            const status = msg.includes('路径无效') ? 400 : 502
+            sendJson(res, status, { ok: false, error: status === 400 ? 'bad-path' : 'image-failed', message: msg })
+          }
+          return
+        }
+
         const ref = (p.get('ref') ?? '').trim()
         const slot = (p.get('slot') ?? '').trim()
         const size = p.get('size') === 'full' ? 'full' : 'thumb'

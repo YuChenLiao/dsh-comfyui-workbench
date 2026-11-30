@@ -6,7 +6,7 @@
  * 2. 外部素材库卡片/详情点「★ 收藏到个人库」（预填名称/分类/提示词并带入单图或裁好单格）；
  * 3. 相册 Lightbox 点「存为素材」（预填文件名、完整正负向提示词与 `fromAssetPath` 服务端复制）。
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { createPersonalMaterial, materialImageUrl, updatePersonalMaterial } from '../../../client/api.js'
 import type { MaterialHitView } from '../../../client/api.js'
@@ -83,6 +83,19 @@ export function PersonalEditor({ t, initial, onClose, onSaved }: PersonalEditorP
   const [useAssetCopy, setUseAssetCopy] = useState(Boolean(initial.fromAssetPath))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+
+  // 捕获阶段优先接管 Esc，确保从灯箱或详情弹层之上打开时只关编辑器本身
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [onClose])
 
   const pickFiles = async (files: FileList | null): Promise<void> => {
     if (files === null || files.length === 0) return

@@ -132,12 +132,13 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
     if (activePath === null) return undefined
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
-        // 确认层开着时，Esc 只关确认层：别把底下的灯箱一起关掉。
-        if (pendingDelete !== null) setPendingDelete(null)
+        // 上层弹层优先关闭，不连带关掉灯箱
+        if (materialTarget !== null) setMaterialTarget(null)
+        else if (pendingDelete !== null) setPendingDelete(null)
         else setActivePath(null)
         return
       }
-      if (pendingDelete !== null) return
+      if (pendingDelete !== null || materialTarget !== null) return
       if (event.key === 'ArrowLeft') {
         event.preventDefault()
         stepActive(-1)
@@ -148,7 +149,7 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [activePath, pendingDelete, items])
+  }, [activePath, pendingDelete, materialTarget, items])
 
   const handlers = { goToConversation }
 

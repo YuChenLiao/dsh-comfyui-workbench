@@ -225,13 +225,22 @@ test('底模名前后空格不影响分组', () => {
   assert.equal(groups.length, 1, '带空格的底模名应当与不带空格的分到同一组')
 })
 
-test('组级告警：组内有一个模板缺模型，整组 warning 为 true', () => {
+test('组级告警：组内有一个模板缺模型或体检告警（含 dead 缺节点），整组 warning 为 true 且命中筛选', () => {
   const groups = groupWorkflows([
     item({ workflowId: 'ok', model: 'aaa.safetensors' }),
     item({ workflowId: 'bad', model: 'aaa.safetensors', missingModels: ['x.safetensors'] }),
-  ])
-  assert.equal(groups.length, 1)
-  assert.equal(groups[0].warning, true, '组头红点靠这个字段（收起时也要看得见）')
+    item({ workflowId: 'dead-wf', model: 'bbb.safetensors' }),
+  ], { auditWarnIds: new Set(['dead-wf']) })
+  assert.equal(groups.length, 2)
+  assert.equal(groups.find(g => g.label === 'aaa').warning, true, '缺模型应点亮组头红点')
+  assert.equal(groups.find(g => g.label === 'bbb').warning, true, '体检 dead 缺节点也应点亮组头红点')
+
+  const warningOnly = groupWorkflows([
+    item({ workflowId: 'ok', model: 'aaa.safetensors' }),
+    item({ workflowId: 'dead-wf', model: 'bbb.safetensors' }),
+  ], { filter: 'warning', auditWarnIds: new Set(['dead-wf']) })
+  assert.equal(warningOnly.length, 1)
+  assert.equal(warningOnly[0].items[0].workflowId, 'dead-wf')
 
   const clean = groupWorkflows([item({ workflowId: 'ok', model: 'aaa.safetensors' })])
   assert.equal(clean[0].warning, false)

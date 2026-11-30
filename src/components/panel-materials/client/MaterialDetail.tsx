@@ -1,9 +1,9 @@
 /**
  * 统一素材详情弹层：多槽位切换、图鉴单格/整板切换、完整简介与设计要点、收藏到个人库。
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
-import { materialImageUrl } from '../../../client/api.js'
+import { materialMediaUrl } from '../../../client/api.js'
 import type { MaterialHitView } from '../../../client/api.js'
 import type { Translate } from '../../../client/i18n.js'
 import { cropViewportStyle } from './crop-canvas.js'
@@ -12,11 +12,14 @@ export interface MaterialDetailProps {
   item: MaterialHitView
   t: Translate
   busy: string
+  disableEsc?: boolean
   onClose: () => void
   onCopyPrompt: (item: MaterialHitView) => void
+  onSendPrompt?: (item: MaterialHitView) => void
   onAddToChat: (item: MaterialHitView, slot: string) => void
   onMaterialize: (item: MaterialHitView, slot: string) => void
   onCollect: (item: MaterialHitView, slot: string) => void
+  onCollectAll?: (item: MaterialHitView) => void
   onEdit?: (item: MaterialHitView) => void
   onDelete?: (item: MaterialHitView) => void
 }
@@ -25,20 +28,40 @@ export function MaterialDetail({
   item,
   t,
   busy,
+  disableEsc,
   onClose,
   onCopyPrompt,
+  onSendPrompt,
   onAddToChat,
   onMaterialize,
   onCollect,
+  onCollectAll,
   onEdit,
   onDelete,
 }: MaterialDetailProps): React.ReactElement {
   const [activeSlot, setActiveSlot] = useState(item.media[0]?.slot ?? '')
   const [showFullSheet, setShowFullSheet] = useState(false)
 
+  useEffect(() => {
+    setActiveSlot(item.media[0]?.slot ?? '')
+    setShowFullSheet(false)
+  }, [item.ref])
+
+  useEffect(() => {
+    if (disableEsc === true) return undefined
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [disableEsc, onClose])
+
   const currentMedia = item.media.find(m => m.slot === activeSlot) ?? item.media[0]
   const currentSlot = currentMedia?.slot ?? ''
-  const imgUrl = currentMedia !== undefined ? materialImageUrl(item.ref, currentSlot, 'full') : ''
+  const imgUrl = currentMedia !== undefined ? materialMediaUrl(item, currentMedia, 'full') : ''
   const designTip = typeof item.extra?.designTip === 'string' ? item.extra.designTip : ''
   const isPersonal = item.packId === 'personal'
   const isBusy = busy === item.ref
@@ -59,11 +82,13 @@ export function MaterialDetail({
           {currentMedia !== undefined ? (
             <div className="cma-detail-stage">
               {currentMedia.crop !== undefined && !showFullSheet ? (
-                <div
-                  className="cma-detail-crop"
-                  style={cropViewportStyle(imgUrl, currentMedia.crop)}
-                  aria-label={item.name}
-                />
+                <div className="cma-detail-crop-wrap">
+                  <div
+                    className="cma-detail-crop"
+                    style={cropViewportStyle(imgUrl, currentMedia.crop, currentMedia.aspect)}
+                    aria-label={item.name}
+                  />
+                </div>
               ) : (
                 <img className="cma-detail-img" src={imgUrl} alt={item.name} />
               )}
@@ -147,9 +172,16 @@ export function MaterialDetail({
 
             <div className="cma-detail-actions">
               {item.prompt !== undefined && item.prompt !== '' ? (
-                <button type="button" className="cma-btn" onClick={() => onCopyPrompt(item)}>
-                  {t('materialsCopyPrompt')}
-                </button>
+                <>
+                  <button type="button" className="cma-btn" onClick={() => onCopyPrompt(item)}>
+                    {t('materialsCopyPrompt')}
+                  </button>
+                  {onSendPrompt !== undefined ? (
+                    <button type="button" className="cma-btn" onClick={() => onSendPrompt(item)}>
+                      {t('materialsSendPrompt')}
+                    </button>
+                  ) : null}
+                </>
               ) : null}
               {currentMedia !== undefined ? (
                 <button type="button" className="cma-btn" disabled={isBusy} onClick={() => onAddToChat(item, currentSlot)}>
@@ -171,9 +203,16 @@ export function MaterialDetail({
                   ) : null}
                 </>
               ) : (
-                <button type="button" className="cma-btn" disabled={isBusy} onClick={() => onCollect(item, currentSlot)}>
-                  {t('materialsCollect')}
-                </button>
+                <>
+                  <button type="button" className="cma-btn" disabled={isBusy} onClick={() => onCollect(item, currentSlot)}>
+                    {t('materialsCollect')}
+                  </button>
+                  {item.media.length > 1 && onCollectAll !== undefined ? (
+                    <button type="button" className="cma-btn" disabled={isBusy} onClick={() => onCollectAll(item)}>
+                      {t('materialsCollectAll')}
+                    </button>
+                  ) : null}
+                </>
               )}
             </div>
           </div>
