@@ -572,6 +572,17 @@ export async function emptyTrash(): Promise<number> {
   return Number(body.removed) || 0
 }
 
+/** 触发拉起本机托管或复用外部 ComfyUI（非阻塞，进度由 `/service/stats` 反映）。 */
+export async function startService(): Promise<{ started: boolean; service?: unknown }> {
+  const res = await fetch(`${API}/service/start`, { method: 'POST' })
+  const body = await res.json().catch(() => null)
+  if (!res.ok || body?.ok !== true) throw new Error(body?.message ?? `启动失败：HTTP ${res.status}`)
+  return {
+    started: body.started === true,
+    ...(body.service === undefined ? {} : { service: body.service }),
+  }
+}
+
 /** 停掉本插件拉起的 ComfyUI 进程（外部实例不会被停）。 */
 export async function stopService(): Promise<{ stopped: boolean; message?: string }> {
   const res = await fetch(`${API}/service/stop`, { method: 'POST' })
@@ -990,5 +1001,216 @@ export async function bootstrapWorkflowTemplates(kinds?: readonly string[]): Pro
     created: Array.isArray(bag.created) ? (bag.created as string[]) : [],
     skipped: Array.isArray(bag.skipped) ? (bag.skipped as string[]) : [],
     ...(typeof bag.blocked === 'string' ? { blocked: bag.blocked } : {}),
+  }
+}
+
+// ── 统一素材中心 API ──
+
+import type {
+  MaterialCollectionHit,
+  MaterialHit,
+  MaterialMedia,
+  MaterialPackManifest,
+  MaterialRole,
+} from '../shared/materials/types.js'
+
+export type MaterialPackManifestView = MaterialPackManifest
+export type MaterialHitView = MaterialHit
+export type MaterialCollectionHitView = MaterialCollectionHit
+
+export async function fetchMaterialPacks(): Promise<MaterialPackManifestView[]> {
+  const data = await apiJson('/materials/packs')
+  return Array.isArray(data.packs) ? (data.packs as MaterialPackManifestView[]) : []
+}
+
+export async function searchMaterials(params: {
+  pack?: string
+  query?: string
+  role?: MaterialRole | ''
+  category?: string
+  subcategory?: string
+  safe?: boolean
+  limit?: number
+  offset?: number
+}): Promise<{ items: MaterialHitView[]; total: number; countsByPack?: Record<string, number> }> {
+  const qs: Record<string, string> = {}
+  if (params.pack !== undefined && params.pack !== '') qs.pack = params.pack
+  if (params.query !== undefined && params.query !== '') qs.q = params.query
+  if (params.role !== undefined && params.role !== '') qs.role = params.role
+  if (params.category !== undefined && params.category !== '') qs.category = params.category
+  if (params.subcategory !== undefined && params.subcategory !== '') qs.subcategory = params.subcategory
+  if (params.safe === true) qs.safe = '1'
+  if (params.limit !== undefined) qs.limit = String(params.limit)
+  if (params.offset !== undefined && params.offset > 0) qs.offset = String(params.offset)
+  const data = await apiJson('/materials/search', qs)
+  return {
+    items: Array.isArray(data.items) ? (data.items as MaterialHitView[]) : [],
+    total: typeof data.total === 'number' ? data.total : 0,
+    ...(data.countsByPack !== undefined ? { countsByPack: data.countsByPack as Record<string, number> } : {}),
+  }
+}
+
+export async function fetchMaterialCollections(params: {
+  pack?: string
+  query?: string
+  limit?: number
+  offset?: number
+}): Promise<{ items: MaterialCollectionHitView[]; total: number }> {
+  const qs: Record<string, string> = {}
+  if (params.pack !== undefined && params.pack !== '') qs.pack = params.pack
+  if (params.query !== undefined && params.query !== '') qs.q = params.query
+  if (params.limit !== undefined) qs.limit = String(params.limit)
+  if (params.offset !== undefined && params.offset > 0) qs.offset = String(params.offset)
+  const data = await apiJson('/materials/collections', qs)
+  return {
+    items: Array.isArray(data.items) ? (data.items as MaterialCollectionHitView[]) : [],
+    total: typeof data.total === 'number' ? data.total : 0,
+  }
+}
+
+/** 读取单条素材完整详情（组合卡成员点击预览用）。 */
+export async function fetchMaterialEntry(ref: string): Promise<MaterialHitView> {
+  const data = await apiJson('/materials/entry', { ref })
+  if (data.entry === undefined || data.entry === null) {
+    throw new Error(`找不到素材：${ref}`)
+  }
+  return data.entry as MaterialHitView
+}
+
+/** 统一素材取图 URL：强制携带完整 `ref`（`${packId}:${id}`）与 `slot`，跨库零撞号。 */
+export function materialImageUrl(ref: string, slot = '', size: 'thumb' | 'full' = 'thumb'): string {
+  const qs = new URLSearchParams({ ref, size })
+  if (slot !== '') qs.set('slot', slot)
+  return `${API}/materials/image?${qs.toString()}`
+}
+
+/** 为带 crop 的远端拼图板返回按图板路径稳定寻址的 URL，同板多格共享浏览器缓存。 */
+export function materialMediaUrl(
+  item: Pick<MaterialHitView, 'packId' | 'ref'>,
+  media: Pick<MaterialMedia, 'slot' | 'thumb' | 'full' | 'crop'>,
+  size: 'thumb' | 'full' = 'thumb',
+): string {
+  if (media.crop !== undefined && item.packId === 'atlas') {
+    const file = size === 'full' ? media.full : (media.thumb || media.full)
+    if (file !== '') {
+      const qs = new URLSearchParams({ pack: item.packId, file })
+      return `${API}/materials/image?${qs.toString()}`
+    }
+  }
+  return materialImageUrl(item.ref, media.slot, size)
+}
+
+export async function materializeMaterial(body: {
+  ref: string
+  slot?: string
+  size?: 'thumb' | 'full'
+  croppedDataUrl?: string
+}): Promise<{ file: string; mediaType: string; cropped?: boolean; note?: string }> {
+  const res = await fetch(`${API}/materials/fetch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const data: unknown = await res.json().catch(() => null)
+  const bag = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : null
+  if (!res.ok || bag?.ok !== true || typeof bag.file !== 'string') {
+    throw new Error(typeof bag?.message === 'string' ? bag.message : `落盘失败：HTTP ${res.status}`)
+  }
+  return {
+    file: bag.file,
+    mediaType: typeof bag.mediaType === 'string' ? bag.mediaType : 'image/png',
+    ...(typeof bag.cropped === 'boolean' ? { cropped: bag.cropped } : {}),
+    ...(typeof bag.note === 'string' ? { note: bag.note } : {}),
+  }
+}
+
+export async function createPersonalMaterial(body: Record<string, unknown>): Promise<MaterialHitView> {
+  const res = await fetch(`${API}/materials/personal/entries`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const data: unknown = await res.json().catch(() => null)
+  const bag = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : null
+  if (!res.ok || bag?.ok !== true || bag.entry === undefined) {
+    throw new Error(typeof bag?.message === 'string' ? bag.message : `创建失败：HTTP ${res.status}`)
+  }
+  return bag.entry as MaterialHitView
+}
+
+export async function updatePersonalMaterial(body: Record<string, unknown>): Promise<MaterialHitView> {
+  const res = await fetch(`${API}/materials/personal/entry`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const data: unknown = await res.json().catch(() => null)
+  const bag = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : null
+  if (!res.ok || bag?.ok !== true || bag.entry === undefined) {
+    throw new Error(typeof bag?.message === 'string' ? bag.message : `更新失败：HTTP ${res.status}`)
+  }
+  return bag.entry as MaterialHitView
+}
+
+export async function deletePersonalMaterial(id: string): Promise<void> {
+  const res = await fetch(`${API}/materials/personal/entry?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+  const data: unknown = await res.json().catch(() => null)
+  const bag = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : null
+  if (!res.ok || bag?.ok !== true) {
+    throw new Error(typeof bag?.message === 'string' ? bag.message : `删除失败：HTTP ${res.status}`)
+  }
+}
+
+export async function savePersonalCollection(body: {
+  id?: string
+  name: string
+  description?: string
+  palette?: string
+  refs: string[]
+  prompt?: string
+}): Promise<void> {
+  const res = await fetch(`${API}/materials/personal/collections`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const data: unknown = await res.json().catch(() => null)
+  const bag = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : null
+  if (!res.ok || bag?.ok !== true) {
+    throw new Error(typeof bag?.message === 'string' ? bag.message : `保存组合卡失败：HTTP ${res.status}`)
+  }
+}
+
+export async function deletePersonalCollection(id: string): Promise<void> {
+  const res = await fetch(`${API}/materials/personal/collections?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+  const data: unknown = await res.json().catch(() => null)
+  const bag = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : null
+  if (!res.ok || bag?.ok !== true) {
+    throw new Error(typeof bag?.message === 'string' ? bag.message : `删除组合卡失败：HTTP ${res.status}`)
+  }
+}
+
+export function exportPersonalMaterialsUrl(): string {
+  return `${API}/materials/personal/export`
+}
+
+export async function importPersonalMaterials(
+  file: Blob,
+  mode: 'merge' | 'rename' = 'merge',
+): Promise<{ added: number; skipped: number; renamed: number; collectionsAdded: number }> {
+  const res = await fetch(`${API}/materials/personal/import?mode=${mode}`, {
+    method: 'POST',
+    body: file,
+  })
+  const data: unknown = await res.json().catch(() => null)
+  const bag = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : null
+  if (!res.ok || bag?.ok !== true) {
+    throw new Error(typeof bag?.message === 'string' ? bag.message : `导入失败：HTTP ${res.status}`)
+  }
+  return {
+    added: typeof bag.added === 'number' ? bag.added : 0,
+    skipped: typeof bag.skipped === 'number' ? bag.skipped : 0,
+    renamed: typeof bag.renamed === 'number' ? bag.renamed : 0,
+    collectionsAdded: typeof bag.collectionsAdded === 'number' ? bag.collectionsAdded : 0,
   }
 }

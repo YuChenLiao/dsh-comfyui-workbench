@@ -422,3 +422,106 @@ test('词表回归：「服装设定图」不能被角色词表吃掉（否则�
   assert.doesNotMatch(String(costume?.why), /按槽位顺序/, '衣装明明有 label 线索，不该退化成顺序推断')
   fs.rmSync(dir, { recursive: true, force: true })
 })
+
+test('统一素材注册表接入 compose：纯提示词卡、style 槽位匹配与未裁切拼图板防误塞', async () => {
+  const { createMaterialRegistry, createPersonalMaterialsStore, planSlots } = await import('../lib/index.js')
+  const { dir, workflowsDir, materials } = makeDeps()
+  const TINY_PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  )
+
+  // 1) style 槽位语义识别
+  const stylePlan = planSlots(
+    [{ name: 'img_style', label: '画风参考 IPAdapter', type: 'image' }],
+    ['style'],
+  )
+  assert.equal(stylePlan.assignments[0]?.slot, 'img_style')
+  assert.equal(stylePlan.assignments[0]?.role, 'style')
+
+  // 2) 注册个人库（纯提示词卡 + 有图角色卡）+ 一个模拟未裁切拼图板包
+  const registry = createMaterialRegistry()
+  const personal = createPersonalMaterialsStore({ dir: path.join(dir, 'personal') })
+  personal.createEntry({
+    id: 'prompt_recipe',
+    role: 'prompt',
+    name: '油画质感配方',
+    prompt: 'oil painting texture, dramatic chiaroscuro',
+    negativePrompt: 'flat shading',
+  })
+  personal.createEntry({
+    id: 'my_oc',
+    role: 'character',
+    name: '自家OC',
+    prompt: 'my_oc_trigger',
+    images: [{ slot: 'turnaround', label: '三视图', buffer: TINY_PNG }],
+  })
+  registry.register(personal)
+  registry.register({
+    id: 'mock-atlas',
+    manifest: () => ({
+      id: 'mock-atlas',
+      name: '模拟图鉴',
+      version: '1',
+      kind: 'remote',
+      writable: false,
+      defaultRole: 'style',
+      count: 1,
+      adultCount: 0,
+      safeCount: 1,
+      collectionCount: 0,
+      facets: [],
+      roles: { style: 1 },
+    }),
+    search: () => ({ items: [], total: 0 }),
+    get: id => (id === 'XG002'
+      ? {
+        id: 'XG002',
+        role: 'style',
+        name: '欧漫清线',
+        en: 'Franco-Belgian clear line comics',
+        taxonomy: ['画风'],
+        tags: [],
+        prompt: 'Franco-Belgian clear line comics',
+        media: [{ slot: 'main', label: '主图', thumb: 'a.webp', full: 'a.webp' }],
+      }
+      : undefined),
+    fetchImage: async () => ({ buffer: TINY_PNG, mediaType: 'image/png', from: 'local' }),
+    materialize: async () => ({
+      file: path.join(dir, 'uncropped_sheet.webp'),
+      mediaType: 'image/webp',
+      cropped: false,
+      note: '无裁剪器',
+    }),
+  })
+
+  const tool = composeTool({
+    workflowsDir,
+    getMaterials: () => materials,
+    getMaterialRegistry: () => registry,
+    uploadsDir: () => path.join(dir, 'uploads'),
+    outputDir: dir,
+  })
+
+  const res = await tool.execute({
+    workflowId: 'labeled-image',
+    materials: [
+      { ref: 'personal:my_oc', slot: 'turnaround' },
+      { ref: 'personal:prompt_recipe' },
+      { ref: 'mock-atlas:XG002' },
+    ],
+  })
+  assert.equal(res.ok, true)
+  // 个人 OC 图应进角色槽
+  assert.equal(res.filled.some(f => f.from === 'character:personal:my_oc' && f.slot === 'image_11'), true)
+  // 未裁切拼图板绝不能被静默塞进任何图槽
+  assert.equal(res.filled.some(f => f.from.includes('mock-atlas:XG002')), false, '未裁切拼图板不能被误塞进图槽')
+  assert.ok(res.assumptions.some(line => line.includes('拦截未裁切拼图板')), '拦截行为必须写进 assumptions')
+  // 提示词应包含纯提示词卡、OC 触发词、以及图鉴的英文画风词
+  const promptVal = String(Object.values(res.call.vars).find(v => typeof v === 'string' && v.includes('oil painting')) ?? '')
+  assert.ok(promptVal.includes('oil painting texture'))
+  assert.ok(promptVal.includes('my_oc_trigger'))
+  assert.ok(promptVal.includes('Franco-Belgian clear line comics'))
+
+  fs.rmSync(dir, { recursive: true, force: true })
+})

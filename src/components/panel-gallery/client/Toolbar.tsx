@@ -52,8 +52,12 @@ export function Toolbar(props: ToolbarProps): React.ReactElement {
         <span className="cfa-title">{t('tabAssets')}</span>
         {total > 0 ? (
           <span className="cfa-count">
-            {/* 隐藏时显示「可见 / 总数」：只显示总数会让人以为列表坏了 */}
-            {hideNsfw && visibleCount < loadedCount ? `${visibleCount} / ${loadedCount}` : String(loadedCount)}
+            {/* 有 NSFW 隐藏显示「可见 / 总数」；分页未全加载时显示「已加载 / 总数」 */}
+            {hideNsfw && visibleCount < loadedCount
+              ? `${visibleCount} / ${total}`
+              : loadedCount < total
+                ? `${loadedCount} / ${total}`
+                : String(total)}
           </span>
         ) : null}
       </div>

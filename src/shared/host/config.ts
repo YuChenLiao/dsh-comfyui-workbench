@@ -7,6 +7,9 @@ export const DEFAULT_BASE_URL = 'http://127.0.0.1:8188'
 /** 姿势线稿的默认图床。上游是 Cloudflare 上的静态站，实测 thumbs/img 两条路径都在。 */
 export const DEFAULT_POSES_ORIGIN = 'https://ai-pose-gallery.anhao.app'
 
+/** 外观图鉴（female-appearance-atlas）的默认图床（GitHub Pages WebP 拼图板）。 */
+export const DEFAULT_ATLAS_ORIGIN = 'https://gladosai.github.io/female-appearance-atlas'
+
 /** 归一化后的宿主配置。 */
 export interface Settings {
   // ── 资产库 ──
@@ -97,6 +100,10 @@ export interface Settings {
    * 「服务端代理」变成任意地址的出口，所以只接受 https。
    */
   posesOrigin: string
+  /** 外观图鉴（female-appearance-atlas）的图床根地址，必须 https。 */
+  atlasOrigin: string
+  /** 个人素材库目录；null 表示用默认（~/.dsh-comfyui-workbench/personal-materials）。 */
+  personalMaterialsDir: string | null
 }
 
 /** 环境变量 → 配置键（与既有插件同名，保证三个插件指向同一台服务）。 */
@@ -203,5 +210,12 @@ export function resolveSettings(input: unknown, env: NodeJS.ProcessEnv = process
       // 代理只该指向一个 https 图床；配错了回退默认，而不是让配置把出口放开
       return /^https:\/\//.test(value) ? value : DEFAULT_POSES_ORIGIN
     })(),
+    atlasOrigin: (() => {
+      const value = str(raw.atlasOrigin, DEFAULT_ATLAS_ORIGIN).replace(/\/+$/, '')
+      return /^https:\/\//.test(value) ? value : DEFAULT_ATLAS_ORIGIN
+    })(),
+    personalMaterialsDir: typeof raw.personalMaterialsDir === 'string' && raw.personalMaterialsDir.trim() !== ''
+      ? raw.personalMaterialsDir.trim()
+      : null,
   }
 }

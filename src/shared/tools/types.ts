@@ -1,6 +1,7 @@
 import type { AssetIndex } from '../../components/panel-gallery/server/store/index.js'
 import type { ComfyClient } from '../comfy/index.js'
 import type { LoggerLike } from '../host/types.js'
+import type { MaterialRegistry } from '../materials/types.js'
 
 /** 文本块。 */
 export interface ToolText {
@@ -179,6 +180,10 @@ export interface ToolDeps {
   logger?: LoggerLike | undefined
   /** 素材取用面（惰性取：两条素材 entry 的 apply 可能晚于本工具注册）。 */
   getMaterials?: () => MaterialSource | undefined
+  /** 统一素材注册表（惰性取：所有视觉素材包与个人库均注册在此）。 */
+  getMaterialRegistry?: () => MaterialRegistry | undefined
+  /** 供 `comfyui_compose` 将注册表素材落盘到 uploads 目录。 */
+  uploadsDir?: () => string
 }
 
 /** 统一输出：结果按 JSON 文本渲染。 */

@@ -21,6 +21,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { createCharacterRoutes } from '../components/panel-characters/server/routes.js'
+import { charactersPackAdapter } from '../components/panel-characters/server/adapter.js'
 import { bundledCharacterCatalogPath, createCharactersIndex } from '../components/panel-characters/server/catalog.js'
 import { characterTool } from '../components/panel-characters/server/tools.js'
 import { createImageCache } from '../components/panel-poses/server/images.js'
@@ -156,6 +157,8 @@ function applyInner(ctx: HostContext, config: unknown): void {
 
   const rt = acquire(ctx, config)
   onHostDispose(ctx, 'characters: runtime', () => release(ctx))
+  const unregisterCharacterPack = rt.materialRegistry.register(charactersPackAdapter(index, images))
+  onHostDispose(ctx, 'characters: materialRegistry', unregisterCharacterPack)
 
   // 素材面的第三半（姿势库与衣装库各占一半，工具侧惰性取）：
   // 让 `comfyui_compose` 能直接吃角色设定板，不必让模型自己落盘再传路径。

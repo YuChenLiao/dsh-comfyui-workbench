@@ -12,7 +12,7 @@ import { sendJson } from '../../../shared/http/respond.js'
 import { removeWorkflow } from '../../../shared/workflow/index.js'
 import { createRerunHandler, createRunHandler } from './run-api.js'
 import type { ArtifactIndexSink } from './run-api.js'
-import { handleServiceStatus, handleServiceStop } from './service-api.js'
+import { handleServiceStart, handleServiceStatus, handleServiceStop } from './service-api.js'
 import { handleWorkflowDetail, handleWorkflowImport, handleWorkflowList, handleWorkflowUpdate, workflowIdFromPath } from './workflows-api.js'
 
 
@@ -332,6 +332,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
         }
       },
       '/service': handleServiceStatus.bind(null, supervisor),
+      '/service/start': handleServiceStart.bind(null, supervisor),
       '/service/stop': handleServiceStop.bind(null, supervisor),
       // 面板顶部控制条要的两样：显存（够不够）与活跃任务（卡住了没有）。
       // 只读；服务没起来时仍然回活跃任务，面板据此显示"离线"而不是整块消失。

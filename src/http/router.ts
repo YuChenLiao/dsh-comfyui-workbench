@@ -25,7 +25,7 @@ export const PREFIX = '/comfyui-workbench/api'
 const WRITABLE = new Set(['/delete', '/delete-many', '/assets/rebuild', '/run', '/service/stop', '/upload', '/trash/restore', '/trash/empty'])
 
 /** 这些只接受 POST（GET 也没有语义）。 */
-const POST_ONLY = new Set(['/run', '/rerun', '/free', '/interrupt'])
+const POST_ONLY = new Set(['/run', '/rerun', '/free', '/interrupt', '/service/start'])
 
 const READ_ONLY = new Set(['GET', 'HEAD'])
 
@@ -78,7 +78,7 @@ export function createDispatch(ctx: HostContext): (req: IncomingMessage, res: Se
       const selfManaged = sub === '/workflows' || sub.startsWith('/workflows/')
         || sub === '/terminal' || sub === '/config'
         || sub.startsWith('/tags/') || sub.startsWith('/poses/') || sub.startsWith('/costumes/')
-        || sub.startsWith('/characters/')
+        || sub.startsWith('/characters/') || sub.startsWith('/materials/')
       const writable = WRITABLE.has(sub)
       const methodOk = POST_ONLY.has(sub)
         ? req.method === 'POST'

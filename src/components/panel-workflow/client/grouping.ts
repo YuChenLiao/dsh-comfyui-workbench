@@ -86,11 +86,17 @@ function matchesQuery(item: WorkflowListItem, query: string): boolean {
  * `warning` 依赖 `missingModels`（拿不到 `object_info` 时后端不会给这个字段）——
  * 拿不到时它不算"有告警"，而不是把全部工作流都标成有告警。
  */
-export function matchesFilter(item: WorkflowListItem, filter: WorkflowFilter): boolean {
+export function matchesFilter(
+  item: WorkflowListItem,
+  filter: WorkflowFilter,
+  auditWarnIds?: ReadonlySet<string>,
+): boolean {
   if (filter === 'enabled') return item.enabled !== false
   if (filter === 'disabled') return item.enabled === false
   if (filter === 'image') return (item.imageSlots?.length ?? 0) > 0
-  if (filter === 'warning') return (item.missingModels?.length ?? 0) > 0
+  if (filter === 'warning') {
+    return (item.missingModels?.length ?? 0) > 0 || (auditWarnIds?.has(item.workflowId) ?? false)
+  }
   return true
 }
 
@@ -101,16 +107,18 @@ export function matchesFilter(item: WorkflowListItem, filter: WorkflowFilter): b
  */
 export function groupWorkflows(
   items: readonly WorkflowListItem[],
-  options: { query?: string; filter?: WorkflowFilter } = {},
+  options: { query?: string; filter?: WorkflowFilter; auditWarnIds?: ReadonlySet<string> } = {},
 ): WorkflowGroup[] {
   const query = (options.query ?? '').trim().toLowerCase()
   const filter = options.filter ?? 'all'
+  const auditWarnIds = options.auditWarnIds
   const groups = new Map<string, WorkflowGroup>()
 
   for (const item of items) {
-    if (matchesFilter(item, filter) === false) continue
+    if (matchesFilter(item, filter, auditWarnIds) === false) continue
     if (matchesQuery(item, query) === false) continue
     const shape = modelGroupOf(item)
+    const itemWarning = (item.missingModels?.length ?? 0) > 0 || (auditWarnIds?.has(item.workflowId) ?? false)
     const existing = groups.get(shape.key)
     if (existing === undefined) {
       groups.set(shape.key, {
@@ -119,13 +127,13 @@ export function groupWorkflows(
         kind: shape.kind,
         items: [item],
         enabledCount: item.enabled === false ? 0 : 1,
-        warning: (item.missingModels?.length ?? 0) > 0,
+        warning: itemWarning,
         tail: shape.tail,
       })
     } else {
       existing.items.push(item)
       if (item.enabled !== false) existing.enabledCount += 1
-      if ((item.missingModels?.length ?? 0) > 0) existing.warning = true
+      if (itemWarning) existing.warning = true
     }
   }
 

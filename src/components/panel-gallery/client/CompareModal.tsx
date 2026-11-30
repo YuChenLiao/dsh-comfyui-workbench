@@ -55,8 +55,25 @@ export function CompareModal({ a, b, t, onClose }: CompareModalProps): React.Rea
 
   const changed = useMemo(() => changedRows(rows ?? []), [rows])
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose])
+
   return (
-    <div className="cpm-root" role="dialog" aria-modal="true" aria-label={t('compareTitle')}>
+    <div
+      className="cpm-root"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('compareTitle')}
+      onClick={event => { if (event.target === event.currentTarget) onClose() }}
+    >
       <div className="cpm-panel">
         <header className="cpm-head">
           <div className="cpm-title">{t('compareTitle')}</div>

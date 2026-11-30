@@ -78,7 +78,7 @@ export function Card({ item, t, selecting, selected, onToggle, onOpen, onAction 
           <button type="button" className="cfa-btn" title={t('exportWorkflow')} aria-label={t('exportWorkflow')} onClick={act('exportWorkflow')}><Icon name="download" size={15} /></button>
           {isImage ? <button type="button" className="cfa-btn" title={t('addToChat')} aria-label={t('addToChat')} onClick={act('addToChat')}><Icon name="chat" size={15} /></button> : null}
           {/* 拿这张图的参数再跑一遍（换图 + 换新 seed，其余参数从 sidecar 带过去） */}
-          <button type="button" className="cfa-btn" title={t('useAsInput')} aria-label={t('useAsInput')} onClick={act('useAsInput')}><Icon name="image" size={15} /></button>
+          {isImage ? <button type="button" className="cfa-btn" title={t('useAsInput')} aria-label={t('useAsInput')} onClick={act('useAsInput')}><Icon name="image" size={15} /></button> : null}
           <button type="button" className="cfa-btn cfa-danger" title={t('remove')} aria-label={t('remove')} onClick={act('remove')}><Icon name="trash" size={15} /></button>
         </div>
       )}

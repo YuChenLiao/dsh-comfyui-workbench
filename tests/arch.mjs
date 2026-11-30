@@ -25,8 +25,10 @@ const root = path.join(here, '..')
 /** shared 内部允许依赖的下层。 */
 const SHARED_ALLOWED = {
   'shared/host': [],
-  // 工具规格里要写 client / logger 的类型，所以允许向下依赖这两层
-  'shared/tools': ['shared/host', 'shared/comfy', 'shared/workflow'],
+  'shared/search': [],
+  'shared/materials': ['shared/host', 'shared/search'],
+  // 工具规格里要写 client / logger / materialRegistry 的类型，所以允许向下依赖这几层
+  'shared/tools': ['shared/host', 'shared/comfy', 'shared/workflow', 'shared/materials'],
   'shared/http': [],
   // 授权根要读 workspace 与配置，所以依赖 host
   'shared/authz': ['shared/host'],
@@ -173,7 +175,7 @@ const units = new Set(files.map(file => unitOf(path.relative(root, file).split(p
 // 组件 entry 的 inject 必须有守护：漏了 workspaceRegistry 会让探测静默失效（踩过一次）。
 // 只有创建共享 runtime 的 entry 需要注入 workspaceRegistry（产物目录探测要用）。
 // danbooru 不碰 runtime，单独校验它的注入。
-const entryFiles = ['gallery', 'workflow', 'tags', 'poses', 'costumes', 'characters', 'generate', 'edit', 'terminal']
+const entryFiles = ['gallery', 'workflow', 'tags', 'poses', 'costumes', 'characters', 'materials', 'generate', 'edit', 'terminal']
 for (const entry of entryFiles) {
   const mod = await import(pathToFileURL(path.join(root, 'lib', 'entries', `${entry}.js`)).href)
   assert.ok(Array.isArray(mod.inject) && mod.inject.includes('workspaceRegistry'), `entries/${entry}.js 的 inject 必须含 workspaceRegistry，实际：${JSON.stringify(mod.inject)}`)
@@ -203,15 +205,18 @@ assert.ok(stateStart >= 0, '找不到 componentStateOf')
 const stateBody = runtimeText.slice(stateStart, runtimeText.indexOf('\n}', stateStart))
 const stateKeys = [...stateBody.matchAll(/^\s*'([^']+)':/gm)].map(match => match[1])
 
+// 素材库下的五个子包共享「素材库」顶层页签，不单独占一级 tab
+const MATERIAL_SUB_PANELS = new Set(['panel.poses', 'panel.costumes', 'panel.characters', 'panel.atlas', 'panel.personal'])
+
 assert.deepEqual(
   tabComponents.filter(item => !stateKeys.includes(item)),
   [],
   '这些页签在 Workbench 的 TABS 里，但 componentStateOf 没有对应的键 —— 关掉组件时页签不会消失',
 )
 assert.deepEqual(
-  stateKeys.filter(item => item.startsWith('panel.') && !tabComponents.includes(item)),
+  stateKeys.filter(item => item.startsWith('panel.') && !tabComponents.includes(item) && !MATERIAL_SUB_PANELS.has(item)),
   [],
-  '这些 panel.* 在 componentStateOf 里，但 TABS 里没有 —— 要么页签被漏了，要么诊断表残留',
+  '这些 panel.* 在 componentStateOf 里，但既不在 TABS 里也不属于素材库子包 —— 要么页签被漏了，要么诊断表残留',
 )
 
 // ── 图路径白名单：生产与导入脚本必须逐字一致 ──
@@ -232,6 +237,7 @@ const WHITELIST_PAIRS = [
   ['姿势库', 'src/components/panel-poses/server/images.ts', 'SAFE_PATH', 'scripts/import-poses.mjs'],
   ['服装库·写实', 'src/entries/costumes.ts', 'COSTUME_PATH', 'scripts/import-costumes.mjs'],
   ['服装库·动画', 'src/entries/costumes.ts', 'COSTUME_ANIME_PATH', 'scripts/import-costumes-anime.mjs'],
+  ['外观图鉴', 'src/components/panel-materials/server/atlas-pack.ts', 'ATLAS_PATH', 'scripts/import-atlas.mjs'],
 ]
 for (const [label, prodFile, prodName, scriptFile] of WHITELIST_PAIRS) {
   const prod = regexLiteralOf(prodFile, prodName)
@@ -289,8 +295,7 @@ assert.deepEqual(
 // 所以退一步守接线：每个开关的读与写都必须同时出现在对应文件里 —— 删掉任一半就红。
 const PERSISTED_SWITCHES = [
   ['src/components/panel-gallery/client/Gallery.tsx', 'gallery.hideNsfw'],
-  ['src/components/panel-poses/client/PosesPanel.tsx', 'poses.onlySafe'],
-  ['src/components/panel-costumes/client/CostumesPanel.tsx', 'costumes.onlySafe'],
+  ['src/components/panel-materials/client/MaterialsPanel.tsx', 'materials.onlySafe'],
 ]
 for (const [rel, key] of PERSISTED_SWITCHES) {
   const text = fs.readFileSync(path.join(root, rel), 'utf8')

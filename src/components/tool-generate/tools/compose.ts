@@ -131,6 +131,44 @@ function pickPromptSlot(inputs: readonly IOSlot[]): IOSlot | undefined {
   return usable.length === 1 ? usable[0] : undefined
 }
 
+function pickNegativeSlot(inputs: readonly IOSlot[]): IOSlot | undefined {
+  return inputs.find(slot => slot.type === 'string' && NEGATIVE_WORDS.test(`${slot.name} ${slot.label ?? ''}`))
+}
+
+const IMAGE_SLOT_ROLES = new Set<MaterialRole>(['character', 'pose', 'costume', 'style'])
+
+interface ComposeMaterialRef {
+  ref: string
+  slot: string
+  role?: string
+  allowUncroppedSheet?: boolean
+}
+
+function parseMaterialRefs(raw: unknown): ComposeMaterialRef[] {
+  if (!Array.isArray(raw)) return []
+  const out: ComposeMaterialRef[] = []
+  for (const item of raw) {
+    if (typeof item === 'string' && item.trim() !== '') {
+      out.push({ ref: item.trim(), slot: '' })
+      continue
+    }
+    if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
+      const rec = item as Record<string, unknown>
+      const ref = asString(rec.ref).trim()
+      if (ref === '') continue
+      const slot = asString(rec.slot).trim()
+      const role = asString(rec.role).trim()
+      out.push({
+        ref,
+        slot,
+        ...(role === '' ? {} : { role }),
+        ...(rec.allowUncroppedSheet === true ? { allowUncroppedSheet: true } : {}),
+      })
+    }
+  }
+  return out
+}
+
 /** 取一个素材（元数据 + 落盘路径）。 */
 async function resolveMaterial(
   source: MaterialSource,
@@ -221,6 +259,28 @@ export function composeTool(deps: ToolDeps): ToolSpec {
         workflowId: { type: 'string', description: '指定工作流；不给就按素材挑一个有对应图槽的。' },
         baseImage: { type: 'string', description: '要处理的底图绝对路径（局部重绘这类工作流用）。' },
         maskImage: { type: 'string', description: '重绘蒙版的绝对路径（工作流得有 type=mask 的槽）。' },
+        materials: {
+          type: 'array',
+          description: '统一素材引用列表（来自 comfyui_material，如 { ref: "personal:p_xxx", slot?: "turnaround", role?: "character" } 或 { ref: "atlas:XG002" }）。纯提示词卡或无图槽角色会自动拼进提示词。',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['ref'],
+            properties: {
+              ref: { type: 'string', description: '全局素材引用（packId:id），如 atlas:XG002 / personal:p_xxx。' },
+              slot: { type: 'string', description: '可选槽位（如 turnaround / front / fullbody）。' },
+              role: {
+                type: 'string',
+                enum: ['character', 'pose', 'costume', 'style', 'prompt'],
+                description: '可选覆盖素材语义角色；省略时按素材自身 role 决定。',
+              },
+              allowUncroppedSheet: {
+                type: 'boolean',
+                description: '仅图鉴拼图板且本机无裁剪器时有效：默认 false（拒绝把整张多格拼图板塞进图槽，改为只拼英文提示词）；明确 true 才放行。',
+              },
+            },
+          },
+        },
         extraVars: { type: 'object', additionalProperties: true, description: '原样并入 vars，优先级最高（用它覆盖任何推断）。' },
       },
     },
@@ -269,6 +329,52 @@ export function composeTool(deps: ToolDeps): ToolSpec {
       if (baseImage !== '') wanted.push({ role: 'base', file: baseImage })
       if (maskImage !== '') wanted.push({ role: 'mask', file: maskImage })
 
+      // 统一素材注册表引用（图鉴 / 个人素材库 / 跨库统一入口）
+      const extraPrompts: string[] = []
+      const extraNegatives: string[] = []
+      const materialRefs = parseMaterialRefs(args.materials)
+      if (materialRefs.length > 0) {
+        const registry = deps.getMaterialRegistry?.()
+        if (registry === undefined) {
+          return { ok: false, error: '统一素材注册表未就绪，无法解析 materials。' }
+        }
+        const uploads = deps.uploadsDir?.() ?? deps.outputDir
+        for (const req of materialRefs) {
+          const entry = registry.getEntry(req.ref)
+          if (entry === undefined) {
+            return { ok: false, error: `素材库里没有 ${req.ref}。先用 comfyui_material 搜一下拿到正确 ref。` }
+          }
+          if (entry.prompt !== undefined && entry.prompt.trim() !== '') extraPrompts.push(entry.prompt.trim())
+          if (entry.negativePrompt !== undefined && entry.negativePrompt.trim() !== '') {
+            extraNegatives.push(entry.negativePrompt.trim())
+          }
+          const effectiveRole = req.role ?? entry.role
+          // 纯提示词卡（0 图）或非图槽语义（detail/scene/prompt/other）：只拼提示词，不占图槽
+          if (entry.media.length === 0 || !IMAGE_SLOT_ROLES.has(effectiveRole as MaterialRole)) {
+            assumptions.push(`素材 ${entry.ref}（${entry.name}）作为提示词片段拼入正向提示词，不占用工作流图槽`)
+            continue
+          }
+          const out = await registry.materialize(req.ref, req.slot, size, uploads)
+          // 图鉴未裁切整板防误塞保护：不默默把多格拼图板塞给参考图槽
+          if (out.cropped === false && req.allowUncroppedSheet !== true) {
+            assumptions.push(
+              `素材 ${entry.ref}（${entry.name}）本机无裁剪器，已拦截未裁切拼图板进入图槽，改用其英文提示词拼入 prompt`
+              + (out.note === undefined ? '' : `（${out.note}）`),
+            )
+            continue
+          }
+          wanted.push({
+            role: effectiveRole as MaterialRole,
+            file: out.file,
+            item: {
+              id: entry.ref,
+              name: entry.name,
+              ...(entry.prompt === undefined ? {} : { keywords: entry.prompt }),
+            },
+          })
+        }
+      }
+
       // 2. 选工作流
       const workflowIdArg = asString(args.workflowId).trim()
       let workflowId = workflowIdArg
@@ -281,10 +387,15 @@ export function composeTool(deps: ToolDeps): ToolSpec {
         if (!entry.surface.enabled) return { ok: false, error: `工作流 ${workflowId} 已被停用。` }
         inputs = entry.surface.inputs
       } else {
-        if (wanted.length === 0 && asString(args.prompt).trim() === '' && asStringArray(args.tags).length === 0) {
+        if (
+          wanted.length === 0
+          && extraPrompts.length === 0
+          && asString(args.prompt).trim() === ''
+          && asStringArray(args.tags).length === 0
+        ) {
           return {
             ok: false,
-            error: '什么都没给：至少给一个素材（characterId / costumeId / poseId / baseImage）、一段 prompt，或指定 workflowId。',
+            error: '什么都没给：至少给一个素材（characterId / costumeId / poseId / materials / baseImage）、一段 prompt，或指定 workflowId。',
           }
         }
         const picked = pickWorkflow(deps, wanted.map(item => item.role))
@@ -328,10 +439,13 @@ export function composeTool(deps: ToolDeps): ToolSpec {
         })
       }
 
-      // 提示词：衣装关键词 + 标签 + 自由描述
+      // 提示词：衣装关键词 + 统一素材提示词 + 标签 + 自由描述
       const costume = wanted.find(item => item.role === 'costume')?.item
+      const combinedKeywords = [costume?.keywords, ...extraPrompts]
+        .filter((part): part is string => typeof part === 'string' && part.trim() !== '')
+        .join(', ')
       const prompt = buildPrompt({
-        keywords: costume?.keywords,
+        keywords: combinedKeywords === '' ? undefined : combinedKeywords,
         tags: asStringArray(args.tags),
         prompt: asString(args.prompt),
       })
@@ -339,6 +453,11 @@ export function composeTool(deps: ToolDeps): ToolSpec {
       if (prompt !== '') {
         if (promptSlot !== undefined) vars[promptSlot.name] = prompt
         else assumptions.push('没有识别到明确的正向提示词槽（怕写进 negative 或文件名前缀），prompt 没有写进 vars')
+      }
+      if (extraNegatives.length > 0) {
+        const negSlot = pickNegativeSlot(inputs)
+        if (negSlot !== undefined) vars[negSlot.name] = extraNegatives.join(', ')
+        else assumptions.push('素材带有负向提示词，但工作流未识别到负向提示词槽，未写入 negativePrompt')
       }
 
       // 5. 用户覆盖最后落，优先级最高

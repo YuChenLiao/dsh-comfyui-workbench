@@ -1,6 +1,6 @@
 # 这套 ComfyUI 工作台怎么用
 
-插件把本机 ComfyUI 接进对话：七个面板给人看，十三个工具给模型用。
+插件把本机 ComfyUI 接进对话：五个顶层面板给人看，十四个工具给模型用。
 四层东西各管各的，混了就出问题 ——
 
 | 层 | 在哪 | 规矩 |
@@ -8,7 +8,7 @@
 | 模板 | `workflows/` 下的 **API 格式** JSON（`.meta.json` 另存启用状态、备注与 `presets`） | 改参数用 vars；要把新值**存回模板**才用 `comfyui_workflow_edit` |
 | 变量 | 模板的输入面 | `comfyui_run` 的 `vars`（可用 `preset` 铺底），键名来自 `inputs` |
 | 产物 | `outputDir`（图片 / 视频 / 音频）+ 同名 `.json` sidecar | 只读，sidecar 是复现凭据；`tags` 在同步与异步路径都会写进 sidecar 与索引 |
-| 素材 | 标签 99372 / 角色 20 个设定板 / 姿势 288 组 / 衣装 1407 套（写实）+ 1320 套（二次元） | 只读，能搜、能取图 |
+| 素材 | 统一素材中心（个人素材库 + 外观图鉴 7539 词条/246 组合卡 + 衣装 1407+1320 + 姿势 288 组 + 角色 20 设定板）+ Danbooru 标签 99372 | 外部库只读按需代理；个人素材库本地可写，全部可经 `comfyui_material` 检索并接入 `comfyui_compose` |
 
 ## 跑一次图的标准路径
 
@@ -35,8 +35,13 @@
 
 `expectHash` 是并发保护：模板在这期间被别人改过就会拒绝，不会覆盖掉。**这是唯一该写模板的路径** —— 它改的是模板本身，带 hash 校验，也不产生副本。注意 `notes` 只管 `title` / `description` / `tags`，不写 `presets`（预设在 `.meta.json` 维护，面板详情区支持查看与删除）。
 
-## 素材四库的用法
+## 统一素材中心与分库工具的用法
 
+- **统一素材工具（`comfyui_material`）**：**覆盖「外观图鉴（`atlas`，7389 配图词条 + 246 系统角色组合卡）」与「个人素材库（`personal`，用户自建 OC / 画风配方 / 相册收藏）」**，并可 `pack: "all"` 跨所有视觉素材库联合搜索。
+  - 给 `query` / `role` / `category` / `subcategory` 是搜索，返回带 `ref`（如 `atlas:XG002`、`personal:p_xxx`）；给 `collections: true` 检索 246 套系统角色组合卡及个人组合卡；
+  - 给 `ref`（及可选 `slot`）是取完整中英文简介、设计要点、正负向提示词并落盘参考图；
+  - **外观图鉴 9 大领域**：头发与发型 / 脸部与表情 / 身体与动作 / 服装单件与日常穿搭 / 职业、主题与历史服装 / 配饰与随身物品 / 幻想形态与Cosplay / 材质、纹样与配色 / 画风与视觉表现（含漫画画风、镜头景别、构图分镜）。图鉴原图为拼图板：若本机检测到 sharp 或 ComfyUI 的 Python+Pillow 会自动裁出干净单格 PNG；无裁剪器时会诚实返回 `cropped: false`，此时请优先使用返回的英文 `prompt`，不要把整张拼图板直接喂进图槽。
+  - 图鉴内容采用 **CC BY-NC 4.0（仅非商业使用）**，6 张 Met 照片为 CC0。
 - **标签库**（99372 条）：`danbooru_lookup` 把中文想法转成 tag。语义分类只覆盖 `general` 那 30693 条的 26.9%（不是 99372 的），查不到时先去掉 `category` 再试。
 - **姿势库**（288 组 / 1439 角度）：`comfyui_pose` 给 `query` 找人，给 `id` 就把线稿落进 uploads → 当 ControlNet / 图生图的输入图。
 - **衣装库**（两个画风版本）：`comfyui_costume` 给 `query` 搜，结果带 `keywords`（英文串，可直接拼进提示词）；给 `id` 就取图当参考。
@@ -98,9 +103,10 @@
 
 要"这套衣服 + 这个姿势出一张"、"拿这个角色的三视图当参考"或"拿相册传来的原图 + 蒙版做局部重绘"，不必自己拼五步，用 `comfyui_compose`：
 
-1. 角色/衣装/姿势参考先搜素材拿到 id（`comfyui_character` / `comfyui_costume` / `comfyui_pose`）；若用户在相册涂蒙版后把原图与蒙版路径贴进了对话，直接传 `baseImage` + `maskImage`。
-2. 调 `comfyui_compose { characterId?, characterView?, costumeId?, costumeSource?, poseId?, baseImage?, maskImage?, tags, prompt }` —— 它把素材落进 uploads、按槽位语义填好 vars、拼好提示词。
-   **衣装是二次元版就把 `costumeSource: "anime"` 一起带上** —— 两库编号格式相同（`SPR-xxxx`），不带的话会取到写实版的同号衣服，而且不报错；角色 `characterView` 默认 `turnaround`（三视图）。
+1. 角色/衣装/姿势参考先搜素材拿到 id（`comfyui_character` / `comfyui_costume` / `comfyui_pose`），外观图鉴与个人素材库用 `comfyui_material` 拿到 `ref`（如 `personal:oc_alice`、`atlas:XG002`）；若用户在相册涂蒙版后把原图与蒙版路径贴进了对话，直接传 `baseImage` + `maskImage`。
+2. 调 `comfyui_compose { characterId?, characterView?, costumeId?, costumeSource?, poseId?, materials?, baseImage?, maskImage?, tags, prompt }` —— 它把素材落进 uploads、按槽位语义（含 `style` 画风参考槽）填好 vars、拼好正负向提示词。
+   - `materials` 接受 `[{ ref, slot?, role? }]`：纯提示词卡（0 图）或 `detail`/`prompt` 角色会自动拼进提示词不占图槽；图鉴若无本地裁剪器返回 `cropped: false`，`compose` 会自动拦截未裁切拼图板不误塞图槽、改为只拼英文提示词。
+   - **衣装走旧参数且是二次元版时把 `costumeSource: "anime"` 一起带上** —— 两库编号格式相同（`SPR-xxxx`），不带会取到写实版同号衣服；角色 `characterView` 默认 `turnaround`（三视图）。
 3. 把返回的 `call` 原样交给 `comfyui_run`（需要套预设或打标签时可一起补 `preset` / `tags`）。
 
 它**不出图**，只产出参数。返回里的 `assumptions` 是槽位映射的推断依据：label 有语义就用 label，
