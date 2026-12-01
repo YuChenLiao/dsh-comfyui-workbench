@@ -1,8 +1,8 @@
 # CHANGELOG
 
-## 未发布（v0.9.0 · 对话流）
+## 0.9.0 — 2026-12-01
 
-把工作台从"面板里能用"推进到"对话里就能用"。对外工具名与 HTTP 语义不变，新增的都是增量面。
+把工作台从"面板里能用"推进到"对话里就能用"，并引入统一素材中心、女性角色外观图鉴（v81.0 完整版）与本地个人素材库。对外旧工具名与旧 HTTP 语义保持兼容，新增均为增量能力。
 
 ### 进度与潜空间预览
 
@@ -39,7 +39,12 @@
 
 - **相册灯箱与弹层体验统一**：[Lightbox.tsx](src/components/panel-gallery/client/Lightbox.tsx) 全局缩放快捷键跳过可编辑输入元素并在上层弹层打开时禁用（防止「存为素材」表单输入 `0`/`-`/`_`/`+`/`=` 被吃掉）；[useGalleryData.ts](src/components/panel-gallery/client/hooks/useGalleryData.ts) 为底模输入框补齐 240ms 防抖；[Gallery.tsx](src/components/panel-gallery/client/Gallery.tsx) 累计保留已见过的工作流下拉选项；[Toolbar.tsx](src/components/panel-gallery/client/Toolbar.tsx) 显示真实加载/可见总量 `n / total`；[Card.tsx](src/components/panel-gallery/client/Card.tsx) 对音视频隐藏「作为输入出图」；[TrashModal.tsx](src/components/panel-gallery/client/TrashModal.tsx) 增加 `40×40` 缩略图预览与内联清空确认；[SendToWorkflow.tsx](src/components/panel-gallery/client/SendToWorkflow.tsx) / [CompareModal.tsx](src/components/panel-gallery/client/CompareModal.tsx) / [Confirm.tsx](src/components/panel-gallery/client/Confirm.tsx) / [MaskEditor.tsx](src/components/panel-gallery/client/MaskEditor.tsx) 全部支持 `Esc` 关闭（`MaskEditor` 另增 `Ctrl/Cmd+Z` 撤销与 `[`/`]` 调笔刷大小）。
 - **终端面板与后台轮询优化**：修复 [Terminal.tsx](src/components/panel-terminal/client/Terminal.tsx) 首屏因 `epochRef` 空串在 `inflight` 锁内递归 `pull()` 导致首屏日志被丢弃空等 1 秒的竞态；增加「复制日志」、操作防连点 `actionBusy`、可读错误提示与停服内联确认条；[Terminal.tsx](src/components/panel-terminal/client/Terminal.tsx)、[WorkflowAdmin.tsx](src/components/panel-workflow/client/WorkflowAdmin.tsx) 与 [ComposerStatusDot.tsx](src/client/components/ComposerStatusDot.tsx) 统一接入 `visibilitychange` 后台暂停（切回立即补拉），并将 `ComposerStatusDot` 轮询改为串行 `setTimeout`。
-- **工作流控制条与标签面板对齐**：工作流后端新增自洽启动接口 `POST /service/start`（[service-api.ts](src/components/panel-workflow/server/service-api.ts)），[WorkflowAdmin.tsx](src/components/panel-workflow/client/WorkflowAdmin.tsx) 离线/失败时支持直接点「启动 ComfyUI」、批量拖放 `.json` 保留原文件名、同名覆盖改用内联确认条、展开卡片支持 `Ctrl/Cmd+S` 保存；[panel-tags/server/api.ts](src/components/panel-tags/server/api.ts) 初始化即按热度预排 99,372 条数据消除翻页重排；[TagsPanel.tsx](src/components/panel-tags/client/TagsPanel.tsx) 进面板同步拉取后台 `sync` 状态、切分类/类别零防抖立即响应、新增「发进对话」并自动清理复制提示。全插件客户端已彻底清零原生 `window.confirm`。
+- **工作流控制条与标签面板对齐**：工作流后端新增自洽启动接口 `POST /service/start`（[service-api.ts](src/components/panel-workflow/server/service-api.ts)），[WorkflowAdmin.tsx](src/components/panel-workflow/client/WorkflowAdmin.tsx) 离线/失败时支持直接点「启动 ComfyUI」、批量拖放 `.json` 保留原文件名、同名覆盖改用内联确认条、展开卡片支持 `Ctrl/Cmd+S` 保存；[panel-tags/server/api.ts](src/components/panel-tags/server/api.ts) 初始化即按热度预排 99,372 条数据消除翻页重排；[TagsPanel.tsx](src/components/panel-tags/client/TagsPanel.tsx) 进面板同步拉取后台 `sync` 状态、切分类/类别零防抖立即响应、新增「发进对话」并自动清理复制提示；修复 `.cwf-ghost` 按钮图标与文字折行问题。全插件客户端已彻底清零原生 `window.confirm`。
+
+### 文档与知识层同步
+
+- **内嵌 Skill 知识层**：[skill.ts](src/shared/host/skill.ts) 与 [workbench.skill.md](src/shared/host/workbench.skill.md) 同步 v0.9.0 全部变更（`comfyui_material` 外观图鉴 7,539 词条/219 类别/246 组合卡与个人素材库、跨库相关度排序与 `countsByPack`、图鉴 6 类常规标记口径、`progressStream` 潜空间预览、`deliverables/presented` 回合开放边界、环境自检 `Doctor` 与工作流自洽启动）。
+- **中英文 README 与配置同步**：[README.md](README.md)、[README.en.md](README.en.md) 与 [cordis.patch.yml](cordis.patch.yml) 补齐外观图鉴（`GladosAI/female-appearance-atlas`）CC BY-NC 4.0 / Met CC0 数据来源与致谢说明、同步 13 条 entry / 5 顶层页签 / 14 工具 / `21/21` 写路由覆盖与架构图。
 
 ## 0.8.3 — 2026-11-28
 
