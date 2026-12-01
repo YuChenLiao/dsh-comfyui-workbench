@@ -20,6 +20,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { createPosesIndex } from '../components/panel-poses/server/catalog.js'
+import { posesPackAdapter } from '../components/panel-poses/server/adapter.js'
 import { createPoseImages } from '../components/panel-poses/server/images.js'
 import { createPosesRoutes } from '../components/panel-poses/server/routes.js'
 import { poseTool } from '../components/panel-poses/server/tools.js'
@@ -93,6 +94,8 @@ function applyInner(ctx: HostContext, config: unknown): void {
   // 面板走共享 runtime（HTTP 前缀由它注册一次）
   const rt = acquire(ctx, config)
   onHostDispose(ctx, 'poses: runtime', () => release(ctx))
+  const unregisterPosePack = rt.materialRegistry.register(posesPackAdapter(index, images))
+  onHostDispose(ctx, 'poses: materialRegistry', unregisterPosePack)
 
   // 素材面的一半：compose 工具要把姿势线稿塞进工作流，而它不该 import 本组件。
   rt.materials = {

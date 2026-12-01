@@ -118,6 +118,8 @@ export function createTagsIndex(dataDir: string): TagsIndex {
     if (records === null || index === null || groups === null || map === null) {
       const loaded: TagRecord[] = []
       for (const kind of TAG_KINDS) loaded.push(...readStore(storePath(dataDir, kind)))
+      // 初始化时按热度降序预排一次，后续空查询与分类筛选直接保序过滤，免去每次翻页重排 9.9 万条。
+      loaded.sort((a, b) => b.postCount - a.postCount)
       records = loaded
       index = new TagIndex(loaded)
       groups = readGroups(dataDir)
@@ -131,16 +133,16 @@ export function createTagsIndex(dataDir: string): TagsIndex {
 
   return {
     search: options => {
-      const { index: idx, groups: groupMap, map: categoryMap } = ensure()
+      const { records: allRecords, index: idx, groups: groupMap, map: categoryMap } = ensure()
       const query = (options.query ?? '').trim()
       const kind = options.kind ?? ''
       const category = options.category ?? ''
       const limit = Math.min(Math.max(Number(options.limit ?? DEFAULT_LIMIT) || DEFAULT_LIMIT, 1), MAX_LIMIT)
       const offset = Math.max(Number(options.offset ?? 0) || 0, 0)
 
-      // 空查询时也给结果（按热度排），否则面板一打开就是一片空白
+      // 空查询直接复用初始化已按热度降序预排的 allRecords（filter 天然保序）；有查询时按 TagIndex 档位排好
       const candidates = query === ''
-        ? ensure().records
+        ? allRecords
         : idx.search(query, Number.MAX_SAFE_INTEGER).map(match => match.record as TagRecord)
 
       const filtered = candidates.filter(record => {
@@ -148,9 +150,6 @@ export function createTagsIndex(dataDir: string): TagsIndex {
         if (category !== '') return categoryOfTag(record.tag, groupMap, categoryMap) === category
         return true
       })
-
-      // 空查询按热度排；有查询时 `TagIndex` 已按档位排好，保持原序
-      if (query === '') filtered.sort((a, b) => b.postCount - a.postCount)
 
       return {
         total: filtered.length,

@@ -19,6 +19,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { createCostumeRoutes } from '../components/panel-costumes/server/routes.js'
+import { costumesPackAdapter } from '../components/panel-costumes/server/adapter.js'
 import { bundledCostumePath, createCostumesIndex } from '../components/panel-costumes/server/catalog.js'
 import { costumeTool } from '../components/panel-costumes/server/tools.js'
 import type { CostumesIndex } from '../components/panel-costumes/server/catalog.js'
@@ -141,6 +142,14 @@ function applyInner(ctx: HostContext, config: unknown): void {
 
   const rt = acquire(ctx, config)
   onHostDispose(ctx, 'costumes: runtime', () => release(ctx))
+  const unregisterRealPack = rt.materialRegistry.register(costumesPackAdapter('real', index, images))
+  const unregisterAnimePack = anime === undefined
+    ? undefined
+    : rt.materialRegistry.register(costumesPackAdapter('anime', anime.index, anime.images))
+  onHostDispose(ctx, 'costumes: materialRegistry', () => {
+    unregisterRealPack()
+    unregisterAnimePack?.()
+  })
 
   // 素材面的另一半（与姿势库各占一半，工具侧惰性取）。
   // 动画版是独立的一对：两库 id 同格式（SPR-xxxx），共用一个函数就会静默取错库。

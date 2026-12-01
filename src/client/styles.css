@@ -27,7 +27,7 @@
 .cwf-status{display:flex;align-items:center;gap:12px;font-size:.85em;color:var(--w-muted);white-space:nowrap}
 .cwf-status .cwf-dot{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-success-primary,#5ba97a);display:inline-block;margin-right:6px}
 .cwf-status .cwf-dot.off{background:var(--w-muted)}
-.cwf-ghost{appearance:none;border:0;background:transparent;color:var(--w-muted);font-size:.9em;cursor:pointer;padding:4px 6px;border-radius:6px}
+.cwf-ghost{appearance:none;border:0;background:transparent;color:var(--w-muted);font-size:.9em;cursor:pointer;padding:4px 6px;border-radius:6px;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .cwf-ghost:hover{background:var(--w-surface);color:var(--w-text)}
 
 .cwf-main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.32fr) minmax(330px,1fr);overflow:hidden}
@@ -145,8 +145,8 @@
 .cwa-note{width:100%;resize:vertical;min-height:46px;border-radius:9px;border:1px solid var(--w-line);background:var(--w-bg);color:var(--w-text);font-size:.86em;line-height:1.55;padding:7px 9px}
 .cwa-note:focus{border-color:var(--w-accent);outline:none}
 .cwa-note::placeholder{color:var(--w-muted)}
-.cwa-actions{display:flex;align-items:center;gap:8px;justify-content:flex-end}
-.cwa-actions label.cwf-ghost{display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin-right:auto}
+.cwa-actions{display:flex;align-items:center;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.cwa-actions label.cwf-ghost{margin-right:auto}
 .cwa-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .cwa-strip-facts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.8em;color:var(--w-muted)}
 /* ── 工作流管理：紧凑控制条、分组折叠、卡片详情 ── */
@@ -204,6 +204,8 @@
 .cwa-link{border:0;background:transparent;color:var(--w-accent);font:inherit;font-size:.78em;cursor:pointer;padding:0;text-align:left}
 .cwa-hint{font-size:.78em;color:var(--w-muted);line-height:1.5}
 .cwa-confirm-text{flex:1;text-align:left}
+.cwa-confirm-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 8px;border-radius:8px;border:1px solid var(--w-danger);background:var(--w-bg)}
+.cwa-start-btn{color:var(--w-accent)}
 .cwa-save{flex-shrink:0}
 .cwa-queue{display:flex;flex-direction:column;gap:6px}
 .cwa-settings{display:flex;flex-direction:column;gap:0}
@@ -223,3 +225,17 @@
 .cwa-card-body{min-height:0}
 /* 槽位很多时卡片会很高；给个上限并让它在卡片内滚动，避免一层校验把整屏顶走 */
 .cwa-slots{max-height:260px;overflow:auto;scrollbar-gutter:stable}
+
+/* 环境自检弹窗与空态入口（v0.9 Doctor） */
+.cwa-doctor{display:flex;flex-direction:column;gap:8px;padding:10px 12px;flex-shrink:0}
+.cwa-doctor-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cwa-doctor-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto}
+.cwa-doctor-item{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;padding:6px 8px;border-radius:6px;border:1px solid var(--w-line);font-size:12px}
+.cwa-doctor-item.lv-fail{border-color:rgba(220,90,90,.55)}
+.cwa-doctor-item.lv-warn{border-color:rgba(214,161,58,.5)}
+.cwa-doctor-title{font-weight:600}
+.cwa-doctor-fix{flex-basis:100%;font-size:11px;opacity:.75}
+.cwa-doctor-err{font-size:12px;color:#d97575}
+.cwa-doctor-sum{font-size:12px;opacity:.85}
+.cwa-doctor-sum.bad{color:#d97575}
+.cwa-empty-actions{display:flex;align-items:center;gap:8px;margin-top:6px}

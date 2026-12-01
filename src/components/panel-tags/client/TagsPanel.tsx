@@ -11,6 +11,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { fetchTags, fetchTagStats, fetchTagSync, startTagSync } from '../../../client/api.js'
 import type { TagHit, TagStats, TagSyncState } from '../../../client/api.js'
+import { copyTextToClipboard } from '../../../client/clipboard.js'
+import { sendTextToComposer } from '../../../client/conversation.js'
 import type { Translate } from '../../../client/i18n.js'
 import { shouldAutoFill, shouldLoadMore } from '../../../client/scroll.js'
 
@@ -31,9 +33,10 @@ const KIND_LABEL: Record<string, string> = {
 export interface TagsPanelProps {
   t: Translate
   visible: boolean
+  goToConversation?: () => void
 }
 
-export function TagsPanel({ t, visible }: TagsPanelProps): React.ReactElement {
+export function TagsPanel({ t, visible, goToConversation }: TagsPanelProps): React.ReactElement {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
   const [category, setCategory] = useState('')
@@ -55,6 +58,7 @@ export function TagsPanel({ t, visible }: TagsPanelProps): React.ReactElement {
   const [sync, setSync] = useState<TagSyncState | null>(null)
   /** 防抖与竞态：只认最后一次请求的结果。 */
   const seq = useRef(0)
+  const prevQueryRef = useRef(query)
 
   /**
    * 拉一次。
@@ -103,22 +107,34 @@ export function TagsPanel({ t, visible }: TagsPanelProps): React.ReactElement {
     }
   }, [])
 
-  // 首屏拿统计（四类与大类的计数）
+  // 首屏拿统计与后台同步状态（若 Agent 正在 danbooru_sync，进面板立刻接上进度）
   useEffect(() => {
-    if (!visible) return
+    if (!visible) return undefined
     let alive = true
     fetchTagStats()
       .then(value => { if (alive) setStats(value) })
       .catch(reason => { if (alive) setError(reason instanceof Error ? reason.message : String(reason)) })
+    fetchTagSync()
+      .then(value => { if (alive) setSync(value) })
+      .catch(() => { /* 查不到同步态不影响面板检索 */ })
     return () => { alive = false }
   }, [visible])
 
-  // 条件变化 → 防抖后整份重查
+  // 条件变化：只有关键词输入变化防抖 250ms；首屏打开或点大类/切下拉立即请求
   useEffect(() => {
+    const queryChanged = prevQueryRef.current !== query
+    prevQueryRef.current = query
     if (!visible) return undefined
-    const timer = setTimeout(() => { void load(query, kind, category, false, PAGE) }, DEBOUNCE_MS)
+    const delay = queryChanged ? DEBOUNCE_MS : 0
+    const timer = setTimeout(() => { void load(query, kind, category, false, PAGE) }, delay)
     return () => clearTimeout(timer)
   }, [visible, query, kind, category, load])
+
+  useEffect(() => {
+    if (notice === '') return undefined
+    const timer = setTimeout(() => setNotice(''), 2500)
+    return () => clearTimeout(timer)
+  }, [notice])
 
   // 更新任务在跑 → 每秒问一次进度；跑完刷新统计与列表
   useEffect(() => {
@@ -239,10 +255,23 @@ export function TagsPanel({ t, visible }: TagsPanelProps): React.ReactElement {
   }, [items.length, total, loading])
 
   const copy = (tag: string): void => {
-    void navigator.clipboard.writeText(tag)
+    void copyTextToClipboard(tag)
       .then(() => {
-        setNotice(`已复制 ${tag}`)
+        setNotice(t('tagsCopied').replace('{tag}', tag))
         setError('')
+      })
+      .catch(reason => setError(reason instanceof Error ? reason.message : String(reason)))
+  }
+
+  const sendToChat = (tag: string): void => {
+    void sendTextToComposer(tag, { goToConversation: goToConversation ?? (() => {}) })
+      .then(ok => {
+        if (ok) {
+          setNotice(t('tagsSentPrompt').replace('{tag}', tag))
+          setError('')
+        } else {
+          setError(t('tagsSendFailed'))
+        }
       })
       .catch(reason => setError(reason instanceof Error ? reason.message : String(reason)))
   }
@@ -348,9 +377,14 @@ export function TagsPanel({ t, visible }: TagsPanelProps): React.ReactElement {
               <span className="ctg-hot">{item.postCount.toLocaleString()}</span>
               {item.aliases.length === 0 ? null : <span className="ctg-alias">{item.aliases.join(' / ')}</span>}
             </div>
-            <button type="button" className="ctg-copy" title={t('tagsCopy')} onClick={() => copy(item.tag)}>
-              {t('tagsCopy')}
-            </button>
+            <div className="ctg-row-actions">
+              <button type="button" className="ctg-copy" title={t('tagsCopy')} onClick={() => copy(item.tag)}>
+                {t('tagsCopy')}
+              </button>
+              <button type="button" className="ctg-copy" title={t('tagsSendPrompt')} onClick={() => sendToChat(item.tag)}>
+                {t('tagsSendPrompt')}
+              </button>
+            </div>
           </article>
         ))}
         {/*

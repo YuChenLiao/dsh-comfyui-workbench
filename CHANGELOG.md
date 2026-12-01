@@ -1,5 +1,46 @@
 # CHANGELOG
 
+## 未发布（v0.9.0 · 对话流）
+
+把工作台从"面板里能用"推进到"对话里就能用"。对外工具名与 HTTP 语义不变，新增的都是增量面。
+
+### 进度与潜空间预览
+
+- `comfyui_run` / `comfyui_run_batch` / `comfyui_rerun` 与面板提交共用同一套按 `clientId` 复用的 `/ws` 进度分发器（引用计数，并发不互踢，按 `executing` / `progress` 归属二进制预览帧）；`progressStream` 默认开启（连不上静默降级，仍可在面板「运行设置」或配置关闭）。
+- 新增 `GET /run-preview?promptId=` 与扩展 `GET /run-status`（支持 `?promptIds=a,b,c` 批量查询并返回内存帧序号 `previewSeq`）：直接回图片字节（`Cache-Control: no-store`，不转 base64），只保留最新一帧、单帧上限 2 MB、运行进终态即清、全程零落盘。
+- 修复真机上"预览帧一个都收不到"：Node 原生 WebSocket 的 `binaryType` 默认是 `blob`，解析器只认 `ArrayBuffer` —— 建连后显式设为 `arraybuffer`。
+
+### 对话流里的两处原生化
+
+- **出图卡片**（`tool.call.toolview`）：覆盖单图（`comfyui_run`）、批量（`comfyui_run_batch`）与重跑（`comfyui_rerun`）——运行中显示排队位次 / 批次进度 / 采样百分比，按 `previewSeq` 渲染潜空间预览（坏帧随新帧自愈、不盲查锁死）；成图随完成逐张浮现（视频走 `<video>`）；全部终态后自动停表、切后台暂停轮询。刻意没抢 `tool.call.images` —— 那是 `single` 且已被内置 `read_image` 占用。
+- **迷你状态点**（`conversation.input.left`）：一行显示在线 / 启动中 / 外部实例 / 离线 / 出图中 N，适配宿主 `--dsw-*` 深浅主题，点开可拉起服务或通过侧栏/主面板导航打开工作台（支持外部点击与 `Esc` 收起）。
+
+### 交付物登记
+
+- `comfyui_run`（同步 + 异步）、`comfyui_rerun`（同步 + 异步）、`comfyui_run_batch`（批次级一次）都会把产物写进 `deliverables/presented`，与内置 `present` 同形，对话里走同一套交付物渲染。
+- 只在回合仍开放时写（`openTurnStartSeq !== null`）；宿主没有 `sessionProjections` 时整体静默缺席。
+
+### 环境自检与开箱模板
+
+- `GET /doctor`：五项自检（服务 / 模型 / 工作流库 / 产物目录 / 显存），每项给出 `ok` / `warn` / `fail` + 现状 + 可执行建议；只有 `fail` 才让整体不通过。
+- `POST /workflows/bootstrap`：按本机第一个 checkpoint 生成文生图 / 图生图 / 局部重绘三份最小可用 API 模板；**已存在的一律跳过、绝不覆盖**，没有模型时明确说明放哪。
+- 工作流面板顶部状态条加「环境自检」弹窗，空库态加「一键生成基础模板」入口。
+
+### 统一素材层、外观图鉴与个人素材库
+
+- **统一素材契约与转换层（`cwb-material-pack/v1`）**：新增 `src/shared/materials/`（`types` / `image-cache` / `pack-index` / `crop` / `zip` / `registry`），建立跨 entry 共享的 `rt.materialRegistry`；既有姿势 / 衣装（写实+二次元）/ 角色库通过运行时 Adapter 零破坏接入统一层，旧 `catalog.json`、旧 HTTP 路由与旧工具保持 100% 兼容。
+- **接入女性角色外观图鉴（`GladosAI/female-appearance-atlas` v81.0 完整版）**：通过 `scripts/import-atlas.mjs` 转换 **7,539 个配图词条**（含完整中文简介、设计要点、英文术语、9 大领域 / 219 类别、贴身/泳装/情趣/湿身 6 类常规筛选标记与精确裁切坐标）及 **246 套系统角色组合卡**；仓库仅随包元数据 + `data/atlas/NOTICE.md`（CC BY-NC 4.0 非商业署名说明，6 张 Met 照片为 CC0），图片走 GitHub Pages WebP 按需代理缓存；针对拼图板采用「前端 CSS 等比裁切渲染 + 同板浏览器缓存复用 + 前端 Canvas 单格导出 + 服务端 sharp / ComfyUI Python-Pillow 探测裁切与诚实降级」策略；`pack.json` 省略与 `en`/`full` 重复字段无损减重至约 5.77 MB（UTF-8）。
+- **个人素材库（`personal`，本地可写）**：落盘于 `~/.dsh-comfyui-workbench/personal-materials/`，支持 0 图纯提示词卡、单图参考、多槽位 OC 设定卡与个人组合卡 CRUD；打通 **相册 Lightbox 一键「存为素材」**（经授权根校验后复制原图入库，不因清理相册断链）、**外部素材库一键「★ 收藏 / ★ 收藏全部槽位」**（图鉴自动裁单格本地存图）以及零依赖标准 ZIP（Store / Deflate）导入导出。
+- **统一「素材库」面板与顶层页签收口**：工作台顶层页签收敛为 5 个（`资产 | 工作流 | 素材库 | 标签 | 终端`），在「素材库」内统一提供子库切换、「全部」跨库搜索（带 `countsByPack` 分库命中计数直达与相关度轮换排序）、1~2 级分类级联、组合卡成员点击预览与发提示词进对话、内置确认弹层与 `Esc` 层级关闭、持久化 `materials.onlySafe` 隐私开关；下线原 3 个独立旧前端面板避免双份死代码。
+- **工作流分组红点补齐**：[grouping.ts](src/components/panel-workflow/client/grouping.ts) 组头告警红点与「有告警」筛选同步纳入全库体检的 `dead`（缺节点）与 `degraded`（缺模型）。
+- **模型工具与编排升级**：新增统一 `comfyui_material` 工具（检索/取用图鉴、个人库、组合卡及跨库联合搜索，工具总数增至 14 个）；`comfyui_compose` 新增通用 `materials[]` 参数与 `style` 槽位语义识别，自动拼接纯提示词卡并拦截未裁切拼图板防误塞图槽。
+
+### 既有面板交互与性能收口
+
+- **相册灯箱与弹层体验统一**：[Lightbox.tsx](src/components/panel-gallery/client/Lightbox.tsx) 全局缩放快捷键跳过可编辑输入元素并在上层弹层打开时禁用（防止「存为素材」表单输入 `0`/`-`/`_`/`+`/`=` 被吃掉）；[useGalleryData.ts](src/components/panel-gallery/client/hooks/useGalleryData.ts) 为底模输入框补齐 240ms 防抖；[Gallery.tsx](src/components/panel-gallery/client/Gallery.tsx) 累计保留已见过的工作流下拉选项；[Toolbar.tsx](src/components/panel-gallery/client/Toolbar.tsx) 显示真实加载/可见总量 `n / total`；[Card.tsx](src/components/panel-gallery/client/Card.tsx) 对音视频隐藏「作为输入出图」；[TrashModal.tsx](src/components/panel-gallery/client/TrashModal.tsx) 增加 `40×40` 缩略图预览与内联清空确认；[SendToWorkflow.tsx](src/components/panel-gallery/client/SendToWorkflow.tsx) / [CompareModal.tsx](src/components/panel-gallery/client/CompareModal.tsx) / [Confirm.tsx](src/components/panel-gallery/client/Confirm.tsx) / [MaskEditor.tsx](src/components/panel-gallery/client/MaskEditor.tsx) 全部支持 `Esc` 关闭（`MaskEditor` 另增 `Ctrl/Cmd+Z` 撤销与 `[`/`]` 调笔刷大小）。
+- **终端面板与后台轮询优化**：修复 [Terminal.tsx](src/components/panel-terminal/client/Terminal.tsx) 首屏因 `epochRef` 空串在 `inflight` 锁内递归 `pull()` 导致首屏日志被丢弃空等 1 秒的竞态；增加「复制日志」、操作防连点 `actionBusy`、可读错误提示与停服内联确认条；[Terminal.tsx](src/components/panel-terminal/client/Terminal.tsx)、[WorkflowAdmin.tsx](src/components/panel-workflow/client/WorkflowAdmin.tsx) 与 [ComposerStatusDot.tsx](src/client/components/ComposerStatusDot.tsx) 统一接入 `visibilitychange` 后台暂停（切回立即补拉），并将 `ComposerStatusDot` 轮询改为串行 `setTimeout`。
+- **工作流控制条与标签面板对齐**：工作流后端新增自洽启动接口 `POST /service/start`（[service-api.ts](src/components/panel-workflow/server/service-api.ts)），[WorkflowAdmin.tsx](src/components/panel-workflow/client/WorkflowAdmin.tsx) 离线/失败时支持直接点「启动 ComfyUI」、批量拖放 `.json` 保留原文件名、同名覆盖改用内联确认条、展开卡片支持 `Ctrl/Cmd+S` 保存；[panel-tags/server/api.ts](src/components/panel-tags/server/api.ts) 初始化即按热度预排 99,372 条数据消除翻页重排；[TagsPanel.tsx](src/components/panel-tags/client/TagsPanel.tsx) 进面板同步拉取后台 `sync` 状态、切分类/类别零防抖立即响应、新增「发进对话」并自动清理复制提示。全插件客户端已彻底清零原生 `window.confirm`。
+
 ## 0.8.3 — 2026-11-28
 
 ### 修复（对应 issue #7）

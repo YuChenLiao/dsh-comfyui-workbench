@@ -10,6 +10,20 @@ function clampZoom(value: number): number {
   return Math.min(8, Math.max(0.2, value))
 }
 
+/** 键盘焦点正在可编辑元素内时，不拦截全局快捷键以免吃掉用户输入。 */
+export function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (target === null || typeof target !== 'object') return false
+  const el = target as { tagName?: unknown; isContentEditable?: unknown; getAttribute?: unknown }
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : ''
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  if (el.isContentEditable === true) return true
+  if (typeof el.getAttribute === 'function') {
+    const ce = (el as { getAttribute: (name: string) => string | null }).getAttribute('contenteditable')
+    if (ce !== null && ce !== 'false') return true
+  }
+  return false
+}
+
 function Kv({ k, v }: { k: string; v: string | number }): React.ReactElement {
   return (
     <>
@@ -24,6 +38,8 @@ export interface LightboxProps {
   index: number
   count: number
   t: Translate
+  /** 上层有弹层（如存为素材/删除确认）时禁用灯箱全局缩放快捷键。 */
+  shortcutsDisabled?: boolean
   onClose: () => void
   onAction: (kind: ActionKind, item: GalleryItem) => void
   onPrev: () => void
@@ -90,9 +106,11 @@ export function Lightbox(props: LightboxProps): React.ReactElement {
     return () => node.removeEventListener('wheel', onWheel)
   }, [item.path])
 
-  // 缩放快捷键只在灯箱打开时生效。
+  // 缩放快捷键只在灯箱打开且未被上层弹层/输入框抢占时生效。
   useEffect(() => {
+    if (props.shortcutsDisabled === true) return undefined
     const onKey = (event: KeyboardEvent): void => {
+      if (isEditableEventTarget(event.target)) return
       if (event.key === '+' || event.key === '=') {
         event.preventDefault()
         setZoom(previous => clampZoom(previous * 1.2))
@@ -107,7 +125,7 @@ export function Lightbox(props: LightboxProps): React.ReactElement {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [])
+  }, [props.shortcutsDisabled])
 
   const resetZoom = (): void => {
     setZoom(1)
@@ -140,9 +158,13 @@ export function Lightbox(props: LightboxProps): React.ReactElement {
 
   const act = (kind: ActionKind) => (event: React.MouseEvent): void => {
     event.stopPropagation()
-    // 灯箱已经拉到全文时直接复用，避免点击「复制提示词」再发一次 /meta
-    if (kind === 'copyPrompt' && matchedMeta?.prompt !== undefined && matchedMeta.prompt !== '') {
-      onAction(kind, { ...item, prompt: matchedMeta.prompt, promptClipped: false })
+    // 灯箱已经拉到全文时直接复用，避免点击「复制提示词」或「存为素材」再发一次 /meta
+    if ((kind === 'copyPrompt' || kind === 'saveAsMaterial') && matchedMeta !== null) {
+      onAction(kind, {
+        ...item,
+        ...(matchedMeta.prompt === undefined ? {} : { prompt: matchedMeta.prompt, promptClipped: false }),
+        ...(matchedMeta.negativePrompt === undefined ? {} : { negativePrompt: matchedMeta.negativePrompt, negativePromptClipped: false }),
+      })
       return
     }
     onAction(kind, item)
@@ -254,6 +276,7 @@ export function Lightbox(props: LightboxProps): React.ReactElement {
           <button type="button" className="cfa-btn" onClick={act('copyPrompt')}><Icon name="text" size={14} />{t('copyPrompt')}</button>
           {isImage ? <button type="button" className="cfa-btn" onClick={act('mask')} title={t('maskHint')}><Icon name="image" size={14} />{t('maskEditor')}</button> : null}
           {isImage ? <button type="button" className="cfa-btn" onClick={act('sendToWorkflow')} title={t('sendHint')}><Icon name="workflow" size={14} />{t('sendToWorkflow')}</button> : null}
+          {isImage ? <button type="button" className="cfa-btn" onClick={act('saveAsMaterial')}><Icon name="album" size={14} />{t('saveAsMaterial')}</button> : null}
           <button type="button" className="cfa-btn" onClick={act('exportWorkflow')}><Icon name="download" size={14} />{t('exportWorkflow')}</button>
           {/* 只有 PNG 里才可能有工作流文本块：jpg/webp 上点一下会白下载整张再吃 400 */}
           {/\.png$/i.test(item.name)

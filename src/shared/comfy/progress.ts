@@ -22,6 +22,9 @@
  * - Node 20 没有全局 `WebSocket`（engines 写的是 >=20），那时会静默不生效。
  */
 
+import { bytesOfMessage, parsePreviewFrame } from './preview-frame.js'
+import type { PreviewFrame } from './preview-frame.js'
+
 /** 进度回调。 */
 export interface ProgressTick {
   /** 已完成的值。 */
@@ -30,14 +33,79 @@ export interface ProgressTick {
   max: number
 }
 
+export type { PreviewFrame }
+
 /** ComfyUI 在 `/ws` 上推的事件形状（只取用得到的字段）。 */
 interface WsMessage {
   type?: unknown
   data?: { value?: unknown; max?: unknown; prompt_id?: unknown; node?: unknown }
 }
 
+/** 单条任务的回调项。 */
+interface ProgressSubscriber {
+  onTick: (tick: ProgressTick) => void
+  onPreview?: (frame: PreviewFrame) => void
+}
+
+/** 按 `(WebSocket 构造器, url)` 复用的共享连接，避免同 `clientId` 并发互踢。 */
+interface SharedWsConnection {
+  ctor: typeof WebSocket
+  url: string
+  socket: WebSocket
+  timer: ReturnType<typeof setTimeout>
+  closed: boolean
+  /** 当前正在执行的 promptId（由 `executing` / `progress` 追踪，用于归属二进制预览帧）。 */
+  activePromptId: string | undefined
+  subscribers: Map<string, Set<ProgressSubscriber>>
+}
+
+const HUB_KEY = Symbol.for('dsh-comfyui-workbench:progress-ws-hub')
+
+function getHub(): Map<string, SharedWsConnection> {
+  const bag = globalThis as Record<PropertyKey, unknown>
+  let hub = bag[HUB_KEY] as Map<string, SharedWsConnection> | undefined
+  if (hub === undefined) {
+    hub = new Map<string, SharedWsConnection>()
+    bag[HUB_KEY] = hub
+  }
+  return hub
+}
+
+function closeConnection(hub: Map<string, SharedWsConnection>, key: string, conn: SharedWsConnection): void {
+  if (conn.closed) return
+  conn.closed = true
+  clearTimeout(conn.timer)
+  if (hub.get(key) === conn) hub.delete(key)
+  try {
+    conn.socket.close()
+  } catch {
+    // 已经断了
+  }
+}
+
+/**
+ * 把收到的二进制预览帧路由给当前正在执行的任务。
+ *
+ * ComfyUI 的二进制帧头只含事件类型与图像格式、不含 `prompt_id`：
+ * - 优先发给由 `executing` / `progress` 确认的 `activePromptId`；
+ * - 若尚未收到过 `executing` / `progress`（如仅有一条任务且帧先到），退回首个订阅者。
+ */
+function pickPreviewTarget(conn: SharedWsConnection): Set<ProgressSubscriber> | undefined {
+  if (conn.activePromptId !== undefined) {
+    const matched = conn.subscribers.get(conn.activePromptId)
+    if (matched !== undefined && matched.size > 0) return matched
+  }
+  if (conn.subscribers.size === 1) {
+    for (const set of conn.subscribers.values()) return set
+  }
+  return undefined
+}
+
 /**
  * 订阅一次运行的进度。
+ *
+ * 相同 `(baseUrl, clientId)` 复用同一条 WebSocket 连接（引用计数，最后一条任务结束才断），
+ * 避免批量提交时同 `client_id` 建多条连接导致 ComfyUI 把旧连接踢掉。
  *
  * @param baseUrl - ComfyUI 根地址（`http://host:port`）。
  * @param promptId - 要盯的运行 id。
@@ -56,12 +124,19 @@ export function watchProgress(
      *
      * ComfyUI 发 `progress` 时带的是 `server.client_id`（`main.py:475` 的
      * `send_sync("progress", progress, client_id)`），也就是最后一个提交任务的
-     * 那个客户端。自己另造一个随机 id 连上去，握手会成功、`status` 能收到，
+     * 那个客户端。自己另造一个随机 id 连上去，握手会成功、`status` 能收，
      * 但**永远收不到本任务的 progress** —— 真机实测过：20 步跑完，相关事件 0 条。
      *
      * 不传时才退回一个随机 id（只用于测试或独立调试）。
      */
     clientId?: string
+    /**
+     * 收到潜空间预览帧时调用。
+     *
+     * 不传就完全不解码二进制消息（省掉每帧一次 DataView 解析）。
+     * 回调自己抛错会被吞掉 —— 预览坏了不能连带把百分比进度弄断。
+     */
+    onPreview?: (frame: PreviewFrame) => void
     /**
      * 只用来**告知**降级，不参与判断。
      *
@@ -81,79 +156,160 @@ export function watchProgress(
 
   const clientId = options.clientId ?? `comfyui-workbench-${Math.random().toString(36).slice(2)}`
   const url = `${baseUrl.replace(/^http/i, 'ws')}/ws?clientId=${encodeURIComponent(clientId)}`
-  let socket: WebSocket | undefined
-  let closed = false
+  const hub = getHub()
+  const existing = hub.get(url)
 
-  try {
-    socket = new Ctor(url)
-  } catch (error) {
-    // 地址不合法之类：当作没有进度，不打扰调用方
-    safeInfo(options.logger, `[progress] 建不了连接：${error instanceof Error ? error.message : String(error)}`)
-    return () => {}
+  let conn: SharedWsConnection
+  if (existing !== undefined && !existing.closed && existing.ctor === Ctor) {
+    conn = existing
+  } else {
+    let socket: WebSocket
+    try {
+      socket = new Ctor(url)
+    } catch (error) {
+      // 地址不合法之类：当作没有进度，不打扰调用方
+      safeInfo(options.logger, `[progress] 建不了连接：${error instanceof Error ? error.message : String(error)}`)
+      return () => {}
+    }
+
+    // **必须显式改成 arraybuffer**：Node 原生 WebSocket 的默认 binaryType 是 `'blob'`，
+    // 而 `bytesOfMessage` 只认 ArrayBuffer / TypedArray —— 不设这一行，潜空间预览帧
+    // 会在真机上被逐帧静默丢弃（单测直接喂 Uint8Array，所以测试照样绿）。
+    try {
+      socket.binaryType = 'arraybuffer'
+    } catch {
+      // 老实现不支持该属性：预览帧会拿不到，但百分比进度仍然可用
+    }
+
+    const created: SharedWsConnection = {
+      ctor: Ctor,
+      url,
+      socket,
+      closed: false,
+      activePromptId: undefined,
+      subscribers: new Map(),
+      timer: setTimeout(() => {
+        // 连不上就别耗着：调用方的轮询本来就能兜底
+        closeConnection(hub, url, created)
+      }, options.connectTimeoutMs ?? 3_000),
+    }
+    created.timer.unref?.()
+
+    socket.addEventListener('message', event => {
+      if (created.closed) return
+
+      // 二进制消息 = 潜空间预览帧（不是 JSON）。只有存在想收帧的订阅者才解码。
+      const binary = bytesOfMessage(event.data)
+      if (binary !== null) {
+        const targets = pickPreviewTarget(created)
+        if (targets === undefined) return
+        let hasPreviewListener = false
+        for (const sub of targets) {
+          if (sub.onPreview !== undefined) {
+            hasPreviewListener = true
+            break
+          }
+        }
+        if (!hasPreviewListener) return
+        const frame = parsePreviewFrame(binary)
+        if (frame === null) return
+        for (const sub of targets) {
+          if (sub.onPreview === undefined) continue
+          try {
+            sub.onPreview(frame)
+          } catch {
+            // 回调自己抛错不该断掉订阅
+          }
+        }
+        return
+      }
+
+      let parsed: WsMessage
+      try {
+        parsed = JSON.parse(typeof event.data === 'string' ? event.data : '') as WsMessage
+      } catch {
+        return
+      }
+
+      // 追踪当前正在执行的 prompt_id，让紧随其后的二进制预览帧能准确归属
+      if (parsed.type === 'executing') {
+        const id = typeof parsed.data?.prompt_id === 'string' ? parsed.data.prompt_id : undefined
+        const node = parsed.data?.node
+        if (id !== undefined) {
+          created.activePromptId = node === null ? undefined : id
+        }
+        return
+      }
+
+      if (parsed.type !== 'progress') return
+      // 只认带合法 prompt_id 的进度。缺失时**也要**忽略 —— 一条没有 id 的进度
+      // 不该串到当前 run 上（多个任务共用同一个 /ws）。
+      const id = typeof parsed.data?.prompt_id === 'string' ? parsed.data.prompt_id : undefined
+      if (id === undefined) return
+      created.activePromptId = id
+      const subs = created.subscribers.get(id)
+      if (subs === undefined || subs.size === 0) return
+
+      const value = typeof parsed.data?.value === 'number' ? parsed.data.value : undefined
+      const max = typeof parsed.data?.max === 'number' ? parsed.data.max : undefined
+      if (value === undefined) return
+      const tick: ProgressTick = { value, max: max ?? 0 }
+      for (const sub of subs) {
+        try {
+          sub.onTick(tick)
+        } catch {
+          // 回调自己抛错不该断掉订阅
+        }
+      }
+    })
+
+    // 连接建立前就把超时留着；建立后清掉（后面靠 close 收尾）
+    socket.addEventListener('open', () => {
+      clearTimeout(created.timer)
+    })
+
+    // 出错一律静默：拿不到进度不是错误。但要把 socket 关掉并摘出 hub，
+    // 别指望底层自行回收（长时间跑的工作流会攒下一条断连）。
+    socket.addEventListener('error', () => {
+      safeInfo(options.logger, `[progress] ${url} 连接失败，本次运行没有百分比`)
+      closeConnection(hub, url, created)
+    })
+
+    socket.addEventListener('close', () => {
+      created.closed = true
+      clearTimeout(created.timer)
+      if (hub.get(url) === created) hub.delete(url)
+    })
+
+    hub.set(url, created)
+    conn = created
   }
 
-  const timer = setTimeout(() => {
-    // 连不上就别耗着：调用方的轮询本来就能兜底
-    if (!closed) {
-      closed = true
-      try {
-        socket?.close()
-      } catch {
-        // 关不掉也算了
+  const subscriber: ProgressSubscriber = {
+    onTick,
+    ...(options.onPreview === undefined ? {} : { onPreview: options.onPreview }),
+  }
+  let bucket = conn.subscribers.get(promptId)
+  if (bucket === undefined) {
+    bucket = new Set()
+    conn.subscribers.set(promptId, bucket)
+  }
+  bucket.add(subscriber)
+
+  let unsubscribed = false
+  return () => {
+    if (unsubscribed) return
+    unsubscribed = true
+    const currentBucket = conn.subscribers.get(promptId)
+    if (currentBucket !== undefined) {
+      currentBucket.delete(subscriber)
+      if (currentBucket.size === 0) {
+        conn.subscribers.delete(promptId)
+        if (conn.activePromptId === promptId) conn.activePromptId = undefined
       }
     }
-  }, options.connectTimeoutMs ?? 3_000)
-  timer.unref?.()
-
-  socket.addEventListener('message', event => {
-    if (closed) return
-    let parsed: WsMessage
-    try {
-      parsed = JSON.parse(typeof event.data === 'string' ? event.data : '') as WsMessage
-    } catch {
-      return
-    }
-    if (parsed.type !== 'progress') return
-    // 只认这一条运行的。缺失时**也要**忽略 —— 一条没有 id 的进度
-    // 不该串到当前 run 上（多个任务共用同一个 /ws）。
-    const id = parsed.data?.prompt_id
-    if (id !== promptId) return
-    const value = typeof parsed.data?.value === 'number' ? parsed.data.value : undefined
-    const max = typeof parsed.data?.max === 'number' ? parsed.data.max : undefined
-    if (value === undefined) return
-    try {
-      onTick({ value, max: max ?? 0 })
-    } catch {
-      // 回调自己抛错不该断掉订阅
-    }
-  })
-
-  // 连接建立前就把超时留着；建立后清掉（后面靠 close 收尾）
-  socket.addEventListener('open', () => {
-    clearTimeout(timer)
-  })
-
-  // 出错一律静默：拿不到进度不是错误。但要把 socket 关掉，
-  // 别指望底层自行回收（长时间跑的工作流会攒下一条断连）。
-  socket.addEventListener('error', () => {
-    safeInfo(options.logger, `[progress] ${url} 连接失败，本次运行没有百分比`)
-    closed = true
-    clearTimeout(timer)
-    try {
-      socket?.close()
-    } catch {
-      // 已经断了
-    }
-  })
-
-  return () => {
-    if (closed) return
-    closed = true
-    clearTimeout(timer)
-    try {
-      socket?.close()
-    } catch {
-      // 已经断了
+    if (conn.subscribers.size === 0) {
+      closeConnection(hub, url, conn)
     }
   }
 }

@@ -6,18 +6,18 @@
 
 给 [DSH](https://github.com/deepseek-ai) 的 ComfyUI 工作台：**把本机的 ComfyUI 工作流交给模型调用**，并管理"哪些工作流对模型可用"。
 
-面向用户的界面是七块：资产库、工作流管理、标签库、角色库、姿势库、衣装库、ComfyUI 终端 —— 都由 ComfyUI 原生能力支撑，不新增一套平行的状态。**不内置生图前端** —— 想手工出图直接开 ComfyUI 就行。
+面向用户的界面是五大顶层面板：**资产库、工作流管理、素材库（统一聚合个人素材 / 外观图鉴 / 衣装 / 姿势 / 角色）、标签库、ComfyUI 终端** —— 都由 ComfyUI 原生能力支撑，不新增一套平行的状态。**不内置生图前端** —— 想手工出图直接开 ComfyUI 就行。
 
 > 本插件是 [`dsh-comfyui-album`](https://github.com/YuChenLiao/dsh-comfyui-album) 的继任者，资产浏览能力从相册继承（源码同源）。两者同时启用会出现两套入口与两套删除按钮，建议卸载相册。`scripts/migrate-album.mjs` 只在仓库里有 —— 装了包的人要迁移得先 clone 仓库，在仓库目录里跑。
 
 ## 目录
 
-- **快速上手**：[十一个组件](#十一个组件) · [安装](#安装) · [配置](#配置) · [模型工具](#模型工具)
+- **快速上手**：[十二个组件](#十二个组件) · [安装](#安装) · [配置](#配置) · [模型工具](#模型工具)
 - **功能与面板**：[Danbooru 标签库](#danbooru-标签库) · [资产库与媒体浏览](#资产库与媒体浏览) · [隐藏 NSFW](#隐藏-nsfw) · [工作流管理面板](#工作流管理面板) · [标签库面板](#标签库面板) · [角色库](#角色库) · [姿势库](#姿势库) · [衣装库](#衣装库) · [终端面板](#终端面板) · [产物与通知](#产物与通知)
 - **架构与开发**：[架构与设计](#架构与设计) · [目录结构](#目录结构) · [开发](#开发) · [兼容](#兼容) · [文档](#文档)
 - **其它**：[数据来源与致谢](#数据来源与致谢) · [Star 趋势](#star-趋势) · [License](#license)
 
-## 十一个组件
+## 十二个组件
 
 装载在 profile 的 `cordis.patch.yml` 里，每一条都是独立的 loader entry —— 在宿主「设置 → 插件」里能看到、能单独开关。
 
@@ -29,7 +29,8 @@
 | `comfyui-workbench:tags` | 面板 | 标签库：搜索四类标签、按语义大类筛、一键复制 tag；浏览只读，「更新标签」按钮会从上游刷新数据 |
 | `comfyui-workbench:poses` | 面板 + 工具 | 姿势库：288 组人体姿势 / 1439 个角度，搜索与体系、分类筛选，取线稿存进 uploads 当工作流输入图；另出 `comfyui_pose` 一个工具（给 `query` 搜、给 `id` 取图） |
 | `comfyui-workbench:costumes` | 面板 + 工具 | 衣装库：**面板可在写实 / 二次元两套之间切换**（1407 套实拍照风 + 1320 套二次元）；工具侧用 `comfyui_costume { source: "anime" }` 指定二次元版。两批都不含人物，搜索与分类筛选，**每条都带英文关键词**，取图存进 uploads 当参考图；另出 `comfyui_costume` 一个工具（给 `query` 搜、给 `id` 取图） |
-| `comfyui-workbench:characters` | 面板 + 工具 | 角色库：20 个 AI 娘设定板（三视图 / 表情 / 服装 / 道具 / 整板），来自 lmy414/ai-chan-sheets，**CC BY-NC-SA 4.0 仅非商业参考**；另出 `comfyui_character` 一个工具（给 `query` 搜、给 `id`+`view` 取图） |
+| `comfyui-workbench:characters` | 子库 + 工具 | 角色库：20 个 AI 娘设定板（三视图 / 表情 / 服装 / 道具 / 整板），来自 lmy414/ai-chan-sheets，**CC BY-NC-SA 4.0 仅非商业参考**；另出 `comfyui_character` 一个工具（给 `query` 搜、给 `id`+`view` 取图） |
+| `comfyui-workbench:materials` | 面板 + 工具 | 统一素材中心：挂载统一 `/materials/*` 路由、**女性角色外观图鉴**（`GladosAI/female-appearance-atlas` v81.0，7539 词条 / 246 组合卡，**CC BY-NC 4.0 仅非商业使用**，拼图板按需代理与单格裁切）与**本地个人素材库**（支持相册复制存图、外部库收藏、多槽位 OC 设定、纯提示词卡、标准 ZIP 导入导出）；另出 `comfyui_material` 统一检索/取用工具 |
 | `comfyui-workbench:generate` | 工具 | `comfyui_workflow`、`comfyui_run`、`comfyui_run_batch`、`comfyui_rerun`、`comfyui_runs`、`comfyui_node_search`、`comfyui_compose` |
 | `comfyui-workbench:edit` | 工具 | `comfyui_workflow_edit` |
 | `comfyui-workbench:sync-wait` | 工具（能力开关） | 决定三个出图工具是否暴露 `wait` 参数；关掉后一律异步、面板上「同步等结果」开关一并隐藏。本身不注册工具或路由，**只能通过 `disabledComponents` 关**（见下） |
@@ -50,7 +51,7 @@ dsh plugin --profile desktop add github:YuChenLiao/dsh-comfyui-workbench
 dsh plugin --profile desktop add link:D:/dsh/dsh-comfyui-workbench
 ```
 
-装完重启 DSH。`cordis.patch.yml` 里会插入十二条 entry（包根 core + 十一个组件），配置用 YAML 锚点共享，只写一次：
+装完重启 DSH。`cordis.patch.yml` 里会插入十三条 entry（包根 core + 十二个组件），配置用 YAML 锚点共享，只写一次：
 
 ```yaml
 - insert:
@@ -75,12 +76,14 @@ dsh plugin --profile desktop add link:D:/dsh/dsh-comfyui-workbench
 | `workflowsDir` | 工作流仓库，默认 `~/.dsh-comfyui-workbench/workflows` |
 | `autoStart` | 探测到本机安装时是否自动拉起 ComfyUI。**提交任务、列工作流、看工作流详情都会触发这一步**（等到 `/system_stats` 通为止，上限 `readyTimeoutMs`），所以不用先手动启动；只停自己拉起的进程 |
 | `idleShutdownMs` | 空闲多久后停止「自己拉起的」进程。**默认 `0`（不回收）**——`/queue` 只能看到 prompt 队列、看不到模型下载，回收容易在你拉大模型时把进程打断；想省显存再设成 `300000`。开着时回收前会先问 `/queue`，**有任务在跑或在排队就顺延**；外部实例永不被停 |
-| `disabledComponents` | 关掉的组件，如 `['panel.gallery']`。空数组即全开。可关的：`panel.gallery` / `panel.workflow` / `panel.tags` / `panel.characters` / `panel.poses` / `panel.costumes` / `panel.terminal` / `tool.generate` / `tool.workflow-edit` / `tool.danbooru` / `tool.sync-wait`（关掉后出图工具不再接受 `wait`，一律异步） |
+| `disabledComponents` | 关掉的组件，如 `['panel.gallery']`。空数组即全开。可关的：`panel.gallery` / `panel.workflow` / `panel.materials` / `panel.atlas` / `panel.personal` / `panel.tags` / `panel.characters` / `panel.poses` / `panel.costumes` / `panel.terminal` / `tool.generate` / `tool.workflow-edit` / `tool.danbooru` / `tool.sync-wait`（关掉后出图工具不再接受 `wait`，一律异步） |
 | `timeoutMs` | 单次 HTTP 请求超时。`/run`、`/rerun` 的 `timeoutMs` 另外用来**放宽**后台盯守时长（下限 30 分钟，传更小的值会被抬高，实际预算写在返回的 `notes` 里） |
 | `pollIntervalMs` | 执行状态轮询间隔 |
 | `runWait` | 出图工具默认等不等：`async`（默认，提交完就把控制权交回对话，出图完成后插件往会话推一条消息）或 `sync`（等到产物落盘才返回，顺带登记资产索引）。**可以在「工作流管理」面板上直接开关**，改完下一次提交即生效；工具调用里显式传 `wait` 仍以它为准。注意**配置优先于环境变量**：patch 里写了这一项之后 `COMFYUI_RUN_WAIT` 就不生效了，想用环境变量要先删掉那一行 |
 | `runWaitMaxMs` | 同步等待的上限，默认 `1800000`（30 分钟），夹到 `[1s, 30min]`。**与 `timeoutMs` 是两件事**：后者是单次 HTTP 请求超时（默认 2 分钟），拿它当等待上限会让「同步」变成「等 2 分钟然后返回 pending」，而正常出图就能超过 2 分钟 |
-| `progressStream` | 用 `/ws` 读精确进度（默认 `false`）。**可以在「工作流管理」面板上直接开关**，不用改这个文件 —— 这里的值只是"默认值"，面板上的开关写的是插件数据目录的 `settings.json`，改完下一次提交就生效。也可用 `COMFYUI_PROGRESS_WS=1`。开了之后面板提交的记录会带 `progress: {value, max}`；只影响 `/run`、`/rerun`，工具侧没有 |
+| `progressStream` | 用 `/ws` 读精确进度与潜空间预览帧（默认 `true`）。**可以在「工作流管理」面板「运行设置」里直接开关**（写进插件数据目录 `settings.json`，改完下一次提交即生效，也可用 `COMFYUI_PROGRESS_WS=0` 关闭）。面板与工具提交（`comfyui_run` / `comfyui_run_batch` / `comfyui_rerun`、`/run`、`/rerun`）共用同一条 `/ws` 连接，实时记录 `progress: {value, max}` 并内存缓存最新一帧预览（零落盘） |
+| `atlasOrigin` | 外观图鉴（`female-appearance-atlas`）的 WebP 图床根地址（必须 `https`），默认 `https://gladosai.github.io/female-appearance-atlas` |
+| `personalMaterialsDir` | 个人素材库目录，默认 `~/.dsh-comfyui-workbench/personal-materials` |
 | `roots` | 额外纳入资产库的目录（默认已含当前工作区、`dsh-comfyui-image` 的 `outputDir`、产物目录） |
 | `assetRoots` | 额外的**可写**根。`assertWritable` 取的是全部授权根的合集（`roots` / 工作区 / cwd / 产物目录 / uploads / assetRoots），只有落在合集之外才拒绝写入 |
 
@@ -93,14 +96,15 @@ dsh plugin --profile desktop add link:D:/dsh/dsh-comfyui-workbench
 | `comfyui_workflow_edit` | 改标题 / 说明 / 标签，以及单节点参数。默认只影响下一次运行，写回模板需 `persist` + `expectHash`。被变量绑定的参数不能在这里改（会报 `param_bound`），变量请经 `comfyui_run` 的 `vars` 传 |
 | `comfyui_node_search` | 按类名 / 显示名 / 别名 / 分类 / 输入输出类型 / 包名搜索本机节点，四档排序。默认只回一行摘要，`detail` 才给输入输出 |
 | `comfyui_rerun` | 用某个产物当时的参数再跑一次（或做几张变体）。参数从产物旁的 sidecar 读，不必手抄 seed / prompt |
-| `comfyui_runs` | 查任务状态：正在跑（`state: running`）、排队中（带 `queuePosition`）、最近完成或失败的。进度只落记录、**不进对话**，所以不打断当前回合。`progress` 字段只在开启 `progressStream` 时出现，而且**只对面板 `/run`、`/rerun` 提交的运行有**（工具提交的没有）——缺这个字段不代表异常；开启后百分比按采样节点重置，会回跳 |
+| `comfyui_runs` | 查任务状态：正在跑（`state: running`）、排队中（带 `queuePosition`）、最近完成或失败的。进度只落记录、**不进对话**，所以不打断当前回合。开启 `progressStream`（默认开启）时，面板与工具提交的运行都会记录实时 `progress` 与内存潜空间预览帧序号 `previewSeq`；百分比按采样节点重置，可能回跳 |
 | `comfyui_run_batch` | 一次提交多个任务（同一工作流跑多组参数、不同工作流各跑一次，或传 `grid` 按维度笛卡尔展开参数网格）。逐条报结果，**一条失败不影响其它条**；默认按配置 `runWait`（内置 async，即全部异步） |
 | `danbooru_lookup` | 把名字转成 Danbooru tag，**两条路径**：给 `query` 查单个（走本地库，没命中自动联网兜底）；给 `queries` 查一批（上限 50，**只查本地不联网** —— 一次查几十个还逐个联网会慢且容易限流，缺哪个再用 `query` 补）。`kind` 可限定角色 / 画师 / 作品 / 通用四类。查「长发」→`long_hair`、「东方Project」→`touhou` |
 | `danbooru_sync` | 把角色 / 画师标签（含中文名）抓到本地库。几千次请求，只在用户明确要求时调用 |
 | `comfyui_pose` | 姿势库的**两条路径**：给 `query` 搜索（288 组 / 1439 角度，按中文名、编号、分类；返回 `id` 与角度数，不含图片；默认全给，`onlySafe` 才收窄到常规 98 组）；给 `id` 取图（某个角度或正面的线稿落进 uploads，可直接当 ControlNet / 图生图的输入图） |
 | `comfyui_costume` | 衣装库的**两条路径**：给 `query` 搜索（1407 套，按中文描述、标签、英文关键词或编号；返回 `id` 与 **`keywords`**，后者可直接拼进提示词）；给 `id` 取图（落进 uploads，当服装参考图） |
 | `comfyui_character` | 角色库的**两条路径**：给 `query` 搜索（20 个 AI 娘设定板，按角色名 / 品牌 / 描述里的词；返回 `id`、副标题、品牌与可用视图）；给 `id` + `view` 取图（`turnaround` 三视图 / `expression` / `outfit` / `props` / `sheet`，落进 uploads 当参考图）。许可 CC BY-NC-SA 4.0，仅非商业参考 |
-| `comfyui_compose` | 把素材整理成**一次可直接交给 `comfyui_run` 的调用**：支持角色设定板（`characterId` / `characterView`）、衣装、姿势、局部重绘底图与蒙版（`baseImage` / `maskImage`）、标签与自由描述 —— 选工作流、把图落进 uploads、按槽位语义填 vars、拼好提示词。它自己不出图；`assumptions` 写清每条推断，不对就用 `extraVars` 覆盖 |
+| `comfyui_material` | 统一素材中心工具：覆盖「外观图鉴（`atlas`，7539 词条 / 219 类别 + 246 系统组合卡）」、「个人素材库（`personal`）」与全库跨库联合搜索；给 `query` / `role` / `category` 或 `collections: true` 检索，给 `ref`（如 `atlas:XG002`、`personal:p_xxx`）取完整中英文简介、提示词并落盘参考图 |
+| `comfyui_compose` | 把素材整理成**一次可直接交给 `comfyui_run` 的调用**：支持通用 `materials[]`（来自 `comfyui_material` 的 `ref`，含 `style` 画风槽与纯提示词卡）及角色设定板（`characterId` / `characterView`）、衣装、姿势、局部重绘底图与蒙版（`baseImage` / `maskImage`）、标签与自由描述 —— 选工作流、把图落进 uploads、按槽位语义填 vars、拼好提示词。它自己不出图；`assumptions` 写清每条推断，不对就用 `extraVars` 覆盖 |
 
 工作流的"可用"由 `<id>.meta.json` 的 `enabled` 决定（缺省 `true`），面板与 `comfyui_workflow_edit` 写同一份文件；常用参数组合（`presets`）也配在同一份 `.meta.json` 里。
 
@@ -300,7 +304,7 @@ echo '{"tag":"mika_(blue_archive)","kind":"character","postCount":16024,"names":
 
 ## 架构与设计
 
-插件由 **1 个包根 `core` + 11 个可独立开关的子路径 entry** 组成。每个 entry 单独用 esbuild 打包，模块级状态不跨 bundle 共享，因此全部运行时状态、HTTP 路由表与素材注册表统一收敛到锚定在 `ctx.root` 上的共享 `Runtime`。
+插件由 **1 个包根 `core` + 12 个可独立开关的子路径 entry** 组成。每个 entry 单独用 esbuild 打包，模块级状态不跨 bundle 共享，因此全部运行时状态、HTTP 路由表与素材注册表统一收敛到锚定在 `ctx.root` 上的共享 `Runtime`。
 
 ### 装配与运行时拓扑
 
@@ -308,7 +312,7 @@ echo '{"tag":"mika_(blue_archive)","kind":"character","postCount":16024,"names":
 flowchart LR
     subgraph Host["DSH 宿主"]
         HostWeb["Web 宿主槽位与服务\n(slots / betterSidebar / layout / locale)"]
-        Loader["Cordis Loader\n(12 条 entry / webServer / tools)"]
+        Loader["Cordis Loader\n(13 条 entry / webServer / tools)"]
         Agent["对话模型 / Agent"]
     end
 
@@ -318,7 +322,7 @@ flowchart LR
     end
 
     subgraph WebUI["浏览器工作台"]
-        UI["Workbench.tsx\n(7 页签外壳)"]
+        UI["Workbench.tsx\n(5 页签外壳)"]
     end
 
     subgraph Core["core 入口 (src/index.ts)"]
@@ -327,10 +331,10 @@ flowchart LR
         RT["共享 Runtime\n(锚定在 ctx.root)"]
     end
 
-    subgraph Entries["11 个组件 entry"]
+    subgraph Entries["12 个组件 entry"]
         P_Main["面板: gallery / workflow / terminal\n(挂载路由)"]
-        P_Mat["素材面板 + 工具:\ncharacters / poses / costumes / tags\n(注册 rt.materials 与路由)"]
-        T_Gen["工具: generate + edit\n(读 rt.materials 与 rt.runs)"]
+        P_Mat["素材面板 + 工具:\nmaterials / characters / poses / costumes / tags\n(注册 rt.materialRegistry / rt.materials 与路由)"]
+        T_Gen["工具: generate + edit\n(读 rt.materialRegistry 与 rt.runs)"]
         T_Flag["开关: sync-wait\n(由 generate 读 disabledComponents)"]
         T_Dan["工具: danbooru\n(独立，不碰 Runtime)"]
     end
@@ -407,7 +411,7 @@ flowchart BT
     end
 
     subgraph Comp["组件与入口层 (组件之间禁止互相 import；server 不得依赖 client)"]
-        Entry["src/index.ts & src/entries/*\n(12 条 Cordis 入口)"]
+        Entry["src/index.ts & src/entries/*\n(13 条 Cordis 入口)"]
         Server["components/*/server & tools"]
         ClientPanel["components/*/client"]
     end
@@ -444,23 +448,24 @@ src/client/styles.css             工作台外壳样式（面板的样式各自�
 src/components/panel-gallery/     资产库：server/(路由/扫描/索引/缩略图) + client/
 src/components/panel-workflow/    工作流管理：server/(路由/运行/导入/配置) + client/
 src/components/panel-tags/        标签库：server/(索引/搜索/更新任务) + client/
-src/components/panel-characters/  角色库：server/(目录/路由/工具) + client/
-src/components/panel-poses/       姿势库：server/(目录/取图代理/工具) + client/
-src/components/panel-costumes/    衣装库：server/(目录/路由/工具) + client/
+src/components/panel-materials/   统一素材中心：server/(图鉴/个人库/统一路由/工具) + client/
+src/components/panel-characters/  角色库：server/(目录/Adapter/路由/工具)
+src/components/panel-poses/       姿势库：server/(目录/Adapter/取图代理/工具)
+src/components/panel-costumes/    衣装库：server/(目录/Adapter/路由/工具)
 src/components/panel-terminal/    终端面板：server/(日志抓取) + client/
 src/components/tool-generate/     生图工具
 src/components/tool-workflow-edit/ 工作流编辑工具
 src/components/tool-danbooru/     Danbooru 标签查询工具
-src/shared/                       公用逻辑：host(含 DSH 服务端适配) / comfy / workflow / run / tools / http / authz / media
+src/shared/                       公用逻辑：host(含 DSH 服务端适配) / materials / comfy / workflow / run / tools / http / authz / media
 src/http/                         HTTP 前缀与分派（router）
 src/client/                       UI 外壳：页签、api、i18n、图标
 src/client/host/                  DSH Web 宿主适配层：slots / runtime / types
 src/index.ts                      包根入口（承载浏览器端 + 初始化共享运行时）
-src/entries/                      十一个组件 entry 的入口（core 即 src/index.ts）
+src/entries/                      十二个组件 entry 的入口（core 即 src/index.ts）
 src/runtime.ts                    跨 entry 共享的运行时（锚点挂在 ctx.root 上）
 ```
 
-`npm test` 的首项（`node tests/arch.mjs`）会强制四条边界：`shared` 内部单向（host 最底）、组件 `server` 不依赖任何 `client`、外壳公共模块不依赖具体组件、原始 DSH 宿主 API 只允许出现在 `shared/host` 与 `client/host` 等适配层。紧跟着的 `tests/arch-write-routes.mjs` 走 `router.ts` 的三张表，要求每个写接口都有一条走真实分派层与 `fetch` 的用例 —— 直接调组件 handler 的单测反复出现「全绿但真机 405」，这道检查就是为此设的。`KNOWN_UNTESTED` 已清零，目前 **19/19** 全覆盖。
+`npm test` 的首项（`node tests/arch.mjs`）会强制四条边界：`shared` 内部单向（host 最底）、组件 `server` 不依赖任何 `client`、外壳公共模块不依赖具体组件、原始 DSH 宿主 API 只允许出现在 `shared/host` 与 `client/host` 等适配层。紧跟着的 `tests/arch-write-routes.mjs` 走 `router.ts` 的三张表，要求每个写接口都有一条走真实分派层与 `fetch` 的用例 —— 直接调组件 handler 的单测反复出现「全绿但真机 405」，这道检查就是为此设的。`KNOWN_UNTESTED` 已清零，目前 **21/21** 全覆盖。
 
 ## 开发
 
@@ -548,6 +553,16 @@ Danbooru 及其贡献者所有；本插件只做了归并（把 91 组映射到�
 所以本插件只把元数据随包，图片在用户点开/取图时代理一次、落本机缓存，不做预取也不做镜像。
 12–14 号在上游标注的作者为 `unknown`，这里照实保留、不代为归属。
 详见 [data/characters/NOTICE.md](data/characters/NOTICE.md)。
+
+### 外观图鉴：女性之美 / Female Appearance Atlas
+
+| | |
+|---|---|
+| 7,539 个配图词条（9 大领域 / 219 个类别）、246 套系统角色组合卡与 781 张 WebP 拼图板 | **女性之美 / 女性角色外观图鉴及对应贡献者**（[GladosAI/female-appearance-atlas](https://github.com/GladosAI/female-appearance-atlas)），在线图鉴 <https://gladosai.github.io/female-appearance-atlas/> |
+| 本仓库元数据转换 | 编译期通过 `scripts/import-atlas.mjs` 转换为 `data/atlas/pack.json`，不含任何图像字节 |
+
+授权边界：上游程序代码采用 **MIT**；图鉴词条名称、中文简介、设计要点、分类编排、组合卡与 AI 配图采用 **[CC BY-NC 4.0（署名—非商业性使用 4.0 国际）](https://creativecommons.org/licenses/by-nc/4.0/)**，仅限非商业使用，使用时需合理署名并保留许可链接；其中 6 张大都会博物馆馆藏照片保留 **Met Open Access / CC0-1.0** 第三方例外状态。本插件只随包分发元数据与裁切坐标，图片由服务端代理按需从 GitHub Pages 拉取并缓存于本机数据目录。
+详见 [data/atlas/NOTICE.md](data/atlas/NOTICE.md)。
 
 ### 设计上的参考
 

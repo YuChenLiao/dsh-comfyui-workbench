@@ -574,6 +574,123 @@ test('GET /run-status：查得到刚提交的运行，查不到时 found:false �
     // 非 GET 一律 405
     const post = await fetch(`${app.origin}/comfyui-workbench/api/run-status?promptId=x`, { method: 'POST' })
     assert.equal(post.status, 405)
+
+    // 单条与批量查询：带 previewSeq，且批量一次返回多条
+    const runtime = app.runtime
+    runtime.runs.submit('st-1', 'wf')
+    runtime.runs.submit('st-2', 'wf')
+    runtime.runs.update('st-1', { state: 'running', progress: { value: 5, max: 20 } })
+    runtime.runs.setPreview('st-1', 'image/jpeg', new Uint8Array([0xff, 0xd8]))
+
+    const single = await (await fetch(`${app.origin}/comfyui-workbench/api/run-status?promptId=st-1`)).json()
+    assert.equal(single.ok, true)
+    assert.equal(single.found, true)
+    assert.equal(single.state, 'running')
+    assert.equal(typeof single.previewSeq, 'number', '有预览帧时应返回 previewSeq')
+
+    const batch = await (await fetch(`${app.origin}/comfyui-workbench/api/run-status?promptIds=st-1,st-2,nope`)).json()
+    assert.equal(batch.ok, true)
+    assert.equal(batch.runs.length, 3)
+    assert.equal(batch.runs[0].promptId, 'st-1')
+    assert.equal(batch.runs[0].previewSeq, single.previewSeq)
+    assert.equal(batch.runs[1].promptId, 'st-2')
+    assert.equal('previewSeq' in batch.runs[1], false, '无预览帧时不带 previewSeq')
+    assert.equal(batch.runs[2].found, false)
+
+    // 空 promptIds 400
+    assert.equal((await fetch(`${app.origin}/comfyui-workbench/api/run-status?promptIds=,`)).status, 400)
+  } finally {
+    await app.close()
+  }
+})
+
+test('GET /run-preview：有帧回图片字节、无帧回 found:false、非 GET 405', async () => {
+  const dirs = tmpDirs()
+  const app = await boot({
+    roots: [dirs.out], outputDir: dirs.out, workflowsDir: dirs.workflows,
+    uploadsDir: dirs.uploads, indexFile: dirs.index,
+    autoStart: false, autoDetect: false,
+  })
+  try {
+    const base = `${app.origin}/comfyui-workbench/api/run-preview`
+
+    // 缺 promptId：说清楚要什么
+    assert.equal((await fetch(base)).status, 400)
+
+    // 没有帧：不是错误，是"这会儿还没有预览"
+    const absent = await fetch(`${base}?promptId=nope`)
+    assert.equal(absent.status, 200)
+    const body = await absent.json()
+    assert.equal(body.ok, true)
+    assert.equal(body.found, false)
+
+    // 有帧：直接回图片字节（不是 JSON），Content-Type 跟着帧的 mime 走
+    const runtime = app.runtime
+    assert.ok(runtime !== undefined, 'applyAll 该把 runtime 回出来')
+    runtime.runs.submit('p-preview', 'wf')
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    runtime.runs.setPreview('p-preview', 'image/png', png)
+
+    const hit = await fetch(`${base}?promptId=p-preview`)
+    assert.equal(hit.status, 200)
+    assert.equal(hit.headers.get('content-type'), 'image/png', '预览帧要按图片回，不能包一层 JSON')
+    assert.equal(hit.headers.get('cache-control'), 'no-store', '播放中的帧不能被缓存')
+    const bytes = new Uint8Array(await hit.arrayBuffer())
+    assert.deepEqual([...bytes], [...png], '回的必须是与写入时逐字节相同的图')
+
+    // 进终态后帧要消失：否则每次出图都会泄漏几十 KB
+    runtime.runs.update('p-preview', { state: 'done' })
+    const gone = await fetch(`${base}?promptId=p-preview`)
+    assert.equal(gone.status, 200)
+    assert.equal((await gone.json()).found, false, '运行结束后不该还有预览帧')
+
+    // 非 GET 一律 405
+    assert.equal((await fetch(`${base}?promptId=x`, { method: 'POST' })).status, 405)
+  } finally {
+    await app.close()
+  }
+})
+
+test('GET /doctor：返回五项自检结论；服务不可用时 service=fail 但接口本身 200', async () => {
+  const dirs = tmpDirs()
+  const app = await boot({
+    roots: [dirs.out], outputDir: dirs.out, workflowsDir: dirs.workflows,
+    uploadsDir: dirs.uploads, indexFile: dirs.index,
+    autoStart: false, autoDetect: false,
+  })
+  try {
+    const res = await fetch(`${app.origin}/comfyui-workbench/api/doctor`)
+    assert.equal(res.status, 200, '自检本身不该因为服务没起而报错')
+    const body = await res.json()
+    assert.equal(body.ok, true)
+    assert.equal(Array.isArray(body.report.items), true)
+    assert.deepEqual(body.report.items.map(item => item.id), ['service', 'models', 'workflows', 'output', 'gpu'])
+    // 测试环境里 ComfyUI 没起：service 必须如实说 fail，而不是含糊的 warn
+    assert.equal(body.report.items.find(item => item.id === 'service').level, 'fail')
+    assert.equal(body.report.ok, false)
+  } finally {
+    await app.close()
+  }
+})
+
+test('POST /workflows/bootstrap：没有模型时拒绝生成；GET 回 405', async () => {
+  const dirs = tmpDirs()
+  const app = await boot({
+    roots: [dirs.out], outputDir: dirs.out, workflowsDir: dirs.workflows,
+    uploadsDir: dirs.uploads, indexFile: dirs.index,
+    autoStart: false, autoDetect: false,
+  })
+  try {
+    const base = `${app.origin}/comfyui-workbench/api/workflows/bootstrap`
+    assert.equal((await fetch(base)).status, 405, '生成模板是写动作')
+
+    const res = await fetch(base, { method: 'POST' })
+    assert.equal(res.status, 200)
+    const body = await res.json()
+    assert.equal(body.ok, true)
+    // ComfyUI 没起 → 拿不到 checkpoint 列表 → 明确 blocked，而不是静默生成空模板
+    assert.deepEqual(body.created, [])
+    assert.match(String(body.blocked), /checkpoint/)
   } finally {
     await app.close()
   }
@@ -605,7 +722,7 @@ test('POST /tags/sync 不能被子方法校验拦成 405（走真实 dispatch）
   }
 })
 
-test('工具注册：13 个工具都带必要字段', async () => {
+test('工具注册：14 个工具都带必要字段', async () => {
   const dirs = tmpDirs()
   const app = await boot({ roots: [dirs.out], outputDir: dirs.out, workflowsDir: dirs.workflows, uploadsDir: dirs.uploads, indexFile: dirs.index })
   try {
@@ -614,6 +731,7 @@ test('工具注册：13 个工具都带必要字段', async () => {
       'comfyui_character',
       'comfyui_compose',
       'comfyui_costume',
+      'comfyui_material',
       'comfyui_node_search',
       'comfyui_pose',
       'comfyui_rerun',
@@ -933,6 +1051,15 @@ test('写接口真入口：/delete、/delete-many、/assets/rebuild、/free、/s
     const stop = await fetch(`${base}/service/stop`, { method: 'POST' })
     assert.equal(stop.status, 200, '405 就说明 WRITABLE 漏了 /service/stop')
     assert.equal(typeof (await stop.json()).ok, 'boolean')
+
+    // 6) 拉起服务：走真实 api/service/start 入口，POST 放行并立即返回 ok:true + started:true，GET 仍该 405
+    const startPost = await fetch(`${app.origin}/comfyui-workbench/api/service/start`, { method: 'POST' })
+    assert.equal(startPost.status, 200, '405 就说明 POST_ONLY 漏了 /service/start')
+    const startBody = await startPost.json()
+    assert.equal(startBody.ok, true)
+    assert.equal(startBody.started, true)
+    const startGet = await fetch(`${app.origin}/comfyui-workbench/api/service/start`)
+    assert.equal(startGet.status, 405, 'GET /service/start 应当 405')
   } finally {
     await app.close()
   }
@@ -1563,6 +1690,139 @@ test('issue #7：/items 阈值提高至 4000/2000 且超限时标 *Clipped，cop
       if (prevNavDescriptor !== undefined) Object.defineProperty(globalThis, 'navigator', prevNavDescriptor)
       else delete globalThis.navigator
     }
+  } finally {
+    await app.close()
+  }
+})
+
+test('统一素材中心真入口（boot + fetch）：packs / search / collections / personal CRUD / export & import / fetch', async () => {
+  const dirs = tmpDirs()
+  const personalDir = path.join(dirs.base, 'personal')
+  const assetImg = path.join(dirs.out, 'from-gallery.png')
+  fs.writeFileSync(assetImg, TINY_PNG)
+
+  const app = await boot({
+    roots: [dirs.out],
+    outputDir: dirs.out,
+    workflowsDir: dirs.workflows,
+    uploadsDir: dirs.uploads,
+    personalMaterialsDir: personalDir,
+  })
+  const base = `${app.origin}/comfyui-workbench`
+
+  try {
+    // 1. 列出已注册包：含 personal / atlas / costumes-real / costumes-anime / poses / characters
+    const packsRes = await (await fetch(`${base}/api/materials/packs`)).json()
+    assert.equal(packsRes.ok, true)
+    const ids = packsRes.packs.map(p => p.id)
+    for (const expected of ['personal', 'atlas', 'costumes-real', 'costumes-anime', 'poses', 'characters']) {
+      assert.ok(ids.includes(expected), `应包含素材包 ${expected}，实际：${ids.join(', ')}`)
+    }
+
+    // 2. 检索外观图鉴与组合卡
+    const searchRes = await (await fetch(`${base}/api/materials/search?pack=atlas&q=${encodeURIComponent('欧漫')}&limit=5`)).json()
+    assert.equal(searchRes.ok, true)
+    assert.ok(searchRes.items.some(it => it.ref === 'atlas:XG002'))
+
+    const colRes = await (await fetch(`${base}/api/materials/collections?pack=atlas&q=${encodeURIComponent('魔女')}&limit=5`)).json()
+    assert.equal(colRes.ok, true)
+    assert.ok(colRes.total >= 1)
+
+    // 3. 个人素材库真写路由：新建（从相册安全复制）→ 读图 → 落盘 → 编辑 → 导出 ZIP → 删除 → 再导入
+    const createRes = await (await fetch(`${base}/api/materials/personal/entries`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'api_oc',
+        name: 'API测试角色',
+        role: 'character',
+        taxonomy: ['OC'],
+        tags: ['测试'],
+        prompt: 'api_oc, 1girl',
+        fromAssetPath: assetImg,
+      }),
+    })).json()
+    assert.equal(createRes.ok, true)
+    assert.equal(createRes.entry.ref, 'personal:api_oc')
+
+    const imgRes = await fetch(`${base}/api/materials/image?ref=${encodeURIComponent('personal:api_oc')}&slot=main&size=full`)
+    assert.equal(imgRes.status, 200)
+    assert.equal(imgRes.headers.get('content-type'), 'image/png')
+
+    const fetchRes = await (await fetch(`${base}/api/materials/fetch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: 'personal:api_oc', slot: 'main' }),
+    })).json()
+    assert.equal(fetchRes.ok, true)
+    assert.ok(fs.existsSync(fetchRes.file))
+
+    // 前端 Canvas 裁切 PNG 直传落盘通道
+    const cropFetch = await (await fetch(`${base}/api/materials/fetch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ref: 'atlas:XG002',
+        slot: 'main',
+        croppedDataUrl: `data:image/png;base64,${TINY_PNG.toString('base64')}`,
+      }),
+    })).json()
+    assert.equal(cropFetch.ok, true)
+    assert.equal(cropFetch.cropped, true)
+    assert.ok(fs.existsSync(cropFetch.file))
+
+    const updateRes = await (await fetch(`${base}/api/materials/personal/entry`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'api_oc', name: 'API测试角色·改' }),
+    })).json()
+    assert.equal(updateRes.ok, true)
+    assert.equal(updateRes.entry.name, 'API测试角色·改')
+
+    const zipRes = await fetch(`${base}/api/materials/personal/export`)
+    assert.equal(zipRes.status, 200)
+    const zipBuf = Buffer.from(await zipRes.arrayBuffer())
+    assert.ok(zipBuf.length > 50)
+
+    const delRes = await (await fetch(`${base}/api/materials/personal/entry?id=api_oc`, { method: 'DELETE' })).json()
+    assert.equal(delRes.ok, true)
+
+    const importRes = await (await fetch(`${base}/api/materials/personal/import?mode=merge`, {
+      method: 'POST',
+      body: zipBuf,
+    })).json()
+    assert.equal(importRes.ok, true)
+    assert.equal(importRes.added, 1)
+
+    // 4. 按图板路径取图（同板共享浏览器缓存）+ 路径穿越与非法后缀拦截
+    const tinyWebp = Buffer.from('UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=', 'base64')
+    const cachedSheet = path.join(isoHome, '.dsh-comfyui-workbench', 'cache', 'atlas', 'images', 'sheet-test-cache.webp')
+    fs.mkdirSync(path.dirname(cachedSheet), { recursive: true })
+    fs.writeFileSync(cachedSheet, tinyWebp)
+    const sheetOk = await fetch(`${base}/api/materials/image?pack=atlas&file=${encodeURIComponent('images/sheet-test-cache.webp')}`)
+    assert.equal(sheetOk.status, 200)
+    assert.equal(sheetOk.headers.get('content-type'), 'image/webp')
+
+    const sheetTrav = await fetch(`${base}/api/materials/image?pack=atlas&file=${encodeURIComponent('images/../secret.webp')}`)
+    assert.equal(sheetTrav.status, 400)
+    assert.equal((await sheetTrav.json()).error, 'bad-path')
+
+    const sheetExt = await fetch(`${base}/api/materials/image?pack=atlas&file=${encodeURIComponent('images/bad.png')}`)
+    assert.equal(sheetExt.status, 400)
+    assert.equal((await sheetExt.json()).error, 'bad-path')
+
+    // 5. 个人组合卡创建与删除闭环
+    const colCreate = await (await fetch(`${base}/api/materials/personal/collections`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'api_col', name: '测试组合', refs: ['personal:api_oc'], prompt: '1girl' }),
+    })).json()
+    assert.equal(colCreate.ok, true)
+    const colDel = await (await fetch(`${base}/api/materials/personal/collections?id=api_col`, { method: 'DELETE' })).json()
+    assert.equal(colDel.ok, true)
+
+    // 确认 comfyui_material 工具已注册
+    assert.ok(app.tools.some(tool => tool.name === 'comfyui_material'), '应注册 comfyui_material 工具')
   } finally {
     await app.close()
   }

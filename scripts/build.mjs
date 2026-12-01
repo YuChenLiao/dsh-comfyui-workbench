@@ -91,6 +91,7 @@ const jobs = [
   entryJob('poses'),
   entryJob('costumes'),
   entryJob('characters'),
+  entryJob('materials'),
   entryJob('generate'),
   entryJob('edit'),
   entryJob('sync-wait'),

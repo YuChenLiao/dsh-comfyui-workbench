@@ -19,6 +19,7 @@ import { apply as applyTags } from './entries/tags.js'
 import { apply as applyPoses } from './entries/poses.js'
 import { apply as applyCostumes } from './entries/costumes.js'
 import { apply as applyCharacters } from './entries/characters.js'
+import { apply as applyMaterials } from './entries/materials.js'
 import { apply as applyWorkflow } from './entries/workflow.js'
 import type { HostContext } from './shared/host/types.js'
 import { mountHostRoutes, onHostDispose } from './shared/host/adapter.js'
@@ -109,6 +110,7 @@ export function applyAll(ctx: HostContext, config: unknown): Runtime {
   applyPoses(ctx, config)
   applyCostumes(ctx, config)
   applyCharacters(ctx, config)
+  applyMaterials(ctx, config)
   applyGenerate(ctx, config)
   applyEdit(ctx, config)
   // sync-wait 不注册任何东西，但得在这里也走一遍：否则它的 apply 写坏了
@@ -128,7 +130,7 @@ export { parseWait, resolveWait, waitSchema, WAIT_MAX_MS, WAIT_MIN_MS } from './
 export { isFillerTail, searchWithPrefixFallback } from './shared/search/fallback.js'
 export { readPref, writePref } from './shared/host/prefs.js'
 export { createHostToolRegistrar, HOST_ROOT_SYMBOL, mountHostRoutes, onHostDispose, registerHostTool, registerHostTools, resetRootFallbackWarning, resolveHostRoot, resolveHostTools } from './shared/host/adapter.js'
-export { deliverSessionNotice, NOTICE_SOURCE_KIND, noticeMessage } from './shared/host/session.js'
+export { createDeliverablesPresenter, deliverSessionNotice, NOTICE_SOURCE_KIND, noticeMessage } from './shared/host/session.js'
 export { mountWorkbenchSkill, WORKBENCH_SKILL_DESCRIPTION, WORKBENCH_SKILL_NAME } from './shared/host/skill.js'
 export { dedupeItems, looseKey } from './components/panel-gallery/server/assets/dedupe.js'
 export { collectImages } from './components/panel-gallery/server/scan/index.js'
@@ -138,6 +140,7 @@ export { describeNodeErrors, executionFailed } from './shared/comfy/errors.js'
 export type { FailureKind } from './shared/comfy/failure-kind.js'
 export { NodeIndex } from './shared/comfy/node-index.js'
 export { watchProgress } from './shared/comfy/progress.js'
+export { bytesOfMessage, parsePreviewFrame } from './shared/comfy/preview-frame.js'
 export type { ProgressTick } from './shared/comfy/progress.js'
 export { nodeSearchTool, resetNodeIndexCache } from './components/tool-generate/tools/node-search.js'
 export { planOrder, runBatchTool } from './components/tool-generate/tools/run-batch.js'
@@ -167,6 +170,7 @@ export { isNsfw, nsfwVerdictOf } from './shared/gallery/nsfw.js'
 export { ComfySupervisor } from './shared/comfy/supervisor.js'
 export { LogTail, readTail } from './shared/comfy/log-tail.js'
 export { createTerminalRoutes } from './components/panel-terminal/server/routes.js'
+export { bootstrapWorkflows, enumOf, gpuSummary, img2imgWorkflow, inpaintWorkflow, runDoctor, txt2imgWorkflow } from './shared/comfy/doctor.js'
 export { runTool } from './components/tool-generate/tools/run.js'
 export { createGalleryRoutes } from './components/panel-gallery/server/routes.js'
 export { probeWorkspace, resolveOutputDir, sessionWorkspaceDir, workspaceDirOf } from './shared/host/workspace.js'
@@ -239,5 +243,35 @@ export type { CharacterRecord, CharacterCatalog, CharactersIndex, CharacterStats
 export { createCharacterRoutes } from './components/panel-characters/server/routes.js'
 export { characterTool } from './components/panel-characters/server/tools.js'
 export { poseTool } from './components/panel-poses/server/tools.js'
+export { posesPackAdapter } from './components/panel-poses/server/adapter.js'
+export { costumesPackAdapter } from './components/panel-costumes/server/adapter.js'
+export { charactersPackAdapter } from './components/panel-characters/server/adapter.js'
+export {
+  createMaterialRegistry,
+  createPackIndex,
+  bundledPackPath,
+  scoreMaterialMatch,
+  resolveCropRect,
+  cropSheetToPng,
+  resetCropperCache,
+  buildZip as buildMaterialZip,
+  readZip as readMaterialZip,
+  parseRef,
+  formatRef,
+  mediaTypeOf,
+} from './shared/materials/index.js'
+export {
+  ATLAS_PACK_ID,
+  ATLAS_PATH,
+  atlasImageOptions,
+  bundledAtlasPackPath,
+  createAtlasPack,
+} from './components/panel-materials/server/atlas-pack.js'
+export {
+  PERSONAL_PACK_ID,
+  createPersonalMaterialsStore,
+} from './components/panel-materials/server/personal-store.js'
+export { createMaterialsRoutes } from './components/panel-materials/server/routes.js'
+export { materialTool } from './components/panel-materials/server/tools.js'
 export type { SyncJob, SyncJobState } from './components/panel-tags/server/sync-job.js'
 export { acquire, release, componentStateOf, mergedRoutes } from './runtime.js'

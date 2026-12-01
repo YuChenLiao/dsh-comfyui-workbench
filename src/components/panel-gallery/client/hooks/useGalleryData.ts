@@ -61,6 +61,7 @@ export function useGalleryData(options: {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const loadRef = useRef<((reset: boolean, force?: boolean) => void) | null>(null)
   const observerRef = useRef<IntersectionObserver | null>(null)
+  const prevTextRef = useRef({ query, checkpoint })
 
   const load = useCallback(async (reset: boolean, force = false): Promise<void> => {
     // 追加请求同一时刻只允许一个在飞；筛选变化（reset）可以抢占旧的。
@@ -148,9 +149,12 @@ export function useGalleryData(options: {
   }, [visible])
 
   useEffect(() => {
+    const prev = prevTextRef.current
+    const textChanged = prev.query !== query || prev.checkpoint !== checkpoint
+    prevTextRef.current = { query, checkpoint }
     if (!visible) return undefined
-    // 输入搜索词时给 240ms 防抖；切筛选立刻拉。
-    const delay = query.trim() === '' ? 0 : 240
+    // 输入搜索词或底模筛选时给 240ms 防抖；切开关/下拉立刻拉。
+    const delay = textChanged ? 240 : 0
     const timer = setTimeout(() => { void load(true) }, delay)
     return () => clearTimeout(timer)
   }, [visible, root, includeBare, query, workflow, checkpoint, aspect, load])

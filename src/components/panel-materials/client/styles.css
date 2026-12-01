@@ -1,0 +1,96 @@
+/**
+ * 统一「素材库」面板样式（前缀 `cma-`）。
+ *
+ * 严格使用工作台主题变量（`--w-*` / `--dsw-*`），浅色与深色模式自动适配；
+ * 弹层 `.cma-modal` 的 `z-index: 2700` 高于相册灯箱 `.cfa-lb`（2600），确保从灯箱点「存为素材」不被盖住。
+ */
+.cma-root{height:100%;min-height:0;overflow:auto;padding:14px 20px;display:flex;flex-direction:column;gap:12px;background:var(--w-bg);color:var(--w-text)}
+.cma-bar{position:sticky;top:-14px;z-index:10;margin:0 -20px;padding:12px 20px 10px;background:var(--w-bg);border-bottom:1px solid var(--w-line);display:flex;flex-direction:column;gap:8px}
+.cma-packs{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.cma-pack-btn{appearance:none;border:1px solid var(--w-line);background:var(--w-surface);color:var(--w-muted);border-radius:999px;padding:4px 11px;font-size:.84em;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:all .12s ease}
+.cma-pack-btn:hover{color:var(--w-text);border-color:var(--w-muted)}
+.cma-pack-btn.on{background:color-mix(in srgb,var(--w-accent) 14%,transparent);border-color:var(--w-accent);color:var(--w-text);font-weight:500}
+.cma-pack-btn.dim{opacity:.45}
+.cma-pack-cnt{font-size:.82em;opacity:.75;font-variant-numeric:tabular-nums}
+.cma-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cma-search{flex:1;min-width:180px;height:34px;border-radius:8px;border:1px solid var(--w-line);background:var(--w-surface);color:var(--w-text);padding:0 10px;font-size:.9em}
+.cma-search:focus{outline:none;border-color:var(--w-accent);background:var(--w-bg)}
+.cma-facets{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.cma-chip{appearance:none;border:1px solid var(--w-line);background:transparent;color:var(--w-muted);border-radius:7px;padding:3px 9px;font-size:.8em;cursor:pointer;transition:all .12s ease}
+.cma-chip:hover{background:var(--w-surface);color:var(--w-text)}
+.cma-chip.on{border-color:var(--w-accent);color:var(--w-text);background:color-mix(in srgb,var(--w-accent) 12%,transparent)}
+.cma-check{display:inline-flex;align-items:center;gap:6px;font-size:.84em;color:var(--w-muted);cursor:pointer;user-select:none}
+.cma-status{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:.82em;color:var(--w-muted)}
+.cma-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:12px}
+.cma-card{border:1px solid var(--w-line);border-radius:11px;background:var(--w-surface);overflow:hidden;display:flex;flex-direction:column;transition:border-color .12s ease}
+.cma-card:hover{border-color:color-mix(in srgb,var(--w-accent) 55%,var(--w-line))}
+.cma-thumb{position:relative;aspect-ratio:1/1;background:var(--w-sunken);overflow:hidden;cursor:pointer;display:grid;place-items:center}
+.cma-thumb img{width:100%;height:100%;object-fit:contain;display:block}
+.cma-crop-box{display:block;max-width:100%;max-height:100%}
+.cma-prompt-card{padding:12px;width:100%;height:100%;display:flex;flex-direction:column;gap:8px;align-items:flex-start;justify-content:flex-start;text-align:left;background:var(--w-surface)}
+.cma-prompt-card-tag{font-size:.75em;padding:2px 7px;border-radius:999px;background:color-mix(in srgb,var(--w-accent) 15%,transparent);color:var(--w-text)}
+.cma-prompt-card-text{margin:0;font-size:.82em;line-height:1.45;color:var(--w-muted);display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.cma-img-fail{font-size:.8em;color:var(--w-muted);padding:12px;text-align:center}
+.cma-badges{position:absolute;left:6px;top:6px;right:6px;display:flex;gap:4px;flex-wrap:wrap;pointer-events:none}
+.cma-badge{font-size:.72em;padding:2px 6px;border-radius:5px;background:var(--dsw-alias-bg-overlay,rgba(20,22,26,.72));color:var(--dsw-alias-label-primary,#fff);border:1px solid var(--w-line)}
+.cma-badge-adult{border-color:var(--w-danger);color:var(--w-danger)}
+.cma-card-body{padding:8px 10px 6px;display:flex;flex-direction:column;gap:2px;flex:1;min-height:0}
+.cma-card-title{font-size:.88em;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.cma-card-en{font-size:.78em;color:var(--w-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cma-card-prompt{font-size:.75em;color:var(--w-muted);opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cma-card-actions{padding:6px 8px 8px;display:flex;gap:5px;flex-wrap:wrap;border-top:1px solid color-mix(in srgb,var(--w-line) 65%,transparent)}
+.cma-btn{appearance:none;border:1px solid var(--w-line);background:var(--w-bg);color:var(--w-text);border-radius:6px;padding:3px 8px;font-size:.78em;cursor:pointer;transition:background-color .12s ease,border-color .12s ease}
+.cma-btn:hover{background:var(--w-sunken)}
+.cma-btn:disabled{opacity:.45;cursor:not-allowed}
+.cma-btn-primary{background:var(--w-accent);border-color:var(--w-accent);color:#fff}
+.cma-btn-primary:hover{opacity:.92;background:var(--w-accent)}
+.cma-btn-danger{color:var(--w-danger);border-color:color-mix(in srgb,var(--w-danger) 45%,var(--w-line))}
+.cma-btn-danger:hover{background:color-mix(in srgb,var(--w-danger) 10%,var(--w-bg))}
+.cma-notice{padding:8px 12px;border-radius:8px;background:color-mix(in srgb,var(--w-accent) 12%,var(--w-surface));border:1px solid color-mix(in srgb,var(--w-accent) 40%,var(--w-line));font-size:.84em;word-break:break-all}
+.cma-err{padding:8px 12px;border-radius:8px;background:color-mix(in srgb,var(--w-danger) 10%,var(--w-surface));border:1px solid color-mix(in srgb,var(--w-danger) 45%,var(--w-line));color:var(--w-danger);font-size:.84em}
+.cma-empty{padding:32px 16px;text-align:center;color:var(--w-muted);font-size:.9em}
+.cma-more{padding:12px;text-align:center;color:var(--w-muted);font-size:.84em}
+.cma-footer{margin-top:auto;padding-top:10px;border-top:1px solid var(--w-line);font-size:.78em;color:var(--w-muted)}
+.cma-col-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.cma-col-card{border:1px solid var(--w-line);border-radius:10px;background:var(--w-surface);padding:12px;display:flex;flex-direction:column;gap:6px}
+.cma-col-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cma-col-desc{font-size:.84em;color:var(--w-muted);margin:0}
+.cma-col-refs{display:flex;gap:4px;flex-wrap:wrap}
+.cma-ref-btn{appearance:none;cursor:pointer;font-family:inherit;transition:border-color .12s ease,background-color .12s ease}
+.cma-ref-btn:hover{border-color:var(--w-accent);background:color-mix(in srgb,var(--w-accent) 14%,transparent)}
+.cma-confirm-card{width:min(420px,100%);border-radius:12px;background:var(--w-bg);color:var(--w-text);border:1px solid var(--w-line);padding:16px;display:flex;flex-direction:column;gap:12px;box-shadow:0 16px 40px rgba(0,0,0,.35)}
+.cma-confirm-body{margin:0;font-size:.9em;line-height:1.5;color:var(--w-muted)}
+/* ── 弹层：z-index 2700 必须高于相册灯箱 .cfa-lb（2600） ── */
+.cma-modal{position:fixed;inset:0;z-index:2700;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:20px}
+.cma-modal-card{width:min(640px,100%);max-height:90vh;overflow:auto;border-radius:12px;background:var(--w-bg);color:var(--w-text);border:1px solid var(--w-line);padding:16px;display:flex;flex-direction:column;gap:12px;box-shadow:0 16px 40px rgba(0,0,0,.35)}
+.cma-detail-card{width:min(860px,100%);max-height:90vh;overflow:auto;border-radius:12px;background:var(--w-bg);color:var(--w-text);border:1px solid var(--w-line);padding:16px;display:flex;flex-direction:column;gap:12px;box-shadow:0 16px 40px rgba(0,0,0,.35)}
+.cma-modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.cma-modal-foot{display:flex;justify-content:flex-end;gap:8px;padding-top:6px;border-top:1px solid var(--w-line)}
+.cma-detail-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cma-detail-body{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;align-items:start}
+.cma-detail-stage{display:flex;flex-direction:column;gap:8px;background:var(--w-sunken);border-radius:10px;padding:10px}
+.cma-detail-crop-wrap{width:100%;aspect-ratio:1/1;max-height:58vh;display:grid;place-items:center;overflow:hidden;border-radius:6px}
+.cma-detail-crop{border-radius:6px;display:block;max-width:100%;max-height:100%}
+.cma-detail-img{width:100%;max-height:58vh;object-fit:contain;border-radius:6px;display:block}
+.cma-detail-stage-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.cma-slot-tabs{display:flex;gap:5px;flex-wrap:wrap}
+.cma-detail-info{display:flex;flex-direction:column;gap:10px;min-width:0}
+.cma-detail-kv{display:flex;flex-direction:column;gap:3px;font-size:.88em}
+.cma-detail-k{font-size:.82em;color:var(--w-muted)}
+.cma-detail-text{margin:0;line-height:1.55}
+.cma-detail-prompt{margin:0;padding:8px 10px;border-radius:8px;background:var(--w-surface);border:1px solid var(--w-line);font-family:inherit;font-size:.84em;white-space:pre-wrap;word-break:break-word;max-height:160px;overflow:auto}
+.cma-detail-tags{display:flex;gap:5px;flex-wrap:wrap}
+.cma-detail-actions{display:flex;gap:8px;flex-wrap:wrap;padding-top:4px}
+.cma-form{display:flex;flex-direction:column;gap:10px}
+.cma-form-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cma-field{display:flex;flex-direction:column;gap:4px;font-size:.86em}
+.cma-input,.cma-select,.cma-textarea{border:1px solid var(--w-line);border-radius:8px;background:var(--w-surface);color:var(--w-text);padding:7px 9px;font-size:.94em}
+.cma-input-sm{padding:4px 7px;font-size:.84em}
+.cma-textarea{resize:vertical;line-height:1.5}
+.cma-media-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cma-media-list{display:flex;flex-direction:column;gap:8px}
+.cma-media-item{display:flex;align-items:center;gap:10px;padding:6px;border:1px solid var(--w-line);border-radius:8px;background:var(--w-surface)}
+.cma-media-thumb{width:54px;height:54px;object-fit:cover;border-radius:6px;flex-shrink:0;background:var(--w-sunken)}
+.cma-media-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:1;min-width:0}
+.cma-muted{font-size:.82em;color:var(--w-muted)}
+@container (max-width:640px){.cma-detail-body{grid-template-columns:1fr}.cma-form-row{grid-template-columns:1fr}}

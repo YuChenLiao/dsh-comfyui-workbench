@@ -6,9 +6,11 @@
  */
 import { useEffect, useState } from 'react'
 
-import { emptyTrash, fetchTrash, restoreTrash } from '../../../client/api.js'
+import { emptyTrash, fetchTrash, fileUrl, restoreTrash } from '../../../client/api.js'
 import { Icon } from '../../../client/icons.js'
 import type { Translate } from '../../../client/i18n.js'
+
+const isImageName = (name: string): boolean => /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(name)
 
 export interface TrashModalProps {
   t: Translate
@@ -30,6 +32,8 @@ export function TrashModal({ t, onClose, onChanged }: TrashModalProps): React.Re
   const [rows, setRows] = useState<TrashRow[] | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
+  const [confirmEmpty, setConfirmEmpty] = useState(false)
+  const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({})
 
   const load = (): void => {
     void fetchTrash()
@@ -38,6 +42,17 @@ export function TrashModal({ t, onClose, onChanged }: TrashModalProps): React.Re
   }
 
   useEffect(() => { load() }, [])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && busy === '') {
+        event.preventDefault()
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [busy, onClose])
 
   const restore = async (row: TrashRow): Promise<void> => {
     setBusy(row.dir)
@@ -53,10 +68,10 @@ export function TrashModal({ t, onClose, onChanged }: TrashModalProps): React.Re
   }
 
   const empty = async (): Promise<void> => {
-    if (!window.confirm(t('trashEmptyConfirm'))) return
     setBusy('empty')
     try {
       await emptyTrash()
+      setConfirmEmpty(false)
       load()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
@@ -66,11 +81,17 @@ export function TrashModal({ t, onClose, onChanged }: TrashModalProps): React.Re
   }
 
   return (
-    <div className="csm-root" role="dialog" aria-modal="true" aria-label={t('trashTitle')}>
+    <div
+      className="csm-root"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('trashTitle')}
+      onClick={event => { if (event.target === event.currentTarget && busy === '') onClose() }}
+    >
       <div className="csm-panel">
         <header className="csm-head">
           <div className="csm-title">{t('trashTitle')}</div>
-          <button type="button" className="cfa-btn" onClick={onClose} title={t('close')} aria-label={t('close')}>
+          <button type="button" className="cfa-btn" disabled={busy !== ''} onClick={onClose} title={t('close')} aria-label={t('close')}>
             <Icon name="close" size={15} />
           </button>
         </header>
@@ -81,32 +102,62 @@ export function TrashModal({ t, onClose, onChanged }: TrashModalProps): React.Re
 
         {rows !== null && rows.length > 0 ? (
           <ul className="csm-list">
-            {rows.map(row => (
-              <li key={row.dir} className="csm-item">
-                <div className="csm-meta">
-                  <span className="csm-name" title={row.original}>{row.name}</span>
-                  <span className="csm-sub">{row.trashedAt} · {Math.round(row.bytes / 1024)} KB</span>
-                </div>
-                <button
-                  type="button"
-                  className="cfa-btn"
-                  disabled={busy !== ''}
-                  onClick={() => { void restore(row) }}
-                >
-                  {t('trashRestore')}
-                </button>
-              </li>
-            ))}
+            {rows.map(row => {
+              const showThumb = isImageName(row.name) && row.path !== '' && brokenThumbs[row.dir] !== true
+              return (
+                <li key={row.dir} className="csm-item">
+                  {showThumb ? (
+                    <img
+                      className="csm-thumb"
+                      src={fileUrl(row.path, true)}
+                      alt={row.name}
+                      loading="lazy"
+                      onError={() => setBrokenThumbs(prev => ({ ...prev, [row.dir]: true }))}
+                    />
+                  ) : (
+                    <div className="csm-thumb-fallback" aria-hidden="true">
+                      <Icon name="image" size={16} />
+                    </div>
+                  )}
+                  <div className="csm-meta">
+                    <span className="csm-name" title={row.original}>{row.name}</span>
+                    <span className="csm-sub">{row.trashedAt} · {Math.round(row.bytes / 1024)} KB</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="cfa-btn"
+                    disabled={busy !== ''}
+                    onClick={() => { void restore(row) }}
+                  >
+                    {t('trashRestore')}
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         ) : null}
 
         <footer className="csm-foot">
           <span className="csm-hint">{t('trashHint')}</span>
           <div className="csm-actions">
-            <button type="button" className="cfa-btn cfa-danger" disabled={busy !== '' || (rows?.length ?? 0) === 0} onClick={() => { void empty() }}>
-              {t('trashEmptyAll')}
-            </button>
-            <button type="button" className="cfa-btn" onClick={onClose}>{t('close')}</button>
+            {confirmEmpty ? (
+              <div className="csm-confirm">
+                <span className="csm-confirm-text">{t('trashEmptyConfirm')}</span>
+                <button type="button" className="cfa-btn" disabled={busy !== ''} onClick={() => setConfirmEmpty(false)}>
+                  {t('cancel')}
+                </button>
+                <button type="button" className="cfa-btn cfa-danger" disabled={busy !== ''} onClick={() => { void empty() }}>
+                  {t('trashEmptyAll')}
+                </button>
+              </div>
+            ) : (
+              <>
+                <button type="button" className="cfa-btn cfa-danger" disabled={busy !== '' || (rows?.length ?? 0) === 0} onClick={() => setConfirmEmpty(true)}>
+                  {t('trashEmptyAll')}
+                </button>
+                <button type="button" className="cfa-btn" disabled={busy !== ''} onClick={onClose}>{t('close')}</button>
+              </>
+            )}
           </div>
         </footer>
       </div>

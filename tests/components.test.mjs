@@ -73,15 +73,16 @@ const baseConfig = d => ({
   autoDetect: false,
 })
 
-test('默认全开：两组路由与十三个工具都在', async () => {
+test('默认全开：两组路由与十四个工具都在', async () => {
   const d = dirs()
   const app = await boot(baseConfig(d))
   try {
     assert.equal((await app.get('/comfyui-workbench/api/items')).status, 200)
     assert.equal((await app.get('/comfyui-workbench/api/workflows')).status, 200)
+    assert.equal((await app.get('/comfyui-workbench/api/materials/packs')).status, 200)
     // 八个 comfyui_*（含 compose / node_search / run_batch / workflow）
-    // + pose / costume / character 三个素材库 + 两个 danbooru_*
-    assert.equal(app.tools.length, 13)
+    // + pose / costume / character / material 四个素材工具 + 两个 danbooru_*
+    assert.equal(app.tools.length, 14)
   } finally {
     await app.close()
   }
@@ -172,8 +173,11 @@ test('使用说明注册成 skill：名字、描述、正文都在', async () =>
     const content = skill.content
     const panels = (await import('../lib/index.js')).componentStateOf
     for (const [needle, label] of [
-      [/七个面板/, '面板数（与 Workbench 的 TABS 对齐）'],
-      [/十三个工具/, '工具数'],
+      [/五个顶层面板/, '顶层面板数（与 Workbench 的 5 个 TABS 对齐）'],
+      [/十四个工具/, '工具数'],
+      [/7539/, '外观图鉴词条数'],
+      [/246/, '外观图鉴组合卡数'],
+      [/comfyui_material/, '统一素材工具名'],
       [/20 个 AI 娘设定板/, '角色库条目数'],
       [/99372/, '标签条数'],
       [/288 组/, '姿势组数'],

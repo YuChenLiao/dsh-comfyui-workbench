@@ -18,6 +18,25 @@ export function handleServiceStatus(
 }
 
 /**
+ * `POST /comfyui-workbench/api/service/start`：非阻塞触发拉起 ComfyUI。
+ *
+ * 与终端的 `?action=start` 同一效果，但挂在 `panel.workflow` 侧，
+ * 避免关掉终端面板后工作流控制条与输入框状态点找不到启动入口。
+ */
+export function handleServiceStart(
+  supervisor: ComfySupervisor,
+  _url: URL,
+  res: import('node:http').ServerResponse,
+): void {
+  void supervisor.ensureReady().catch(() => { /* 启动失败原因由 supervisor.status().detail 反映 */ })
+  sendJson(res, 200, {
+    ok: true,
+    started: true,
+    service: supervisor.status(),
+  })
+}
+
+/**
  * `POST /comfyui-workbench/api/service/stop`：停掉自己拉起的进程。
  *
  * 外部实例不会被停 —— 这是托管的基本边界，接口也不给它开后门。

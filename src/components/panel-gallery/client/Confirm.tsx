@@ -1,5 +1,20 @@
+import { useEffect } from 'react'
+
 import type { Translate } from '../../../client/i18n.js'
 import type { GalleryItem } from '../../../client/types.js'
+
+function useEscClose(busy: boolean, onCancel: () => void): void {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!busy) onCancel()
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [busy, onCancel])
+}
 
 /** 删除是不可逆操作：先过一次确认层，别让误点直接抹掉文件。 */
 export function ConfirmRemove(props: {
@@ -10,6 +25,7 @@ export function ConfirmRemove(props: {
   onConfirm: () => void
 }): React.ReactElement {
   const { item, t, busy, onCancel, onConfirm } = props
+  useEscClose(busy, onCancel)
   const dupCount = typeof item.duplicateCount === 'number' ? item.duplicateCount : 0
   const copyCount = dupCount > 1 ? Math.min((item.duplicates ?? []).length, dupCount - 1) : 0
 
@@ -38,6 +54,7 @@ export function ConfirmBulkRemove(props: {
   onConfirm: () => void
 }): React.ReactElement {
   const { count, t, busy, onCancel, onConfirm } = props
+  useEscClose(busy, onCancel)
   return (
     <div className="cfa-modal" onClick={busy ? undefined : onCancel}>
       <div className="cfa-modal-card" onClick={event => event.stopPropagation()}>

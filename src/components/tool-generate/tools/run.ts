@@ -79,6 +79,7 @@ function sweepFallback(
     outputDir,
     intervalMs: deps.pollIntervalMs,
     registry: deps.runs,
+    progressStream: deps.progressStream?.() === true,
     // 这条路径是"没有 agent 可通知"时的兜底，产物仍要进索引 ——
     // 否则用户会发现"图出来了，但相册里按标签搜不到"。
     onCollected: outcome => recordArtifacts(outcome, {
@@ -359,15 +360,25 @@ export function runTool(deps: ToolDeps): ToolSpec {
               outputDir,
               intervalMs: deps.pollIntervalMs,
               registry: deps.runs,
+              progressStream: deps.progressStream?.() === true,
               // 默认模式（async）的产物就是从这里进索引的：watcher 收完产物回调一次，
               // 与同步分支共用同一份登记逻辑，字段不会两边漂。
-              onCollected: outcome => recordArtifacts(outcome, {
-                index: deps.index,
-                workflowId: loaded.workflowId,
-                workflowHash: loaded.surface.workflowHash,
-                ...(tags.length === 0 ? {} : { tags }),
-                ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
-              }),
+              onCollected: outcome => {
+                recordArtifacts(outcome, {
+                  index: deps.index,
+                  workflowId: loaded.workflowId,
+                  workflowHash: loaded.surface.workflowHash,
+                  ...(tags.length === 0 ? {} : { tags }),
+                  ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
+                })
+                // 异步路径的产物是几十分钟后由 watcher 收的，交付物也在这里登记：
+                // `exec` 仍在闭包里，callId 能对上对话里那张卡片。
+                deps.presentDeliverables?.(
+                  exec?.agent,
+                  outcome.artifacts.map(artifact => ({ path: artifact.path })),
+                  exec?.callId,
+                )
+              },
               ...(deps.logger === undefined ? {} : { logger: deps.logger }),
             })
           }
@@ -467,6 +478,15 @@ export function runTool(deps: ToolDeps): ToolSpec {
           ...(tags.length === 0 ? {} : { tags }),
           ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
         })
+
+        // 登记本轮交付物：与内置 `present` 写同一个 durable event
+        // （`deliverables/presented`），对话里才会走同一套交付物渲染。
+        // 仅在真的等到产物（同步成功）时登记；异步路径由 watcher 收图，那里没有 callId。
+        deps.presentDeliverables?.(
+          exec?.agent,
+          outcome.artifacts.map(artifact => ({ path: artifact.path })),
+          exec?.callId,
+        )
 
         // wait 成功：这条必须收敛成终态，否则记录永远停在 queued。
         // watcher 只在"异步 + 有 agent"时才挂，wait 路径完全绕过它。

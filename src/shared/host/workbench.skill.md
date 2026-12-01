@@ -1,6 +1,6 @@
 # 这套 ComfyUI 工作台怎么用
 
-插件把本机 ComfyUI 接进对话：七个面板给人看，十三个工具给模型用。
+插件把本机 ComfyUI 接进对话：五个顶层面板给人看，十四个工具给模型用。
 四层东西各管各的，混了就出问题 ——
 
 | 层 | 在哪 | 规矩 |
@@ -8,7 +8,7 @@
 | 模板 | `workflows/` 下的 **API 格式** JSON（`.meta.json` 另存启用状态、备注与 `presets`） | 改参数用 vars；要把新值**存回模板**才用 `comfyui_workflow_edit` |
 | 变量 | 模板的输入面 | `comfyui_run` 的 `vars`（可用 `preset` 铺底），键名来自 `inputs` |
 | 产物 | `outputDir`（图片 / 视频 / 音频）+ 同名 `.json` sidecar | 只读，sidecar 是复现凭据；`tags` 在同步与异步路径都会写进 sidecar 与索引 |
-| 素材 | 标签 99372 / 角色 20 个设定板 / 姿势 288 组 / 衣装 1407 套（写实）+ 1320 套（二次元） | 只读，能搜、能取图 |
+| 素材 | 统一素材中心（个人素材库 + 外观图鉴 7539 词条/246 组合卡 + 衣装 1407+1320 + 姿势 288 组 + 角色 20 设定板）+ Danbooru 标签 99372 | 外部库只读按需代理；个人素材库本地可写，全部可经 `comfyui_material` 检索并接入 `comfyui_compose` |
 
 ## 跑一次图的标准路径
 
@@ -35,8 +35,13 @@
 
 `expectHash` 是并发保护：模板在这期间被别人改过就会拒绝，不会覆盖掉。**这是唯一该写模板的路径** —— 它改的是模板本身，带 hash 校验，也不产生副本。注意 `notes` 只管 `title` / `description` / `tags`，不写 `presets`（预设在 `.meta.json` 维护，面板详情区支持查看与删除）。
 
-## 素材四库的用法
+## 统一素材中心与分库工具的用法
 
+- **统一素材工具（`comfyui_material`）**：**覆盖「外观图鉴（`atlas`，7539 配图词条 / 219 类别 + 246 系统角色组合卡）」与「个人素材库（`personal`，用户自建 OC / 画风配方 / 相册收藏 / 个人组合卡）」**，并可 `pack: "all"` 跨所有视觉素材库联合搜索。
+  - 给 `query` / `role` / `category` / `subcategory` 是搜索，返回带 `ref`（如 `atlas:XG002`、`personal:p_xxx`）；跨库搜索（`pack: "all"`）按相关度（精确 id/中英文名 > 标题 > 标签/提示词 > 长简介）与多库轮换排序，并返回各库命中计数 `countsByPack`；给 `collections: true` 检索 246 套系统角色组合卡及个人组合卡；
+  - 给 `ref`（及可选 `slot`）是取完整中英文简介、设计要点、正负向提示词并落盘参考图；纯提示词卡（0 张图）不落盘，直接返回正负向提示词；
+  - **外观图鉴 9 大领域 / 219 类别**：头发与发型 / 脸部与表情 / 身体与动作 / 服装单件与日常穿搭 / 职业、主题与历史服装 / 配饰与随身物品 / 幻想形态与Cosplay / 材质、纹样与配色 / 画风与视觉表现（含漫画画风、镜头景别、构图分镜）。图鉴 `adult` 标记仅覆盖贴身/泳装/情趣/湿身 6 类（182 条），常规姿势与日常服均不受 `onlySafe` 过滤。图鉴原图为拼图板：若本机检测到 sharp 或 ComfyUI 的 Python+Pillow 会自动裁出干净单格 PNG；无裁剪器时会诚实返回 `cropped: false`，此时请优先使用返回的英文 `prompt`，不要把整张拼图板直接喂进图槽。
+  - 图鉴内容采用 **CC BY-NC 4.0（仅非商业使用）**，6 张 Met 照片为 CC0；署名归属「女性之美 / 女性角色外观图鉴及对应贡献者」。
 - **标签库**（99372 条）：`danbooru_lookup` 把中文想法转成 tag。语义分类只覆盖 `general` 那 30693 条的 26.9%（不是 99372 的），查不到时先去掉 `category` 再试。
 - **姿势库**（288 组 / 1439 角度）：`comfyui_pose` 给 `query` 找人，给 `id` 就把线稿落进 uploads → 当 ControlNet / 图生图的输入图。
 - **衣装库**（两个画风版本）：`comfyui_costume` 给 `query` 搜，结果带 `keywords`（英文串，可直接拼进提示词）；给 `id` 就取图当参考。
@@ -98,9 +103,10 @@
 
 要"这套衣服 + 这个姿势出一张"、"拿这个角色的三视图当参考"或"拿相册传来的原图 + 蒙版做局部重绘"，不必自己拼五步，用 `comfyui_compose`：
 
-1. 角色/衣装/姿势参考先搜素材拿到 id（`comfyui_character` / `comfyui_costume` / `comfyui_pose`）；若用户在相册涂蒙版后把原图与蒙版路径贴进了对话，直接传 `baseImage` + `maskImage`。
-2. 调 `comfyui_compose { characterId?, characterView?, costumeId?, costumeSource?, poseId?, baseImage?, maskImage?, tags, prompt }` —— 它把素材落进 uploads、按槽位语义填好 vars、拼好提示词。
-   **衣装是二次元版就把 `costumeSource: "anime"` 一起带上** —— 两库编号格式相同（`SPR-xxxx`），不带的话会取到写实版的同号衣服，而且不报错；角色 `characterView` 默认 `turnaround`（三视图）。
+1. 角色/衣装/姿势参考先搜素材拿到 id（`comfyui_character` / `comfyui_costume` / `comfyui_pose`），外观图鉴与个人素材库用 `comfyui_material` 拿到 `ref`（如 `personal:oc_alice`、`atlas:XG002`）；若用户在相册涂蒙版后把原图与蒙版路径贴进了对话，直接传 `baseImage` + `maskImage`。
+2. 调 `comfyui_compose { characterId?, characterView?, costumeId?, costumeSource?, poseId?, materials?, baseImage?, maskImage?, tags, prompt }` —— 它把素材落进 uploads、按槽位语义（含 `style` 画风参考槽）填好 vars、拼好正负向提示词。
+   - `materials` 接受 `[{ ref, slot?, role? }]`：纯提示词卡（0 图）或 `detail`/`prompt` 角色会自动拼进提示词不占图槽；图鉴若无本地裁剪器返回 `cropped: false`，`compose` 会自动拦截未裁切拼图板不误塞图槽、改为只拼英文提示词。
+   - **衣装走旧参数且是二次元版时把 `costumeSource: "anime"` 一起带上** —— 两库编号格式相同（`SPR-xxxx`），不带会取到写实版同号衣服；角色 `characterView` 默认 `turnaround`（三视图）。
 3. 把返回的 `call` 原样交给 `comfyui_run`（需要套预设或打标签时可一起补 `preset` / `tags`）。
 
 它**不出图**，只产出参数。返回里的 `assumptions` 是槽位映射的推断依据：label 有语义就用 label，
@@ -114,15 +120,37 @@
 ## 服务与等待
 
 - 提交时会**自动拉起** ComfyUI，不必先手动启动；也不要 kill 它 —— 它可能正在下载或加载模型，打断会让它卡在自己的下载状态里。
-- 一次出图实测中位 115 秒、最长 336 秒。用 `comfyui_runs` 查状态。**工具提交的运行只有排队位置，没有百分比** —— 精确进度只接在面板那两条路径上。
+- 一次出图实测中位 115 秒、最长 336 秒。用 `comfyui_runs` 查状态（含排队位次与实时采样百分比 `progress`）；对话流里的出图卡片也会自动跟踪单图、批量（`comfyui_run_batch`）与重跑（`comfyui_rerun`）的实时进度与逐张浮现的成图。
 - 中间产物（保存节点的来源还被别的计算节点继续消费）**在有正式产物时**会被丢掉、不进资产库；如果这个工作流一个正式产物都没有，就会退而求其次把中间产物收下来。
 
-## 升级后先体检
+## 进度与潜空间预览
+
+`progressStream` **默认开启**（可在面板「运行设置」、配置 `progressStream: false` 或 `COMFYUI_PROGRESS_WS=0` 关闭），面板与 `comfyui_run` / `comfyui_run_batch` / `comfyui_rerun` 均共用同一条 `/ws` 连接（同 `clientId` 复用、并发不互踢），实时写采样百分比并把**最新一帧潜空间预览**缓存在内存里（单帧上限 2 MB、全程零落盘）：
+
+```text
+GET /comfyui-workbench/api/run-status?promptId=<id>        # 单条状态（含 progress / previewSeq）
+GET /comfyui-workbench/api/run-status?promptIds=a,b,c      # 批量状态（最多 50 条）
+GET /comfyui-workbench/api/run-preview?promptId=<id>       # 最新一帧图片字节（no-store）
+```
+
+- `/run-preview` 回的是**图片字节**（`image/png` 或 `image/jpeg`），不是 JSON —— 先看 `/run-status` 带了 `previewSeq` 再拉，避免无帧时把 `found: false` 的 JSON 当图解码；
+- 只保留最新一帧，运行进终态（`done` / `failed` / `unknown`）即清，取不到时回 `200 + {"found": false}`；
+- 没有帧不代表出错：开关被手动关掉、ComfyUI 设了 `--preview-method none`、模型不支持预览、或还没跑到第一个采样步。
+
+## 交付物怎么出现在对话里
+
+`comfyui_run` / `comfyui_rerun` / `comfyui_run_batch` 收集到产物后会尝试登记为本轮交付物（`deliverables/presented`），与内置 `present` 同一个事件、同一套渲染。两条边界要记住：
+
+- **只在当前回合仍开放时写入**（`openTurnStartSeq !== null`）：默认 `runWait: async` 下通常工具立刻返回 `pending`、回合随即结束，几分钟后后台收图时回合已关闭，此时不再写交付物，改为走 `followup` 通知 + 对话流里的出图卡片。
+- 想稳定让产物出现在"本轮交付物"里，使用同步等待（`wait: true` 或配置 `runWait: sync`）。
+
+## 升级后先体检（与新装排障）
 
 ComfyUI 更新或装了新节点包之后，`comfyui_workflow { audit: true }` 一次回答"现在还能跑哪几个"：
-缺节点的模板**必然跑不起来**（那套模板就没用了），缺模型的**能提交但会跑偏或报错**（返回里给替代模型建议）。
+缺节点的模板**必然跑不起来**（那套模板就没用了），缺模型的**能提交但会跑偏或报错**（返回里给替代模型建议）；在「工作流管理」面板中，缺节点（`dead`）与缺模型（`degraded`）都会点亮对应底模分组头的告警红点。
 
 它依赖 ComfyUI 的节点清单，拿不到时会明说"无法体检"而**不会假装全部健康** —— 看到那句就是服务没连上。
+新装环境遇到服务不通、无模型、产物目录不可写或工作流库为空时，可引导用户在「工作流管理」面板直接点顶部「启动 ComfyUI」或「环境自检」（`GET /doctor`）定位原因（也可从对话输入栏左下角状态点直接拉起服务，即使关闭了终端面板也能用），并在空库态点「一键生成基础模板」（`POST /workflows/bootstrap`）按本机底模直接生成文生图 / 图生图 / 局部重绘模板（已有同名模板一律跳过不覆盖）。
 
 ## 什么时候用哪个
 
@@ -130,6 +158,7 @@ ComfyUI 更新或装了新节点包之后，`comfyui_workflow { audit: true }` �
 - 查本机装了哪些底模 / LoRA / 触发词 → `comfyui_workflow { models: true }`（或传 `'lora'` 等类别）
 - 知道模板、要改参数或套预设 → `comfyui_workflow` 加 `workflowId` 查完，调 `comfyui_run { workflow, preset?, vars, tags? }`
 - 已有产物、想再来一张或做变体 → `comfyui_rerun`
-- 要角色/衣装/姿势参考或涂蒙版局部重绘 → `comfyui_compose` 组装后交给 `comfyui_run`
+- 查外观图鉴（发型/表情/服饰/画风/镜头构图/246 套角色组合卡）、个人素材库（OC / 提示词卡 / 相册收藏）或跨库搜素材 → `comfyui_material`
+- 要角色/衣装/姿势/图鉴/个人素材参考或涂蒙版局部重绘 → `comfyui_compose` 组装后交给 `comfyui_run`
 - 要批量或参数网格扫参 → `comfyui_run_batch`（传 `runs` 或 `grid`，只投一条汇总通知，并按工作流分组提交，避免反复重载底模）
 - 跑失败了 → 看返回的 `failureKind`，五类各有对应改法；节点是否存在用 `comfyui_node_search` 查

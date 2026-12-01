@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { fetchConfig, fetchServiceStats, fetchWorkflowAudit, fetchWorkflowDetail, fetchWorkflowList, freeMemory, importWorkflow, importWorkflowPng, interruptRun, removeWorkflow, setProgressStream, setRunWait, stopService, updateWorkflow, WorkflowExistsError } from '../../../client/api.js'
+import type { DoctorItem } from '../../../client/api.js'
+import { fetchConfig, fetchServiceStats, fetchWorkflowAudit, fetchWorkflowDetail, fetchWorkflowList, freeMemory, importWorkflow, importWorkflowPng, interruptRun, removeWorkflow, setProgressStream, setRunWait, startService, stopService, updateWorkflow, WorkflowExistsError, bootstrapWorkflowTemplates, fetchDoctor } from '../../../client/api.js'
 import type { ServiceStats, TogglesView, WorkflowAudit } from '../../../client/api.js'
 import { sendTextToComposer } from '../../../client/conversation.js'
 import type { WorkflowListItem, WorkflowSurface } from '../../../client/types.js'
@@ -74,9 +75,10 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
   const [importName, setImportName] = useState('')
   const [importText, setImportText] = useState('')
   const [importing, setImporting] = useState(false)
+  const [pendingOverwrite, setPendingOverwrite] = useState<{ workflowId: string; name?: string; workflow: unknown } | null>(null)
   /** 控制条：显存与活跃任务。`null` = 首帧还没取到。 */
   const [strip, setStrip] = useState<ServiceStats | null>(null)
-  const [stripBusy, setStripBusy] = useState<'' | 'interrupt' | 'free' | 'stop' | 'audit'>('')
+  const [stripBusy, setStripBusy] = useState<'' | 'start' | 'interrupt' | 'free' | 'stop' | 'audit'>('')
   /** 体检结果：`null` = 还没点过。点过之后卡片上会标出缺节点/缺模型。 */
   const [audit, setAudit] = useState<WorkflowAudit | null>(null)
 
@@ -93,13 +95,20 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
   const [settingsOpen, setSettingsOpen] = useState(false)
   /** 「活跃任务」抽屉是否展开。 */
   const [queueOpen, setQueueOpen] = useState(false)
+  /** 环境自检弹窗：`null` = 关闭。 */
+  const [doctor, setDoctor] = useState<{ busy: boolean; items: DoctorItem[]; ok: boolean; error: string } | null>(null)
+  /** 一键生成模板的结果提示。 */
+  const [bootstrapNote, setBootstrapNote] = useState('')
   /** 正在拖文件：给整面拖放加高亮。 */
   const [dropActive, setDropActive] = useState(false)
   /** 多文件导入的逐条结果（`load()` 会清 error，所以单独放一个不会被清的地方）。 */
   const [batchReport, setBatchReport] = useState<string[]>([])
 
-  /** 分组结果：搜索/筛选/排序都在这一个纯函数里。 */
-  const groups = groupWorkflows(items, { query, filter })
+  /** 分组结果：搜索/筛选/排序都在这一个纯函数里（组头红点同时反映缺模型与体检死/降级）。 */
+  const auditWarnIds = audit === null
+    ? undefined
+    : new Set([...audit.dead.map(row => row.workflowId), ...audit.degraded.map(row => row.workflowId)])
+  const groups = groupWorkflows(items, { query, filter, ...(auditWarnIds === undefined ? {} : { auditWarnIds }) })
   const filtering = isFiltering(query, filter)
   /** 搜索或筛选时强制全展 —— 否则"搜到了却因为组是折叠的而看不见"。 */
   const shown = resolveExpanded(groups, expanded, filtering)
@@ -120,25 +129,39 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
     if (!visible) return undefined
     let alive = true
     let timer: ReturnType<typeof setTimeout> | null = null
+    let inflight = false
+    const schedule = (): void => {
+      if (!alive) return
+      if (timer !== null) clearTimeout(timer)
+      timer = setTimeout(pull, 5_000)
+    }
     /**
-     * 控制条轮询：**上一次回来之后才排下一次**。
-     *
-     * 用 `setInterval` 的话，一次慢请求（服务在冷启动、`/service/stats` 卡几秒）
-     * 会让请求叠起来：每个 tick 都发一个新请求，而按钮一整个时段都是 disabled。
-     * 服务端已经 skipEnsure（不触发拉起），这里再保证不叠。
+     * 控制条轮询：**上一次回来之后才排下一次**，后台标签页切走时暂停、切回时立即补拉。
      */
     const pull = (): void => {
+      if (!alive || inflight) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        schedule()
+        return
+      }
+      inflight = true
       void fetchServiceStats()
         .then(value => { if (alive) setStrip(value) })
         .catch(() => { if (alive) setStrip(previous => previous) })
         .finally(() => {
-          if (alive) timer = setTimeout(pull, 5_000)
+          inflight = false
+          schedule()
         })
     }
+    const onVisibility = (): void => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') pull()
+    }
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
     pull()
     return () => {
       alive = false
       if (timer !== null) clearTimeout(timer)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [visible])
 
@@ -250,20 +273,37 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
     }
     const name = importName.trim() === '' ? undefined : importName.trim()
     setImporting(true)
+    setPendingOverwrite(null)
     try {
-      let result: { workflowId: string; replaced: boolean }
-      try {
-        result = await importWorkflow({ ...(name === undefined ? {} : { name }), workflow: parsed })
-      } catch (reason) {
-        // 同名 → 问一句再覆盖。面板上导入是一次点击，不确认就等于静默丢数据。
-        if (!(reason instanceof WorkflowExistsError)) throw reason
-        const confirmed = window.confirm(t('importConfirmOverwrite').replace('{id}', reason.workflowId))
-        if (!confirmed) {
-          setImporting(false)
-          return
-        }
-        result = await importWorkflow({ ...(name === undefined ? {} : { name }), workflow: parsed, overwrite: true })
+      const result = await importWorkflow({ ...(name === undefined ? {} : { name }), workflow: parsed })
+      setNotice((result.replaced ? t('importReplaced') : t('importDone')).replace('{id}', result.workflowId))
+      setError('')
+      setImportOpen(false)
+      setImportText('')
+      setImportName('')
+      load()
+    } catch (reason) {
+      // 同名 → 改用导入区内联确认条问一句再覆盖，不用阻塞式原生确认弹窗。
+      if (reason instanceof WorkflowExistsError) {
+        setPendingOverwrite({ ...(name === undefined ? {} : { name }), workflow: parsed, workflowId: reason.workflowId })
+        return
       }
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const confirmOverwriteImport = async (): Promise<void> => {
+    if (pendingOverwrite === null) return
+    setImporting(true)
+    try {
+      const result = await importWorkflow({
+        ...(pendingOverwrite.name === undefined ? {} : { name: pendingOverwrite.name }),
+        workflow: pendingOverwrite.workflow,
+        overwrite: true,
+      })
+      setPendingOverwrite(null)
       setNotice((result.replaced ? t('importReplaced') : t('importDone')).replace('{id}', result.workflowId))
       setError('')
       setImportOpen(false)
@@ -286,10 +326,13 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
   }
 
   /** 控制条的动作。都不该打断列表，所以错误只落到 `error` 行。 */
-  const stripAction = async (kind: 'interrupt' | 'free' | 'stop'): Promise<void> => {
+  const stripAction = async (kind: 'start' | 'interrupt' | 'free' | 'stop'): Promise<void> => {
     setStripBusy(kind)
     try {
-      if (kind === 'interrupt') {
+      if (kind === 'start') {
+        await startService()
+        setNotice(t('serviceStarting'))
+      } else if (kind === 'interrupt') {
         await interruptRun()
         setNotice(t('interrupted'))
       } else if (kind === 'free') {
@@ -305,6 +348,36 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
     } finally {
       setStripBusy('')
       refreshStrip()
+    }
+  }
+
+  /** 环境自检：把"点了没反应"的原因一次性列清。 */
+  const runDoctorCheck = async (): Promise<void> => {
+    setDoctor({ busy: true, items: [], ok: true, error: '' })
+    try {
+      const report = await fetchDoctor()
+      setDoctor({ busy: false, items: report.items, ok: report.ok, error: '' })
+    } catch (error) {
+      setDoctor({
+        busy: false, items: [], ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  /** 一键生成基础模板（按本机模型）。 */
+  const runBootstrap = async (): Promise<void> => {
+    try {
+      const result = await bootstrapWorkflowTemplates()
+      if (result.blocked !== undefined) {
+        setBootstrapNote(t('bootstrapBlocked').replace('{message}', result.blocked))
+        return
+      }
+      const skipped = result.skipped.length > 0 ? t('bootstrapSkipped').replace('{n}', String(result.skipped.length)) : ''
+      setBootstrapNote(t('bootstrapDone').replace('{n}', String(result.created.length)) + skipped)
+      await load()
+    } catch (error) {
+      setBootstrapNote(t('bootstrapBlocked').replace('{message}', error instanceof Error ? error.message : String(error)))
     }
   }
 
@@ -427,7 +500,8 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
           done.push(result.workflowId)
         } else {
           const parsed: unknown = JSON.parse(await file.text())
-          const result = await importWorkflow({ workflow: parsed })
+          const stem = file.name.replace(/\.json$/i, '').trim()
+          const result = await importWorkflow({ ...(stem === '' ? {} : { name: stem }), workflow: parsed })
           done.push(result.workflowId)
         }
       } catch (reason) {
@@ -577,6 +651,11 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
           </button>
         </div>
         <div className="cwa-actions">
+          {serviceState === 'unknown' || serviceState === 'failed' ? (
+            <button type="button" className="cwf-ghost cwa-start-btn" disabled={stripBusy !== ''} onClick={() => { void stripAction('start') }}>
+              {t('startService')}
+            </button>
+          ) : null}
           <button
             type="button"
             className={`cwf-ghost${settingsOpen ? ' on' : ''}`}
@@ -595,12 +674,48 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
           <button type="button" className="cwf-ghost" disabled={stripBusy !== ''} onClick={() => { void runAudit() }}>
             {t('auditTemplates')}
           </button>
+          <button type="button" className="cwf-ghost" onClick={() => { void runDoctorCheck() }}>
+            {t('doctorRun')}
+          </button>
           {/* 停止服务是唯一不可逆的一个，放到最后并和别的隔开 */}
           <button type="button" className="cwf-ghost cfa-danger" disabled={stripBusy !== ''} onClick={() => { void stripAction('stop') }}>
             {t('stopService')}
           </button>
         </div>
       </article>
+
+      {doctor !== null ? (
+        <article className="cwa-panel cwa-doctor">
+          <div className="cwa-doctor-head">
+            <strong>{t('doctorTitle')}</strong>
+            <button type="button" className="cwf-ghost" onClick={() => setDoctor(null)}>{t('doctorClose')}</button>
+          </div>
+          {doctor.busy ? <div className="cwa-list-empty">{t('doctorRunning')}</div> : null}
+          {doctor.error !== '' ? <div className="cwa-doctor-err">{t('doctorError').replace('{message}', doctor.error)}</div> : null}
+          {!doctor.busy && doctor.error === '' ? (
+            <ul className="cwa-doctor-list">
+              {doctor.items.map(item => (
+                <li key={item.id} className={`cwa-doctor-item lv-${item.level}`}>
+                  <span className="cwa-badge">
+                    {item.level === 'ok' ? t('doctorLevelOk') : item.level === 'warn' ? t('doctorLevelWarn') : t('doctorLevelFail')}
+                  </span>
+                  <span className="cwa-doctor-title">{item.title}</span>
+                  <span className="cwa-fact">{item.detail}</span>
+                  {item.fix !== undefined ? <span className="cwa-doctor-fix">{item.fix}</span> : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {!doctor.busy && doctor.error === '' ? (
+            <div className={`cwa-doctor-sum${doctor.ok ? '' : ' bad'}`}>
+              {doctor.ok ? t('doctorPass') : t('doctorBlocked')}
+            </div>
+          ) : null}
+          {items.length === 0 ? (
+            <button type="button" className="cwf-ghost" onClick={() => { void runBootstrap() }}>{t('bootstrap')}</button>
+          ) : null}
+        </article>
+      ) : null}
 
       {queueOpen ? (
         <article className="cwa-panel cwa-queue">
@@ -706,7 +821,7 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
             value={importName}
             placeholder={t('importName')}
             disabled={importing}
-            onChange={event => setImportName(event.target.value)}
+            onChange={event => { setImportName(event.target.value); setPendingOverwrite(null) }}
           />
           <textarea
             className="cwa-note"
@@ -714,8 +829,15 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
             placeholder={t('importPlaceholder')}
             disabled={importing}
             rows={6}
-            onChange={event => setImportText(event.target.value)}
+            onChange={event => { setImportText(event.target.value); setPendingOverwrite(null) }}
           />
+          {pendingOverwrite !== null ? (
+            <div className="cwa-confirm-bar">
+              <span className="cwa-warn cwa-confirm-text">{t('importConfirmOverwrite').replace('{id}', pendingOverwrite.workflowId)}</span>
+              <button type="button" className="cwf-ghost" disabled={importing} onClick={() => setPendingOverwrite(null)}>{t('importCancel')}</button>
+              <button type="button" className="cwf-ghost cfa-danger" disabled={importing} onClick={() => { void confirmOverwriteImport() }}>{t('importConfirmBtn')}</button>
+            </div>
+          ) : null}
           <div className="cwa-actions">
             <label className="cwf-ghost" title={t('importPickFile')}>
               <input
@@ -732,7 +854,7 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
               <Icon name="image" size={15} />
               <span>{t('importPickFile')}</span>
             </label>
-            <button type="button" className="cwf-ghost" disabled={importing} onClick={() => { setImportOpen(false); setImportText(''); setImportName('') }}>
+            <button type="button" className="cwf-ghost" disabled={importing} onClick={() => { setImportOpen(false); setImportText(''); setImportName(''); setPendingOverwrite(null) }}>
               {t('importCancel')}
             </button>
             <button type="button" className="cwf-ghost" disabled={importing} onClick={() => { void submitImport() }}>
@@ -775,6 +897,13 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
           <Icon name="workflow" size={26} />
           <div className="cwf-empty-title">{t('emptyWorkflows')}</div>
           <div>{t('emptyWorkflowsHint')}</div>
+          {/* 空库是最常见的冷启动状态：给一条"按本机模型直接生成"的出路 */}
+          <div className="cwa-empty-actions">
+            <button type="button" className="cwf-ghost" onClick={() => { void runBootstrap() }}>
+              {t('bootstrap')}
+            </button>
+            {bootstrapNote !== '' ? <span className="cwa-fact">{bootstrapNote}</span> : null}
+          </div>
         </div>
       ) : groups.length === 0 ? (
         <div className="cwf-empty">
@@ -917,7 +1046,15 @@ export function WorkflowRow({ item, t, saving, audit, open, detail, onToggleOpen
       </div>
 
       {open ? (
-        <div className="cwa-card-body">
+        <div
+          className="cwa-card-body"
+          onKeyDown={event => {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+              event.preventDefault()
+              if (!saving && dirty) void onSave({ title: titleDraft.trim(), description: noteDraft.trim() })
+            }
+          }}
+        >
           <label className="cwa-field">
             <span className="cwa-field-label">{t('titleField')}</span>
             <input

@@ -8,6 +8,8 @@ import { LogTail } from './shared/comfy/log-tail.js'
 import { isAuthorized } from './shared/authz/authorize.js'
 import { rootsOf } from './shared/authz/roots.js'
 import type { Settings } from './shared/host/config.js'
+import type { MaterialRegistry } from './shared/materials/types.js'
+import { createMaterialRegistry } from './shared/materials/registry.js'
 import type { MaterialSource } from './shared/tools/types.js'
 import { resolveSettings } from './shared/host/config.js'
 import { resolveLogger } from './shared/host/logger.js'
@@ -69,6 +71,8 @@ export interface Runtime {
   track: (dispose: (() => void) | void) => void
   /** 素材取用面：姿势库与衣装库各自注册自己那一半，工具侧惰性取（不依赖 entry 加载顺序）。 */
   materials?: MaterialSource
+  /** 统一素材注册表：所有视觉素材包（内置外链库、老三库 Adapter、个人素材库）共享同一实例。 */
+  materialRegistry: MaterialRegistry
   /** 批量导出（相册组件提供；工作流组件的 POST /workflows 调它）。 */
   exportWorkflows?: RouteHandler
   /** 各工具 entry 的注册结果（供 /config 展示）。 */
@@ -85,10 +89,13 @@ export function componentStateOf(rt: Runtime): Record<string, boolean> {
   return {
     'panel.gallery': !disabled.has('panel.gallery'),
     'panel.workflow': !disabled.has('panel.workflow'),
+    'panel.materials': !disabled.has('panel.materials'),
     'panel.tags': !disabled.has('panel.tags'),
     'panel.poses': !disabled.has('panel.poses'),
     'panel.costumes': !disabled.has('panel.costumes'),
     'panel.characters': !disabled.has('panel.characters'),
+    'panel.atlas': !disabled.has('panel.atlas'),
+    'panel.personal': !disabled.has('panel.personal'),
     'panel.terminal': !disabled.has('panel.terminal'),
     'tool.generate': !disabled.has('tool.generate'),
     'tool.workflow-edit': !disabled.has('tool.workflow-edit'),
@@ -363,6 +370,7 @@ function create(ctx: HostContext, config: unknown): Runtime {
     warn,
     info,
     track,
+    materialRegistry: createMaterialRegistry(),
     tools: { registered: [], failed: [], skipped: [] },
   }
 }

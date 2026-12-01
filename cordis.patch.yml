@@ -9,7 +9,7 @@
 # 全部字段都可省略。下面的 config 只是把默认值写出来，方便对照修改。
 # 优先级：profile 配置 > 环境变量（COMFYUI_URL / COMFYUI_BASE_URL / COMFYUI_TIMEOUT_MS）> 内置默认。
 - insert:
-    # 十二条 entry：包根 core（承载浏览器端 + 共享运行时）+ 十一个组件。
+    # 十三条 entry：包根 core（承载浏览器端 + 共享运行时）+ 十二个组件。
     # 宿主「设置 → 插件」里能看到并单独开关。
     # 配置用 YAML 锚点共享 —— 只写一次，改的时候也只改一处。
     # 包根 entry：只为让宿主装配 exports["./client"]（侧栏图标与 better-sidebar 页签）。
@@ -53,9 +53,13 @@
         # 关掉的组件（默认全开）。十个组件互相独立，某个出问题可以只关它：
         #   panel.workflow     用户面板 · 工作流
         #   panel.gallery      用户面板 · 相册
+        #   panel.materials    用户面板 · 统一素材库（含图鉴/个人素材/衣装/姿势/角色聚合视图）+ comfyui_material
+        #   panel.atlas        素材库子包 · 女性角色外观图鉴（female-appearance-atlas）
+        #   panel.personal     素材库子包 · 个人素材库（本地可写）
         #   panel.tags         用户面板 · 标签库（只读浏览 / 搜索 / 复制 tag）
-        #   panel.poses        用户面板 · 姿势库（浏览 / 搜索 / 取线稿）+ 姿势工具
-        #   panel.costumes     用户面板 · 衣装库（浏览 / 搜索 / 取服装图）+ 服装工具
+        #   panel.poses        素材库子包 · 姿势库（浏览 / 搜索 / 取线稿）+ 姿势工具
+        #   panel.costumes     素材库子包 · 衣装库（浏览 / 搜索 / 取服装图）+ 服装工具
+        #   panel.characters   素材库子包 · 角色库（AI 娘设定板）+ 角色工具
         #   panel.terminal     用户面板 · ComfyUI 终端（命令行输出）
         #   tool.generate      模型工具 · 生图（含列出/查看工作流）
         #   tool.workflow-edit 模型工具 · 工作流编辑
@@ -96,9 +100,9 @@
         indexMode: auto
         # better-sidebar 页签：auto | on | off。
         betterSidebarTab: auto
-        # 用 /ws 读精确进度。开了之后面板提交（/run、/rerun）的记录会带
-        # progress:{value,max}；订阅复用提交时的 client_id，所以要求 /ws 可达
-        # （反代/鉴权层挡住就算降级，出图不受影响）。工具提交的没有进度。
+        # 用 /ws 读精确进度与潜空间预览帧（默认开启）。面板与工具提交（comfyui_run / batch / rerun、
+        # /run、/rerun）共用按 clientId 复用的 /ws 连接，进度记为 progress:{value,max}、
+        # 预览帧仅内存缓存零落盘；反代/鉴权层挡住时静默降级，出图不受影响。
         # 这里只是**默认值** —— 「工作流管理」面板上可以直接开关，不用改这个文件也不用重启。
         # 也可用环境变量 COMFYUI_PROGRESS_WS=1 打开。
         progressStream: true
@@ -112,11 +116,15 @@
         # 出图普遍比它久，拿它当等待上限会让「同步」变成「等 2 分钟然后返回 pending」。
         runWaitMaxMs: 1800000
 
-        # ── 姿势库 ──
+        # ── 姿势库与外观图鉴 ──
         # 姿势线稿的图床根地址，**必须 https**（否则回退默认）。图不随包分发，
         # 运行时经服务端代理按需读取并落盘到 <插件数据目录>/cache/poses。
         # 只该改域名，不要指到自己的机器 —— 这就是一个受白名单约束的取图出口。
         posesOrigin: https://ai-pose-gallery.anhao.app
+        # 外观图鉴（female-appearance-atlas）的 WebP 图床根地址，**必须 https**。
+        atlasOrigin: https://gladosai.github.io/female-appearance-atlas
+        # 个人素材库目录；不写则用 ~/.dsh-comfyui-workbench/personal-materials。
+        personalMaterialsDir: null
     - id: comfyui-workbench:gallery
       name: dsh-comfyui-workbench/gallery
       config: *cwf
@@ -134,6 +142,9 @@
       config: *cwf
     - id: comfyui-workbench:characters
       name: dsh-comfyui-workbench/characters
+      config: *cwf
+    - id: comfyui-workbench:materials
+      name: dsh-comfyui-workbench/materials
       config: *cwf
     - id: comfyui-workbench:generate
       name: dsh-comfyui-workbench/generate

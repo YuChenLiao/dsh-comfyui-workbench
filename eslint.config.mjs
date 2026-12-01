@@ -7,7 +7,9 @@ const root = path.dirname(fileURLToPath(import.meta.url))
 /** 与 tests/arch.mjs 保持一致的 shared 内部单向依赖白名单。 */
 const SHARED_ALLOWED = {
   'shared/host': [],
-  'shared/tools': ['shared/host', 'shared/comfy', 'shared/workflow'],
+  'shared/search': [],
+  'shared/materials': ['shared/host', 'shared/search'],
+  'shared/tools': ['shared/host', 'shared/comfy', 'shared/workflow', 'shared/materials'],
   'shared/http': [],
   'shared/authz': ['shared/host'],
   'shared/workflow': ['shared/host'],

@@ -6,13 +6,13 @@ import type { Settings } from '../../../shared/host/config.js'
 import type { Toggles } from '../../../shared/host/toggles.js'
 import type { LoggerLike } from '../../../shared/host/types.js'
 import type { ComfyClient, ComfySupervisor } from '../../../shared/comfy/index.js'
-import { availableModels } from '../../../shared/comfy/index.js'
+import { availableModels, bootstrapWorkflows, enumOf, runDoctor } from '../../../shared/comfy/index.js'
 import { auditWorkflows } from '../../../shared/comfy/audit.js'
 import { sendJson } from '../../../shared/http/respond.js'
 import { removeWorkflow } from '../../../shared/workflow/index.js'
 import { createRerunHandler, createRunHandler } from './run-api.js'
 import type { ArtifactIndexSink } from './run-api.js'
-import { handleServiceStatus, handleServiceStop } from './service-api.js'
+import { handleServiceStart, handleServiceStatus, handleServiceStop } from './service-api.js'
 import { handleWorkflowDetail, handleWorkflowImport, handleWorkflowList, handleWorkflowUpdate, workflowIdFromPath } from './workflows-api.js'
 
 
@@ -93,6 +93,13 @@ export interface WorkflowRouteDeps {
      * 字段形状由 `RunRegistry` 与 `comfyui_runs` 那份契约决定（不在本组件重抄一遍）。
      */
     list: (filter?: { state?: string; batchId?: string; limit?: number }) => unknown[]
+    /**
+     * 取某条运行的最新一帧潜空间预览。
+     *
+     * 可选：`runs` 只在内存里缓存最新一帧，裁剪过的注册表实现可能没有它 ——
+     * 缺了就是 `/run-preview` 永远回 `found:false`，不影响其它接口。
+     */
+    preview?: (promptId: string) => { mime: string; bytes: Uint8Array; seq?: number } | undefined
   }
   /** 后台 sweep 与进度订阅的日志（不给的话降级与连续失败都留不下痕）。 */
   logger?: LoggerLike | undefined
@@ -154,6 +161,30 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           },
         }, res, req)
       },
+      // 按本机模型一键生成基础模板。写接口，但 `/workflows/*` 在 router 里走 selfManaged，
+      // 所以方法校验由这里自己做（与 `/workflows/import` 同一套路）。
+      '/workflows/bootstrap': async (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '生成模板只接受 POST。' })
+          return
+        }
+        let objectInfo: unknown = null
+        try {
+          objectInfo = await client.objectInfo(false, { timeoutMs: 3_000, skipEnsure: true })
+        } catch {
+          objectInfo = null
+        }
+        const kindsRaw = url.searchParams.get('kinds')
+        const kinds = kindsRaw === null
+          ? undefined
+          : (kindsRaw.split(',').map(item => item.trim()).filter(Boolean) as Array<'txt2img' | 'img2img' | 'inpaint'>)
+        const result = bootstrapWorkflows({
+          dir: workflowDir,
+          checkpoints: enumOf(objectInfo, 'CheckpointLoaderSimple', 'ckpt_name'),
+          ...(kinds === undefined ? {} : { kinds }),
+        })
+        sendJson(res, 200, { ok: true, ...result })
+      },
       // 同一路径两种方法：GET 列出工作流，POST 批量导出（导出由相册组件提供）。
       '/workflows': async (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
         if (req.method === 'GET' || req.method === 'HEAD') {
@@ -178,10 +209,86 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
         }
         sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '/workflows 只接受 GET（列表）或 POST（批量导出）。' })
       },
-      // 单条运行的状态查询：面板提交完只能弹一句提示，之后看不见进度/结果。
+      // 运行状态查询：支持单条 `?promptId=` 与批量 `?promptIds=a,b,c`。
       // 只读，所以独立成 new path 而不是给 `/run` 加 GET —— 后者是 POST_ONLY，
       // 改它的方法语义会牵到别处（WRITABLE 里也登记过 /run，历史遗留）。
       '/run-status': (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 GET。' })
+          return
+        }
+        const snapshotOf = (id: string): Record<string, unknown> => {
+          const record = runs.get(id)
+          if (record === undefined) {
+            // 重启后内存里的注册表就空了，但 runs.json 还在 —— 这不是错误，是"查不到"
+            return { found: false, promptId: id }
+          }
+          const preview = runs.preview?.(id)
+          return {
+            found: true,
+            promptId: id,
+            state: record.state,
+            workflowId: record.workflowId,
+            submittedAt: record.submittedAt,
+            ...(record.startedAt === undefined ? {} : { startedAt: record.startedAt }),
+            ...(record.finishedAt === undefined ? {} : { finishedAt: record.finishedAt }),
+            ...(record.queuePosition === undefined ? {} : { queuePosition: record.queuePosition }),
+            ...(record.progress === undefined ? {} : { progress: record.progress }),
+            ...(preview?.seq === undefined ? {} : { previewSeq: preview.seq }),
+            ...(record.error === undefined ? {} : { error: record.error }),
+            ...(record.artifacts === undefined ? {} : { artifacts: record.artifacts }),
+          }
+        }
+
+        const promptIdsRaw = url.searchParams.get('promptIds')
+        if (promptIdsRaw !== null) {
+          const ids = [...new Set(promptIdsRaw.split(',').map(item => item.trim()).filter(Boolean))].slice(0, 50)
+          if (ids.length === 0) {
+            sendJson(res, 400, { ok: false, error: 'bad-request', message: '要给 promptId 或 promptIds。' })
+            return
+          }
+          sendJson(res, 200, { ok: true, runs: ids.map(snapshotOf) })
+          return
+        }
+
+        const promptId = url.searchParams.get('promptId') ?? ''
+        if (promptId === '') {
+          sendJson(res, 400, { ok: false, error: 'bad-request', message: '要给 promptId。' })
+          return
+        }
+        sendJson(res, 200, { ok: true, ...snapshotOf(promptId) })
+      },
+      // 环境自检：把"点了没反应"的四种原因一次性列清。
+      // 只读 + `skipEnsure`：它不该顺手把服务拉起来（那会掩盖"服务没起"这个结论）。
+      '/doctor': async (_url: URL, res: ServerResponse) => {
+        let objectInfo: unknown = null
+        try {
+          objectInfo = await client.objectInfo(false, { timeoutMs: 2_000, skipEnsure: true })
+        } catch {
+          objectInfo = null
+        }
+        let workflowCount = 0
+        try {
+          workflowCount = fs.readdirSync(workflowDir)
+            .filter(name => name.endsWith('.json') && !name.endsWith('.meta.json') && !name.endsWith('.schema.json'))
+            .length
+        } catch {
+          workflowCount = 0
+        }
+        const report = await runDoctor({
+          baseUrl: settings.baseUrl,
+          systemStats: () => client.systemStats({ timeoutMs: 2_000, skipEnsure: true }),
+          objectInfo: async () => objectInfo,
+          workflowCount: () => workflowCount,
+          outputDir: defaultOutputDir,
+          assertWritable: dir => assertWritable(dir),
+        })
+        sendJson(res, 200, { ok: true, report })
+      },
+      // 潜空间预览帧：直接回图片字节，`<img src>` 可以直连，不用 JSON 再 base64 一层
+      // （base64 会让 40KB 的帧变成 55KB，且浏览器多一次解码）。
+      // 只保留最新一帧，运行进终态即清 —— 找不到就是 200 + found:false，不是错误。
+      '/run-preview': (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 GET。' })
           return
@@ -191,26 +298,17 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           sendJson(res, 400, { ok: false, error: 'bad-request', message: '要给 promptId。' })
           return
         }
-        const record = runs.get(promptId)
-        if (record === undefined) {
-          // 重启后内存里的注册表就空了，但 runs.json 还在 —— 这不是错误，是"查不到"
+        const frame = runs.preview?.(promptId)
+        if (frame === undefined) {
           sendJson(res, 200, { ok: true, found: false, promptId })
           return
         }
-        sendJson(res, 200, {
-          ok: true,
-          found: true,
-          promptId,
-          state: record.state,
-          workflowId: record.workflowId,
-          submittedAt: record.submittedAt,
-          ...(record.startedAt === undefined ? {} : { startedAt: record.startedAt }),
-          ...(record.finishedAt === undefined ? {} : { finishedAt: record.finishedAt }),
-          ...(record.queuePosition === undefined ? {} : { queuePosition: record.queuePosition }),
-          ...(record.progress === undefined ? {} : { progress: record.progress }),
-          ...(record.error === undefined ? {} : { error: record.error }),
-          ...(record.artifacts === undefined ? {} : { artifacts: record.artifacts }),
+        res.writeHead(200, {
+          'Content-Type': frame.mime,
+          'Content-Length': frame.bytes.byteLength,
+          'Cache-Control': 'no-store',
         })
+        res.end(Buffer.from(frame.bytes))
       },
       '/run': createRunHandler({
         client, workflowDir, settings, assertWritable, defaultOutputDir, runs,
@@ -234,6 +332,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
         }
       },
       '/service': handleServiceStatus.bind(null, supervisor),
+      '/service/start': handleServiceStart.bind(null, supervisor),
       '/service/stop': handleServiceStop.bind(null, supervisor),
       // 面板顶部控制条要的两样：显存（够不够）与活跃任务（卡住了没有）。
       // 只读；服务没起来时仍然回活跃任务，面板据此显示"离线"而不是整块消失。
