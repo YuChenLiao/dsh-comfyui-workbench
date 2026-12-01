@@ -278,7 +278,7 @@ async function runImport() {
     sheetCount: sheets.size,
   }), 'utf8')
 
-  console.log(`[atlas] 完成：${entries.length} 词条 / ${collections.length} 组合卡 / ${sheets.size} 图板，pack.json ${(json.length / 1024 / 1024).toFixed(2)} MB`)
+  console.log(`[atlas] 完成：${entries.length} 词条 / ${collections.length} 组合卡 / ${sheets.size} 图板，pack.json ${(Buffer.byteLength(json, 'utf8') / 1024 / 1024).toFixed(2)} MB`)
   runCheck()
 }
 

@@ -9,7 +9,7 @@
 # 全部字段都可省略。下面的 config 只是把默认值写出来，方便对照修改。
 # 优先级：profile 配置 > 环境变量（COMFYUI_URL / COMFYUI_BASE_URL / COMFYUI_TIMEOUT_MS）> 内置默认。
 - insert:
-    # 十二条 entry：包根 core（承载浏览器端 + 共享运行时）+ 十一个组件。
+    # 十三条 entry：包根 core（承载浏览器端 + 共享运行时）+ 十二个组件。
     # 宿主「设置 → 插件」里能看到并单独开关。
     # 配置用 YAML 锚点共享 —— 只写一次，改的时候也只改一处。
     # 包根 entry：只为让宿主装配 exports["./client"]（侧栏图标与 better-sidebar 页签）。
@@ -100,9 +100,9 @@
         indexMode: auto
         # better-sidebar 页签：auto | on | off。
         betterSidebarTab: auto
-        # 用 /ws 读精确进度。开了之后面板提交（/run、/rerun）的记录会带
-        # progress:{value,max}；订阅复用提交时的 client_id，所以要求 /ws 可达
-        # （反代/鉴权层挡住就算降级，出图不受影响）。工具提交的没有进度。
+        # 用 /ws 读精确进度与潜空间预览帧（默认开启）。面板与工具提交（comfyui_run / batch / rerun、
+        # /run、/rerun）共用按 clientId 复用的 /ws 连接，进度记为 progress:{value,max}、
+        # 预览帧仅内存缓存零落盘；反代/鉴权层挡住时静默降级，出图不受影响。
         # 这里只是**默认值** —— 「工作流管理」面板上可以直接开关，不用改这个文件也不用重启。
         # 也可用环境变量 COMFYUI_PROGRESS_WS=1 打开。
         progressStream: true

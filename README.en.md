@@ -12,12 +12,12 @@ There are five top-level user-facing panels — **Assets, Workflows, Materials (
 
 ## Contents
 
-- **Getting started**: [Eleven components](#eleven-components) · [Install](#install) · [Configuration](#configuration) · [Model tools](#model-tools)
+- **Getting started**: [Twelve components](#twelve-components) · [Install](#install) · [Configuration](#configuration) · [Model tools](#model-tools)
 - **Features & panels**: [Danbooru tag library](#danbooru-tag-library) · [Assets and media browsing](#assets-and-media-browsing) · [Hiding NSFW](#hiding-nsfw) · [Workflow admin panel](#workflow-admin-panel) · [Tag library panel](#tag-library-panel) · [Character library](#character-library) · [Pose library](#pose-library) · [Costume library](#costume-library) · [Terminal panel](#terminal-panel) · [Artifacts and notifications](#artifacts-and-notifications)
 - **Architecture & dev**: [Architecture & design](#architecture--design) · [Layout](#layout) · [Development](#development) · [Compatibility](#compatibility) · [Docs](#docs)
 - **More**: [Data sources and credits](#data-sources-and-credits) · [Star History](#star-history) · [License](#license)
 
-## Eleven components
+## Twelve components
 
 Each is mounted in the profile's `cordis.patch.yml` as its own loader entry — visible in the host's Settings → Plugins, and individually toggleable.
 
@@ -51,7 +51,7 @@ dsh plugin --profile desktop add github:YuChenLiao/dsh-comfyui-workbench
 dsh plugin --profile desktop add link:D:/dsh/dsh-comfyui-workbench
 ```
 
-Restart DSH afterwards. Twelve entries get inserted into `cordis.patch.yml` (the root `core` plus eleven components); their config is shared through a YAML anchor so you write it once:
+Restart DSH afterwards. Thirteen entries get inserted into `cordis.patch.yml` (the root `core` plus twelve components); their config is shared through a YAML anchor so you write it once:
 
 ```yaml
 - insert:
@@ -76,12 +76,14 @@ Restart DSH afterwards. Twelve entries get inserted into `cordis.patch.yml` (the
 | `workflowsDir` | Workflow repository, default `~/.dsh-comfyui-workbench/workflows` |
 | `autoStart` | Whether to launch ComfyUI when a local installation is detected. **Submitting a run, listing workflows and inspecting a workflow all trigger it** (waits until `/system_stats` responds, capped by `readyTimeoutMs`), so there is no need to start it by hand. Only processes we started are ever stopped |
 | `idleShutdownMs` | How long an **idle** instance we started is kept. **Defaults to `0` (never reclaimed)** — `/queue` only shows the prompt queue, not model downloads, so reclaiming tends to interrupt you mid-download; set `300000` if you want the memory back. When enabled it asks `/queue` first and **anything running or queued postpones it**; external instances are never stopped |
-| `disabledComponents` | Components to turn off, e.g. `['panel.gallery']`. An empty array means all are on. Available: `panel.gallery` / `panel.workflow` / `panel.tags` / `panel.characters` / `panel.poses` / `panel.costumes` / `panel.terminal` / `tool.generate` / `tool.workflow-edit` / `tool.danbooru` / `tool.sync-wait` (the last one hides the `wait` argument, so generation always runs async) |
+| `disabledComponents` | Components to turn off, e.g. `['panel.gallery']`. An empty array means all are on. Available: `panel.gallery` / `panel.workflow` / `panel.materials` / `panel.atlas` / `panel.personal` / `panel.tags` / `panel.characters` / `panel.poses` / `panel.costumes` / `panel.terminal` / `tool.generate` / `tool.workflow-edit` / `tool.danbooru` / `tool.sync-wait` (the last one hides the `wait` argument, so generation always runs async) |
 | `timeoutMs` | Per-request HTTP timeout. **Not** the wait ceiling — that is `runWaitMaxMs` |
 | `pollIntervalMs` | Status polling interval while a run is in flight |
 | `runWait` | Whether tool runs wait by default: `async` (default — hands control back to the conversation, the plugin pushes a message when the image lands) or `sync` (waits for artifacts on disk and indexes them). Toggle it in the Workflow Admin panel; takes effect on the next submission. An explicit `wait` argument still wins. Note **config beats environment variables**: once this key is written in the patch, `COMFYUI_RUN_WAIT` has no effect |
 | `runWaitMaxMs` | Ceiling for the synchronous wait, default `1800000` (30 min), clamped to `[1s, 30min]`. **Not the same thing as `timeoutMs`** — that is the per-request HTTP timeout (default 2 min), and using it as the wait ceiling turns "sync" into "wait 2 minutes then return pending", while real generations regularly exceed 2 minutes |
-| `progressStream` | Read exact progress over `/ws` (default `false` in `settings.json`, `true` in `cordis.patch.yml`). Toggleable directly in the Workflow Admin panel without editing this file or restarting (`COMFYUI_PROGRESS_WS=1` also enables it). Only applies to panel runs (`/run`, `/rerun`), not tool runs |
+| `progressStream` | Read exact progress and latent preview frames over `/ws` (default `true`). Toggleable directly in Workflow Admin → Run settings without editing this file or restarting (`COMFYUI_PROGRESS_WS=0` disables it). Shared across both panel and tool runs (`comfyui_run` / `comfyui_run_batch` / `comfyui_rerun`, `/run`, `/rerun`); previews stay in memory only (never written to disk) |
+| `atlasOrigin` | WebP image host root for the Female Appearance Atlas (`https` required), default `https://gladosai.github.io/female-appearance-atlas` |
+| `personalMaterialsDir` | Local directory for Personal Material Library, default `~/.dsh-comfyui-workbench/personal-materials` |
 | `roots` | Extra directories to include in the asset library (the current workspace, `dsh-comfyui-image`'s `outputDir` and the output dir are already included) |
 | `assetRoots` | Extra **writable** roots. `assertWritable` takes the union of all authorized roots (`roots` / workspaces / cwd / output dir / uploads / `assetRoots`) and rejects writes that land outside it |
 
@@ -94,14 +96,15 @@ Restart DSH afterwards. Twelve entries get inserted into `cordis.patch.yml` (the
 | `comfyui_workflow_edit` | Edits title / description / tags and single-node parameters. Changes apply to the next run only by default; writing back to the template requires `persist` + `expectHash`. Parameters bound to a variable cannot be edited here (`param_bound`) — pass the variable through `comfyui_run`'s `vars` instead |
 | `comfyui_node_search` | Searches installed nodes by class name / display name / alias / category / input-output type / package, with four ranking tiers. Returns a one-line summary by default; `detail` adds inputs and outputs |
 | `comfyui_rerun` | Runs again with the parameters an existing artifact used (or makes variants). Parameters come from the sidecar next to the artifact, so there is no need to copy seed / prompt by hand |
-| `comfyui_runs` | Checks run state: running (`state: running`), queued (with `queuePosition`), recently finished or failed. Progress lands in the record only and **never enters the conversation**, so it will not interrupt the current turn. `progress` appears only with `progressStream` on, and **only for runs submitted from the panel via `/run` or `/rerun`** (not tool submissions) — a missing field is not an anomaly; with it on, the percentage resets per sampling node and can jump backwards |
+| `comfyui_runs` | Checks run state: running (`state: running`), queued (with `queuePosition`), recently finished or failed. Progress lands in the record only and **never enters the conversation**, so it will not interrupt the current turn. With `progressStream` on (default), both panel and tool runs record live `progress` and in-memory latent preview sequence `previewSeq`; percentage resets per sampling node and can jump backwards |
 | `comfyui_run_batch` | Submits several runs at once (one workflow with different parameters, different workflows, or a `grid` parameter matrix expanded Cartesian-style). Reports per item — **one failure does not affect the others**; follows `runWait` (built-in async, i.e. all asynchronous) |
 | `danbooru_lookup` | Turns names into Danbooru tags, **two paths in one tool**: give `query` for a single name (local library, falls back online when not found), give `queries` for a batch (up to 50, **local only, no network** — 50 online lookups would be slow and rate-limited; fill the gaps with `query`). `kind` narrows character / artist / copyright / general. `长发` → `long_hair`, `东方Project` → `touhou` |
 | `danbooru_sync` | Pulls character / artist tags (including Chinese names) into the local library. Thousands of requests — call it only when the user asks |
 | `comfyui_pose` | Two paths in one tool — give `query` to **search** the reference library (288 poses / 1,439 angles; by Chinese name, code or category; returns the `id` and angle count, no images; `onlySafe` narrows it to the 98 regular poses), give `id` to **fetch** that angle's sketch (or the pose's front view) into the local uploads directory — the returned path is ready as a workflow image input (ControlNet / img2img) |
 | `comfyui_costume` | Two paths in one tool, and **two style sets** (`source: "real"` default 1,407 photo-style, `source: "anime"` 1,320 anime-style) — give `query` to **search** the costume library (by Chinese description, tag, English keyword or code; returns the `id` plus **`keywords`** that can go straight into a prompt), give `id` to **fetch** that outfit's image into the local uploads directory for use as a costume reference |
 | `comfyui_character` | Two paths in one tool — give `query` to **search** the character library (20 AI-girl reference sheets by name / brand / description; returns `id`, subtitle, brand and available views), give `id` + `view` (`turnaround` / `expression` / `outfit` / `props` / `sheet`) to **fetch** into uploads as a reference image. CC BY-NC-SA 4.0, non-commercial reference only |
-| `comfyui_compose` | Assembles materials into **one call you can hand straight to `comfyui_run`**: supports character sheets (`characterId` / `characterView`), costumes, poses, inpainting base/mask (`baseImage` / `maskImage`), tags and free-form description — picks a workflow, materializes the images into uploads, fills `vars` by slot semantics, builds the prompt. It never generates anything itself — `assumptions` spells out every inference, override them with `extraVars` |
+| `comfyui_material` | Unified materials tool covering the **Female Appearance Atlas** (`atlas`, 7,539 entries / 219 categories + 246 curated collections), **Personal Material Library** (`personal`), and cross-pack search (`pack: "all"`). Pass `query` / `role` / `category` or `collections: true` to search, or pass `ref` (e.g. `atlas:XG002`, `personal:p_xxx`) to retrieve full descriptions, prompts and materialize reference images |
+| `comfyui_compose` | Assembles materials into **one call you can hand straight to `comfyui_run`**: supports generic `materials[]` (from `comfyui_material` `ref`, including `style` slots and prompt-only cards), character sheets (`characterId` / `characterView`), costumes, poses, inpainting base/mask (`baseImage` / `maskImage`), tags and free-form description — picks a workflow, materializes the images into uploads, fills `vars` by slot semantics, builds the prompt. It never generates anything itself — `assumptions` spells out every inference, override them with `extraVars` |
 
 A workflow's "available" flag lives in `<id>.meta.json` under `enabled` (default `true`); the panel and `comfyui_workflow_edit` write the same file, and `presets` (saved parameter sets) live in the same `.meta.json`.
 
@@ -297,7 +300,7 @@ Disabling it affects only this panel (`panel.terminal`); everything else keeps w
 
 ## Architecture & design
 
-The plugin consists of **1 package-root `core` entry + 11 toggleable subpath entries**. Each entry is bundled independently by esbuild, so module-level globals are not shared across bundles; shared runtime state, HTTP routes and material registries all converge on a shared `Runtime` anchored to `ctx.root`.
+The plugin consists of **1 package-root `core` entry + 12 toggleable subpath entries**. Each entry is bundled independently by esbuild, so module-level globals are not shared across bundles; shared runtime state, HTTP routes and material registries all converge on a shared `Runtime` anchored to `ctx.root`.
 
 ### Assembly & runtime topology
 
@@ -305,7 +308,7 @@ The plugin consists of **1 package-root `core` entry + 11 toggleable subpath ent
 flowchart LR
     subgraph Host["DSH Host"]
         HostWeb["Web host slots & services\n(slots / betterSidebar / layout / locale)"]
-        Loader["Cordis Loader\n(12 entries / webServer / tools)"]
+        Loader["Cordis Loader\n(13 entries / webServer / tools)"]
         Agent["Conversation Agent"]
     end
 
@@ -315,7 +318,7 @@ flowchart LR
     end
 
     subgraph WebUI["Browser Workbench"]
-        UI["Workbench.tsx\n(7-tab UI shell)"]
+        UI["Workbench.tsx\n(5-tab UI shell)"]
     end
 
     subgraph Core["core entry (src/index.ts)"]
@@ -324,10 +327,10 @@ flowchart LR
         RT["Shared Runtime\n(anchored on ctx.root)"]
     end
 
-    subgraph Entries["11 component entries"]
+    subgraph Entries["12 component entries"]
         P_Main["Panels: gallery / workflow / terminal\n(mount routes)"]
-        P_Mat["Material panels + tools:\ncharacters / poses / costumes / tags\n(register rt.materials & routes)"]
-        T_Gen["Tools: generate + edit\n(read rt.materials & rt.runs)"]
+        P_Mat["Material panels + tools:\nmaterials / characters / poses / costumes / tags\n(register rt.materialRegistry / rt.materials & routes)"]
+        T_Gen["Tools: generate + edit\n(read rt.materialRegistry & rt.runs)"]
         T_Flag["Switch: sync-wait\n(read by generate via disabledComponents)"]
         T_Dan["Tools: danbooru\n(standalone, no Runtime)"]
     end
@@ -404,7 +407,7 @@ flowchart BT
     end
 
     subgraph Comp["Components & Entries (no cross-component imports; server never imports client)"]
-        Entry["src/index.ts & src/entries/*\n(12 Cordis entries)"]
+        Entry["src/index.ts & src/entries/*\n(13 Cordis entries)"]
         Server["components/*/server & tools"]
         ClientPanel["components/*/client"]
     end
@@ -441,23 +444,24 @@ src/client/styles.css              shell styles (each panel keeps its own .css n
 src/components/panel-gallery/      assets: server/(routes/scan/index/thumbs) + client/
 src/components/panel-workflow/     workflow admin: server/(routes/run/import/config) + client/
 src/components/panel-tags/         tag library: server/(index/search/sync job) + client/
-src/components/panel-characters/   character library: server/(catalog/routes/tools) + client/
-src/components/panel-poses/        pose library: server/(catalog/image proxy/tools) + client/
-src/components/panel-costumes/     costume library: server/(catalog/routes/tools) + client/
+src/components/panel-materials/    unified materials hub: server/(atlas/personal/routes/tools) + client/
+src/components/panel-characters/   character library: server/(catalog/adapter/routes/tools)
+src/components/panel-poses/        pose library: server/(catalog/adapter/image proxy/tools)
+src/components/panel-costumes/     costume library: server/(catalog/adapter/routes/tools)
 src/components/panel-terminal/     terminal: server/(log tail) + client/
 src/components/tool-generate/      generation tools
 src/components/tool-workflow-edit/ workflow editing tool
 src/components/tool-danbooru/      Danbooru tag lookup tools
-src/shared/                        shared logic: host(with DSH server adapter) / comfy / workflow / run / tools / http / authz / media
+src/shared/                        shared logic: host(with DSH server adapter) / materials / comfy / workflow / run / tools / http / authz / media
 src/http/                          HTTP prefix and dispatch (router)
 src/client/                        UI shell: tabs, api, i18n, icons
 src/client/host/                   DSH Web host adapter: slots / runtime / types
 src/index.ts                       package-root entry (browser bundle + shared runtime init)
-src/entries/                       eleven component entries (core is src/index.ts)
+src/entries/                       twelve component entries (core is src/index.ts)
 src/runtime.ts                     cross-entry shared runtime (anchored on ctx.root)
 ```
 
-The first step of `npm test` (`node tests/arch.mjs`) enforces four boundaries: `shared` is one-directional internally (host at the bottom), a component's `server` never imports its `client`, shell modules never import a specific component, and raw DSH host APIs are isolated to `shared/host` and `client/host`. `tests/arch-write-routes.mjs` right after it walks the router's three tables and demands a real-dispatch + `fetch` case for every write endpoint — unit tests that call a component handler directly have repeatedly passed while the real assembly returned 405. `KNOWN_UNTESTED` is now empty: coverage is **19/19**.
+The first step of `npm test` (`node tests/arch.mjs`) enforces four boundaries: `shared` is one-directional internally (host at the bottom), a component's `server` never imports its `client`, shell modules never import a specific component, and raw DSH host APIs are isolated to `shared/host` and `client/host`. `tests/arch-write-routes.mjs` right after it walks the router's three tables and demands a real-dispatch + `fetch` case for every write endpoint — unit tests that call a component handler directly have repeatedly passed while the real assembly returned 405. `KNOWN_UNTESTED` is now empty: coverage is **21/21**.
 
 ## Development
 
@@ -551,6 +555,16 @@ redistribution of the image data** (mirrors and bulk prefetching included). So t
 metadata; images are proxied once on demand and cached locally, never prefetched, never mirrored.
 Entries 12–14 are marked `unknown` upstream; that is preserved verbatim rather than guessed.
 See [data/characters/NOTICE.md](data/characters/NOTICE.md).
+
+### Female Appearance Atlas: 女性之美 / Female Appearance Atlas
+
+| | |
+|---|---|
+| 7,539 illustrated entries (9 domains / 219 categories), 246 curated character collections, and 781 WebP sprite sheets | **女性之美 / Female Appearance Atlas & contributors** ([GladosAI/female-appearance-atlas](https://github.com/GladosAI/female-appearance-atlas)), online atlas at <https://gladosai.github.io/female-appearance-atlas/> |
+| Metadata bundle in this repo | Converted at build time via `scripts/import-atlas.mjs` into `data/atlas/pack.json` — no image bytes are shipped in this repository |
+
+Licensing: upstream source code is **MIT**; entry names, Chinese descriptions, design tips, taxonomies, curated collections, and AI illustrations are licensed under **[CC BY-NC 4.0 (Attribution-NonCommercial 4.0 International)](https://creativecommons.org/licenses/by-nc/4.0/)** — non-commercial use only, with proper attribution and license link; 6 Metropolitan Museum of Art photographs retain their **Met Open Access / CC0-1.0** third-party exception. This plugin ships metadata and crop coordinates only; sprite sheets are proxied on demand from GitHub Pages and cached locally.
+See [data/atlas/NOTICE.md](data/atlas/NOTICE.md).
 
 ### Design reference
 

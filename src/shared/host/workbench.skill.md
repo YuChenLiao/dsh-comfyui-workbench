@@ -37,11 +37,11 @@
 
 ## 统一素材中心与分库工具的用法
 
-- **统一素材工具（`comfyui_material`）**：**覆盖「外观图鉴（`atlas`，7389 配图词条 + 246 系统角色组合卡）」与「个人素材库（`personal`，用户自建 OC / 画风配方 / 相册收藏）」**，并可 `pack: "all"` 跨所有视觉素材库联合搜索。
-  - 给 `query` / `role` / `category` / `subcategory` 是搜索，返回带 `ref`（如 `atlas:XG002`、`personal:p_xxx`）；给 `collections: true` 检索 246 套系统角色组合卡及个人组合卡；
-  - 给 `ref`（及可选 `slot`）是取完整中英文简介、设计要点、正负向提示词并落盘参考图；
-  - **外观图鉴 9 大领域**：头发与发型 / 脸部与表情 / 身体与动作 / 服装单件与日常穿搭 / 职业、主题与历史服装 / 配饰与随身物品 / 幻想形态与Cosplay / 材质、纹样与配色 / 画风与视觉表现（含漫画画风、镜头景别、构图分镜）。图鉴原图为拼图板：若本机检测到 sharp 或 ComfyUI 的 Python+Pillow 会自动裁出干净单格 PNG；无裁剪器时会诚实返回 `cropped: false`，此时请优先使用返回的英文 `prompt`，不要把整张拼图板直接喂进图槽。
-  - 图鉴内容采用 **CC BY-NC 4.0（仅非商业使用）**，6 张 Met 照片为 CC0。
+- **统一素材工具（`comfyui_material`）**：**覆盖「外观图鉴（`atlas`，7539 配图词条 / 219 类别 + 246 系统角色组合卡）」与「个人素材库（`personal`，用户自建 OC / 画风配方 / 相册收藏 / 个人组合卡）」**，并可 `pack: "all"` 跨所有视觉素材库联合搜索。
+  - 给 `query` / `role` / `category` / `subcategory` 是搜索，返回带 `ref`（如 `atlas:XG002`、`personal:p_xxx`）；跨库搜索（`pack: "all"`）按相关度（精确 id/中英文名 > 标题 > 标签/提示词 > 长简介）与多库轮换排序，并返回各库命中计数 `countsByPack`；给 `collections: true` 检索 246 套系统角色组合卡及个人组合卡；
+  - 给 `ref`（及可选 `slot`）是取完整中英文简介、设计要点、正负向提示词并落盘参考图；纯提示词卡（0 张图）不落盘，直接返回正负向提示词；
+  - **外观图鉴 9 大领域 / 219 类别**：头发与发型 / 脸部与表情 / 身体与动作 / 服装单件与日常穿搭 / 职业、主题与历史服装 / 配饰与随身物品 / 幻想形态与Cosplay / 材质、纹样与配色 / 画风与视觉表现（含漫画画风、镜头景别、构图分镜）。图鉴 `adult` 标记仅覆盖贴身/泳装/情趣/湿身 6 类（182 条），常规姿势与日常服均不受 `onlySafe` 过滤。图鉴原图为拼图板：若本机检测到 sharp 或 ComfyUI 的 Python+Pillow 会自动裁出干净单格 PNG；无裁剪器时会诚实返回 `cropped: false`，此时请优先使用返回的英文 `prompt`，不要把整张拼图板直接喂进图槽。
+  - 图鉴内容采用 **CC BY-NC 4.0（仅非商业使用）**，6 张 Met 照片为 CC0；署名归属「女性之美 / 女性角色外观图鉴及对应贡献者」。
 - **标签库**（99372 条）：`danbooru_lookup` 把中文想法转成 tag。语义分类只覆盖 `general` 那 30693 条的 26.9%（不是 99372 的），查不到时先去掉 `category` 再试。
 - **姿势库**（288 组 / 1439 角度）：`comfyui_pose` 给 `query` 找人，给 `id` 就把线稿落进 uploads → 当 ControlNet / 图生图的输入图。
 - **衣装库**（两个画风版本）：`comfyui_costume` 给 `query` 搜，结果带 `keywords`（英文串，可直接拼进提示词）；给 `id` 就取图当参考。
@@ -139,20 +139,18 @@ GET /comfyui-workbench/api/run-preview?promptId=<id>       # 最新一帧图片�
 
 ## 交付物怎么出现在对话里
 
-`comfyui_run` 等到产物后会把它登记为本轮交付物（`deliverables/presented`），与内置 `present` 同一个事件、
-同一套渲染。两条边界要记住：
+`comfyui_run` / `comfyui_rerun` / `comfyui_run_batch` 收集到产物后会尝试登记为本轮交付物（`deliverables/presented`），与内置 `present` 同一个事件、同一套渲染。两条边界要记住：
 
-- **异步出图不写交付物**：默认 `runWait: async` 时工具立刻返回 `pending`，那一轮对话随即结束；
-  几分钟后 watcher 收图时回合已关闭，写进去没人渲染，所以只走 `followup` 通知 + 出图卡片。
-- 想让它进"本轮交付物"，就用同步等待（`wait: true` 或配置 `runWait: sync`）。
+- **只在当前回合仍开放时写入**（`openTurnStartSeq !== null`）：默认 `runWait: async` 下通常工具立刻返回 `pending`、回合随即结束，几分钟后后台收图时回合已关闭，此时不再写交付物，改为走 `followup` 通知 + 对话流里的出图卡片。
+- 想稳定让产物出现在"本轮交付物"里，使用同步等待（`wait: true` 或配置 `runWait: sync`）。
 
 ## 升级后先体检（与新装排障）
 
 ComfyUI 更新或装了新节点包之后，`comfyui_workflow { audit: true }` 一次回答"现在还能跑哪几个"：
-缺节点的模板**必然跑不起来**（那套模板就没用了），缺模型的**能提交但会跑偏或报错**（返回里给替代模型建议）。
+缺节点的模板**必然跑不起来**（那套模板就没用了），缺模型的**能提交但会跑偏或报错**（返回里给替代模型建议）；在「工作流管理」面板中，缺节点（`dead`）与缺模型（`degraded`）都会点亮对应底模分组头的告警红点。
 
 它依赖 ComfyUI 的节点清单，拿不到时会明说"无法体检"而**不会假装全部健康** —— 看到那句就是服务没连上。
-新装环境遇到服务不通、无模型、产物目录不可写或工作流库为空时，可引导用户在「工作流管理」面板点顶部「环境自检」（`GET /doctor`）定位原因，并在空库态点「一键生成基础模板」（`POST /workflows/bootstrap`）按本机底模直接生成文生图 / 图生图 / 局部重绘模板（已有同名模板一律跳过不覆盖）。
+新装环境遇到服务不通、无模型、产物目录不可写或工作流库为空时，可引导用户在「工作流管理」面板直接点顶部「启动 ComfyUI」或「环境自检」（`GET /doctor`）定位原因（也可从对话输入栏左下角状态点直接拉起服务，即使关闭了终端面板也能用），并在空库态点「一键生成基础模板」（`POST /workflows/bootstrap`）按本机底模直接生成文生图 / 图生图 / 局部重绘模板（已有同名模板一律跳过不覆盖）。
 
 ## 什么时候用哪个
 
@@ -160,6 +158,7 @@ ComfyUI 更新或装了新节点包之后，`comfyui_workflow { audit: true }` �
 - 查本机装了哪些底模 / LoRA / 触发词 → `comfyui_workflow { models: true }`（或传 `'lora'` 等类别）
 - 知道模板、要改参数或套预设 → `comfyui_workflow` 加 `workflowId` 查完，调 `comfyui_run { workflow, preset?, vars, tags? }`
 - 已有产物、想再来一张或做变体 → `comfyui_rerun`
-- 要角色/衣装/姿势参考或涂蒙版局部重绘 → `comfyui_compose` 组装后交给 `comfyui_run`
+- 查外观图鉴（发型/表情/服饰/画风/镜头构图/246 套角色组合卡）、个人素材库（OC / 提示词卡 / 相册收藏）或跨库搜素材 → `comfyui_material`
+- 要角色/衣装/姿势/图鉴/个人素材参考或涂蒙版局部重绘 → `comfyui_compose` 组装后交给 `comfyui_run`
 - 要批量或参数网格扫参 → `comfyui_run_batch`（传 `runs` 或 `grid`，只投一条汇总通知，并按工作流分组提交，避免反复重载底模）
 - 跑失败了 → 看返回的 `failureKind`，五类各有对应改法；节点是否存在用 `comfyui_node_search` 查

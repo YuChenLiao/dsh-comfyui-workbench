@@ -2,7 +2,7 @@
  * 统一素材模型工具：`comfyui_material`。
  *
  * 与既有 `comfyui_pose` / `comfyui_costume` / `comfyui_character` 共存：
- * - 覆盖新接入的「外观图鉴（atlas，7,389 词条 + 246 组合卡）」、「个人素材库（personal）」
+ * - 覆盖新接入的「外观图鉴（atlas，7,539 词条 + 246 组合卡）」、「个人素材库（personal）」
  *   以及跨所有已注册素材库的统一检索/取用；
  * - **给 `query` / 筛选条件是搜索，给 `ref`（如 `atlas:XG002`、`personal:oc_01`）是取用落盘**。
  */
@@ -196,7 +196,7 @@ export function materialTool(deps: MaterialToolDeps): ToolSpec {
   return {
     name: 'comfyui_material',
     description:
-      '统一素材中心工具：覆盖「外观图鉴（atlas，7389 配图词条 + 246 系统角色组合卡，含发型/表情/画风/镜头构图/服饰/配饰/材质）」、'
+      '统一素材中心工具：覆盖「外观图鉴（atlas，7539 配图词条 + 246 系统角色组合卡，含发型/表情/画风/镜头构图/服饰/配饰/材质）」、'
       + '「个人素材库（personal，用户自存的 OC 设定、画风配方、提示词卡与相册收藏）」以及跨库联合搜索（也包含姿势/衣装/角色库）。'
       + '**给 `query` / 筛选是搜索**；**给 `ref`（如 `atlas:XG002`、`personal:p_xxx`）是取完整描述、提示词并落盘参考图**。'
       + '设 `collections: true` 可检索 246 套系统角色组合卡及个人组合卡。',
