@@ -9,13 +9,14 @@ const SHARED_ALLOWED = {
   'shared/host': [],
   'shared/search': [],
   'shared/materials': ['shared/host', 'shared/search'],
-  'shared/tools': ['shared/host', 'shared/comfy', 'shared/workflow', 'shared/materials'],
+  'shared/tools': ['shared/host', 'shared/comfy', 'shared/workflow', 'shared/materials', 'shared/driver'],
   'shared/http': [],
   'shared/authz': ['shared/host'],
   'shared/workflow': ['shared/host'],
   'shared/comfy': ['shared/host', 'shared/workflow'],
   'shared/media': [],
   'shared/run': ['shared/host', 'shared/comfy', 'shared/workflow', 'shared/media'],
+  'shared/driver': ['shared/host', 'shared/comfy', 'shared/workflow', 'shared/run', 'shared/materials', 'shared/authz', 'shared/media'],
 }
 
 /** 外壳里唯一允许组装组件的文件。 */

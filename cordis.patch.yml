@@ -135,6 +135,12 @@
         personalMaterialsDir: null
         # 额外挂载的本地自定义素材包目录（符合 cwb-material-pack/v1，内含 pack.json，或包含多个子包目录）。
         customMaterialPackDirs: []
+        # 驱动运行模式：local（默认本机模式）| remote（连接独立后端 comfyui-workbench-server）。
+        mode: local
+        # remote 模式后端连接配置。
+        remote:
+          endpoint: ''
+          apiKey: ''
     - id: comfyui-workbench:gallery
       name: dsh-comfyui-workbench/gallery
       config: *cwf

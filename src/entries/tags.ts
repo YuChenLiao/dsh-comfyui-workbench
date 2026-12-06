@@ -80,6 +80,22 @@ function applyInner(ctx: HostContext, config: unknown): void {
   const job = sharedJob(dataDir, () => index.invalidate())
   const routes = createTagsRoutes(index, job)
 
-  mountHostRoutes(ctx, 'tags: routes', () => mountRoutes(ctx, 'panel.tags', { exact: routes.exact }))
+  mountHostRoutes(ctx, 'tags: routes', () => {
+    rt.driverDelegates.tags = {
+      search: query => index.search({
+        ...(query.query === undefined ? {} : { query: query.query }),
+        ...(query.kind === undefined ? {} : { kind: query.kind }),
+        ...(query.category === undefined ? {} : { category: query.category }),
+        ...(query.limit === undefined ? {} : { limit: query.limit }),
+        ...(query.offset === undefined ? {} : { offset: query.offset }),
+      }) as unknown as Record<string, unknown>,
+      stats: () => index.stats() as unknown as Record<string, unknown>,
+    }
+    const unmount = mountRoutes(ctx, 'panel.tags', { exact: routes.exact })
+    return () => {
+      rt.driverDelegates.tags = undefined
+      unmount()
+    }
+  })
   rt.info('[comfyui-workbench] 标签库面板已上线')
 }

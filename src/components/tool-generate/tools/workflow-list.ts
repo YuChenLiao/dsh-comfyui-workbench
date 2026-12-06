@@ -46,16 +46,21 @@ export function toModelItem(surface: WorkflowIOSurface, presetNames: readonly st
 export async function listWorkflows(deps: ToolDeps, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   const query = asString(args.q).trim().toLowerCase()
   const wantInput = asString(args.inputs).trim().toLowerCase()
-  const { entries, broken } = listEntries(deps.workflowsDir)
+  const explicitRefresh = args.refresh === true
+  const listed = deps.driver !== undefined
+    ? await deps.driver.workflows.list({ refresh: explicitRefresh })
+    : undefined
+  const { entries, broken } = listed ?? listEntries(deps.workflowsDir)
 
   // 本机有哪些模型：拿不到 object_info（ComfyUI 离线）就跳过这项检查，
   // 而不是把"没联网"报成"缺模型"。
-  const explicitRefresh = args.refresh === true
-  let available: Set<string> | null = null
-  try {
-    available = availableModels(await deps.client.objectInfo(explicitRefresh))
-  } catch {
-    available = null
+  let available: Set<string> | null = listed !== undefined ? listed.available : null
+  if (listed === undefined) {
+    try {
+      available = availableModels(await deps.client.objectInfo(explicitRefresh))
+    } catch {
+      available = null
+    }
   }
 
   // 被停用的工作流默认不出现在清单里：它们不该被模型挑中。
@@ -63,14 +68,20 @@ export async function listWorkflows(deps: ToolDeps, args: Record<string, unknown
   const hidden = showDisabled ? 0 : entries.filter(entry => !entry.surface.enabled).length
   const visible = showDisabled ? entries : entries.filter(entry => entry.surface.enabled)
 
+  const cached = deps.driver !== undefined
+    ? deps.driver.nodes.lastInfoWasCached()
+    : deps.client.lastInfoWasCached !== false
   if (
     available !== null
     && !explicitRefresh
-    && deps.client.lastInfoWasCached !== false
+    && cached
     && visible.some(entry => missingModels(entry.surface.models, available as Set<string>).length > 0)
   ) {
     try {
-      available = availableModels(await deps.client.objectInfo(true))
+      const refreshed = deps.driver !== undefined
+        ? await deps.driver.nodes.objectInfo(true)
+        : await deps.client.objectInfo(true)
+      available = availableModels(refreshed)
     } catch {
       // 刷新失败沿用初版结果
     }

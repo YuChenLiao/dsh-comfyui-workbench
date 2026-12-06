@@ -23,12 +23,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 
 import { sendJson } from '../../../shared/http/respond.js'
+import type { DriverPersonalMaterialsOps, WorkbenchDriver } from '../../../shared/driver/types.js'
 import { mediaTypeOf } from '../../../shared/materials/image-cache.js'
 import { isMaterialRole, parseRef } from '../../../shared/materials/types.js'
-import type { MaterialRegistry } from '../../../shared/materials/types.js'
+import type { MaterialRegistry, MaterialRole } from '../../../shared/materials/types.js'
 import type { PersonalImageInput, PersonalMaterialsStore } from './personal-store.js'
 
 export interface MaterialsRoutesDeps {
+  driver?: WorkbenchDriver | undefined
   registry: MaterialRegistry
   personal?: PersonalMaterialsStore | undefined
   uploadsDir: () => string
@@ -95,14 +97,16 @@ function strArray(raw: unknown): string[] | undefined {
 }
 
 export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoutes {
-  const { registry, personal, uploadsDir } = deps
+  const { driver, registry, personal, uploadsDir } = deps
+  const materials = driver?.materials
 
-  const requirePersonal = (res: ServerResponse): PersonalMaterialsStore | undefined => {
-    if (personal === undefined) {
+  const requirePersonal = (res: ServerResponse): DriverPersonalMaterialsOps | PersonalMaterialsStore | undefined => {
+    const store = materials?.personal() ?? personal
+    if (store === undefined) {
       sendJson(res, 404, { ok: false, error: 'personal-disabled', message: '个人素材库未启用。' })
       return undefined
     }
-    return personal
+    return store
   }
 
   return {
@@ -113,7 +117,7 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
           return
         }
         try {
-          sendJson(res, 200, { ok: true, packs: registry.listPacks() })
+          sendJson(res, 200, { ok: true, packs: materials !== undefined ? materials.listPacks() : registry.listPacks() })
         } catch (error) {
           sendJson(res, 500, { ok: false, error: 'packs-failed', message: error instanceof Error ? error.message : String(error) })
         }
@@ -131,16 +135,17 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
           return
         }
         try {
-          const result = registry.search({
+          const opts = {
             pack: (p.get('pack') ?? 'all').trim() || 'all',
             query: p.get('q') ?? '',
-            role: roleRaw === '' ? '' : roleRaw,
+            role: roleRaw === '' ? ('' as const) : (roleRaw as MaterialRole),
             category: p.get('category') ?? '',
             subcategory: p.get('subcategory') ?? '',
             onlySafe: p.get('safe') === '1' || p.get('safe') === 'true',
             limit: Number(p.get('limit') ?? '') || undefined,
             offset: Number(p.get('offset') ?? '') || undefined,
-          })
+          }
+          const result = materials !== undefined ? materials.search(opts) : registry.search(opts)
           sendJson(res, 200, { ok: true, ...result })
         } catch (error) {
           sendJson(res, 500, { ok: false, error: 'search-failed', message: error instanceof Error ? error.message : String(error) })
@@ -153,7 +158,7 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
           return
         }
         const ref = (url.searchParams.get('ref') ?? '').trim()
-        const entry = registry.getEntry(ref)
+        const entry = materials !== undefined ? materials.getEntry(ref) : registry.getEntry(ref)
         if (entry === undefined) {
           sendJson(res, 404, { ok: false, error: 'not-found', message: `找不到素材：${ref}` })
           return
@@ -168,12 +173,13 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
         }
         const p = url.searchParams
         try {
-          const out = registry.listCollections({
+          const opts = {
             pack: (p.get('pack') ?? 'all').trim() || 'all',
             query: p.get('q') ?? '',
             limit: Number(p.get('limit') ?? '') || undefined,
             offset: Number(p.get('offset') ?? '') || undefined,
-          })
+          }
+          const out = materials !== undefined ? materials.listCollections(opts) : registry.listCollections(opts)
           sendJson(res, 200, { ok: true, ...out })
         } catch (error) {
           sendJson(res, 500, { ok: false, error: 'collections-failed', message: error instanceof Error ? error.message : String(error) })
@@ -221,12 +227,15 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
         const ref = (p.get('ref') ?? '').trim()
         const slot = (p.get('slot') ?? '').trim()
         const size = p.get('size') === 'full' ? 'full' : 'thumb'
-        if (registry.getEntry(ref) === undefined) {
+        const exists = materials !== undefined ? materials.getEntry(ref) : registry.getEntry(ref)
+        if (exists === undefined) {
           sendJson(res, 404, { ok: false, error: 'not-found', message: `找不到素材：${ref}` })
           return
         }
         try {
-          const image = await registry.fetchImage(ref, slot, size)
+          const image = materials !== undefined
+            ? await materials.fetchImage(ref, slot, size)
+            : await registry.fetchImage(ref, slot, size)
           res.writeHead(200, {
             'Content-Type': image.mediaType,
             'Cache-Control': image.from === 'local' ? 'no-cache' : 'public, max-age=86400',
@@ -253,7 +262,7 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
         const ref = typeof body.ref === 'string' ? body.ref.trim() : ''
         const slot = typeof body.slot === 'string' ? body.slot.trim() : ''
         const size = body.size === 'thumb' ? 'thumb' : 'full'
-        const entry = registry.getEntry(ref)
+        const entry = materials !== undefined ? materials.getEntry(ref) : registry.getEntry(ref)
         if (entry === undefined) {
           sendJson(res, 404, { ok: false, error: 'not-found', message: `找不到素材：${ref}` })
           return
@@ -290,7 +299,9 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
         }
 
         try {
-          const out = await registry.materialize(ref, slot, size, uploadsDir())
+          const out = materials !== undefined
+            ? await materials.materialize(ref, slot, size, uploadsDir())
+            : await registry.materialize(ref, slot, size, uploadsDir())
           sendJson(res, 200, {
             ok: true,
             file: out.file,

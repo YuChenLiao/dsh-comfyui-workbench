@@ -36,7 +36,7 @@ function loadWorkflow(deps: ToolDeps, args: Record<string, unknown>): LoadedWork
   const spec = asRecord(args.workflow)
   const id = asString(spec.id).trim()
   if (id !== '') {
-    const entry = readEntry(deps.workflowsDir, id)
+    const entry = deps.driver !== undefined ? deps.driver.workflows.get(id) : readEntry(deps.workflowsDir, id)
     if (entry === undefined) throw new Error(`没有这个工作流：${id}。先用 comfyui_workflow 看有哪些。`)
     // 停用的工作流不该被执行：管理员关掉它通常是有原因的（吃显存、只在特定机器上能跑）。
     if (!entry.surface.enabled) {
@@ -208,7 +208,9 @@ export function runTool(deps: ToolDeps): ToolSpec {
         try {
           // 续查也要用会话级目录，否则用户手动带 promptId 回来问结果时，产物会落到
           // 启动期那个（多工作区下不相关的）目录里。
-          const fallbackDir = deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir
+          const fallbackDir = deps.driver !== undefined
+            ? deps.driver.runs.resolveOutputDir(exec?.agent)
+            : (deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir)
           resumeOutputDir = resolveOutputDir(
             asString(args.outputPath),
             deps.resolveSessionDirFor?.(exec?.agent),
@@ -267,7 +269,9 @@ export function runTool(deps: ToolDeps): ToolSpec {
 
       const loaded = loadWorkflow(deps, args)
 
-      const fallbackDir = deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir
+      const fallbackDir = deps.driver !== undefined
+        ? deps.driver.runs.resolveOutputDir(exec?.agent)
+        : (deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir)
       let outputDir: string
       try {
         outputDir = resolveOutputDir(
@@ -294,7 +298,8 @@ export function runTool(deps: ToolDeps): ToolSpec {
       // 先校验目录权限，再应用覆盖。反过来的话，本次被拒时覆盖已经被消耗掉了 ——
       // 用户改完权限重跑，参数会静默回到模板值，而他以为自己改过。
       try {
-        deps.assertWritable(outputDir, exec?.agent)
+        if (deps.driver !== undefined) deps.driver.runs.assertWritable(outputDir, exec?.agent)
+        else deps.assertWritable(outputDir, exec?.agent)
       } catch (error) {
         return { ok: false, code: 'forbidden_output', message: error instanceof Error ? error.message : String(error) }
       }

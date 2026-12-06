@@ -91,12 +91,37 @@ export async function inspectWorkflow(deps: ToolDeps, args: Record<string, unkno
   const workflowId = asString(args.workflowId).trim()
   if (workflowId === '') return { ok: false, mode: 'inspect', message: '需要 workflowId。' }
 
-  const entry = readEntry(deps.workflowsDir, workflowId)
+  const nodeId = asString(args.nodeId).trim()
+  const explicitRefresh = args.refresh === true
+
+  if (deps.driver !== undefined && nodeId === '') {
+    const inspected = await deps.driver.workflows.inspect(workflowId, { refresh: explicitRefresh })
+    if (inspected === undefined) {
+      return { ok: false, mode: 'inspect', message: `没有这个工作流：${workflowId}。先用同一个工具（不带 workflowId）看有哪些。` }
+    }
+    const { entry, surface, missingNodes: missing, missingModels: absentModels, suggestModels: suggested, schemaStale } = inspected
+    const primary = surface.models.find(model => model.primary === true) ?? surface.models[0]
+    const modelHint = absentModels.length > 0
+      ? `本机没有：${absentModels.join('、')}。可用的替代：${suggested.join('、') || `（${primary?.kind ?? 'checkpoint'} 一个都没有）`}`
+      : ''
+    return {
+      ok: true,
+      mode: 'inspect',
+      ...surfaceView(surface, missing),
+      ...(schemaStale ? { schemaStale: true } : {}),
+      ...(absentModels.length === 0 ? {} : { missingModels: absentModels, modelHint }),
+      nodes: nodeList(entry.workflow),
+      hint: '要看某个节点的具体参数，用同一个工具加 nodeId。',
+    }
+  }
+
+  const entry = deps.driver !== undefined
+    ? deps.driver.workflows.get(workflowId)
+    : readEntry(deps.workflowsDir, workflowId)
   if (entry === undefined) {
     return { ok: false, mode: 'inspect', message: `没有这个工作流：${workflowId}。先用同一个工具（不带 workflowId）看有哪些。` }
   }
 
-  const nodeId = asString(args.nodeId).trim()
   if (nodeId !== '') {
     const node = entry.workflow[nodeId]
     if (node === undefined) {
@@ -111,7 +136,6 @@ export async function inspectWorkflow(deps: ToolDeps, args: Record<string, unkno
   let absentModels: string[] = []
   let modelHint = ''
   try {
-    const explicitRefresh = args.refresh === true
     const checkWith = (info: Awaited<ReturnType<ToolDeps['client']['objectInfo']>>): void => {
       const known = new Set(Object.keys(info))
       if (known.size === 0) return

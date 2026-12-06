@@ -172,7 +172,9 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
         return { ok: false, error: `一次最多提交 ${MAX_RUNS} 条，收到 ${raw.length} 条。请分批。` }
       }
 
-      const sessionDir = deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir
+      const sessionDir = deps.driver !== undefined
+        ? deps.driver.runs.resolveOutputDir(exec?.agent)
+        : (deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir)
       // 与 comfyui_run / rerun 共用同一份解析，并且**用它决定同步与否** ——
       // 上一版只解析不消费，`wait: 3000` 会立刻返回，参数等于摆设。
       const parsedWait = resolveWait(deps, args.wait)
@@ -228,7 +230,8 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
             sessionDir,
           )
           try {
-            deps.assertWritable(outputDir, exec?.agent)
+            if (deps.driver !== undefined) deps.driver.runs.assertWritable(outputDir, exec?.agent)
+            else deps.assertWritable(outputDir, exec?.agent)
           } catch (error) {
             // 与单次工具报同一个 code，别让调用方按 code 分支时对不上
             const denied = new Error(error instanceof Error ? error.message : String(error)) as Error & { code?: string }

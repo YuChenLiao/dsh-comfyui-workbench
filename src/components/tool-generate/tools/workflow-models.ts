@@ -39,7 +39,9 @@ export function modelKindsHint(): string {
 export async function listModels(deps: ToolDeps, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   let info: Awaited<ReturnType<ToolDeps['client']['objectInfo']>>
   try {
-    info = await deps.client.objectInfo(args.refresh === true)
+    info = deps.driver !== undefined
+      ? await deps.driver.nodes.objectInfo(args.refresh === true)
+      : await deps.client.objectInfo(args.refresh === true)
   } catch (error) {
     // 与体检同一个取舍：拿不到节点清单就明说，不假装"本机什么模型都没有"
     return {

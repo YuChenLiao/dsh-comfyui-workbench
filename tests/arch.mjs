@@ -27,8 +27,8 @@ const SHARED_ALLOWED = {
   'shared/host': [],
   'shared/search': [],
   'shared/materials': ['shared/host', 'shared/search'],
-  // 工具规格里要写 client / logger / materialRegistry 的类型，所以允许向下依赖这几层
-  'shared/tools': ['shared/host', 'shared/comfy', 'shared/workflow', 'shared/materials'],
+  // 工具规格里要写 client / logger / materialRegistry / driver 的类型，所以允许向下依赖这几层
+  'shared/tools': ['shared/host', 'shared/comfy', 'shared/workflow', 'shared/materials', 'shared/driver'],
   'shared/http': [],
   // 授权根要读 workspace 与配置，所以依赖 host
   'shared/authz': ['shared/host'],
@@ -36,6 +36,7 @@ const SHARED_ALLOWED = {
   'shared/comfy': ['shared/host', 'shared/workflow'],
   'shared/media': [],
   'shared/run': ['shared/host', 'shared/comfy', 'shared/workflow', 'shared/media'],
+  'shared/driver': ['shared/host', 'shared/comfy', 'shared/workflow', 'shared/run', 'shared/materials', 'shared/authz', 'shared/media'],
 }
 
 /** 外壳里允许组装组件的文件（其余必须与组件无关）。 */

@@ -139,15 +139,24 @@ function applyInner(ctx: HostContext, config: unknown): void {
   }
 
   const routes = createMaterialsRoutes({
+    driver: rt.driver,
     registry: rt.materialRegistry,
     personal,
     uploadsDir,
   })
 
   ensureHttp(ctx, rt)
-  mountHostRoutes(ctx, 'materials: routes', () => mountRoutes(ctx, COMPONENT, { exact: routes.exact }))
+  rt.driverDelegates.personal = personal
+  mountHostRoutes(ctx, 'materials: routes', () => {
+    const unmount = mountRoutes(ctx, COMPONENT, { exact: routes.exact })
+    return () => {
+      rt.driverDelegates.personal = undefined
+      unmount()
+    }
+  })
 
   registerHostTools(ctx, [materialTool({
+    driver: rt.driver,
     registry: rt.materialRegistry,
     uploadsDir,
     personal,

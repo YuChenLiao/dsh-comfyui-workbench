@@ -192,7 +192,9 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
       }
 
       const count = asInt(args.count, 1, 1, MAX_COUNT)
-      const fallbackDir = deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir
+      const fallbackDir = deps.driver !== undefined
+        ? deps.driver.runs.resolveOutputDir(exec?.agent)
+        : (deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir)
       let outputDir: string
       try {
         outputDir = resolveOutputDir(
@@ -200,7 +202,8 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
           deps.resolveSessionDirFor?.(exec?.agent),
           fallbackDir,
         )
-        deps.assertWritable(outputDir, exec?.agent)
+        if (deps.driver !== undefined) deps.driver.runs.assertWritable(outputDir, exec?.agent)
+        else deps.assertWritable(outputDir, exec?.agent)
       } catch (error) {
         const code = (error as { code?: unknown }).code === 'invalid_output_path' ? 'invalid_output_path' : 'forbidden_output'
         return { ok: false, code, message: error instanceof Error ? error.message : String(error) }

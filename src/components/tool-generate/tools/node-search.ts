@@ -11,11 +11,13 @@
 import { NodeIndex } from '../../../shared/comfy/node-index.js'
 import type { NodeQuery, NodeSearchResult } from '../../../shared/comfy/node-index.js'
 import type { ComfyClient } from '../../../shared/comfy/client.js'
+import type { WorkbenchDriver } from '../../../shared/driver/types.js'
 import { asInt, asString } from '../../../shared/tools/types.js'
 import type { LoggerLike } from '../../../shared/host/types.js'
 import type { ToolSpec } from '../../../shared/tools/types.js'
 
 export interface NodeSearchDeps {
+  driver?: WorkbenchDriver | undefined
   client: ComfyClient
   logger?: LoggerLike | undefined
 }
@@ -34,13 +36,16 @@ const TTL_MS = 60_000
 /** 取（或重建）索引。 */
 async function indexOf(deps: NodeSearchDeps): Promise<NodeIndex> {
   const now = Date.now()
-  if (cached !== undefined && cached.baseUrl === deps.client.baseUrl && now - cached.at < TTL_MS) {
+  const baseUrl = deps.driver !== undefined ? deps.driver.nodes.baseUrl() : deps.client.baseUrl
+  if (cached !== undefined && cached.baseUrl === baseUrl && now - cached.at < TTL_MS) {
     return cached.index
   }
   // skipEnsure: 不能因为"搜个节点"就把 ComfyUI 拉起来
-  const raw = await deps.client.objectInfo(false, { timeoutMs: 20_000, skipEnsure: true })
+  const raw = deps.driver !== undefined
+    ? await deps.driver.nodes.objectInfo(false, { timeoutMs: 20_000, skipEnsure: true })
+    : await deps.client.objectInfo(false, { timeoutMs: 20_000, skipEnsure: true })
   const index = new NodeIndex(raw as Record<string, unknown>)
-  cached = { index, at: now, baseUrl: deps.client.baseUrl }
+  cached = { index, at: now, baseUrl }
   return index
 }
 

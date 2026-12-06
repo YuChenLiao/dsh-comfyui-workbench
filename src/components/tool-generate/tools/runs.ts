@@ -39,7 +39,7 @@ function view(record: ReturnType<ToolDeps['runs']['list']>[number]): Record<stri
  *
  * @param deps - 只需运行注册表。
  */
-export function runsTool(deps: Pick<ToolDeps, 'runs'>): ToolSpec {
+export function runsTool(deps: Pick<ToolDeps, 'runs' | 'driver'>): ToolSpec {
   return {
     name: 'comfyui_runs',
     description:
@@ -74,7 +74,8 @@ export function runsTool(deps: Pick<ToolDeps, 'runs'>): ToolSpec {
       const batchId = asString(args.batchId).trim()
       const limit = asInt(args.limit, 10, 1, 50)
 
-      const records = deps.runs.list({
+      const runRegistry = deps.driver?.runs ?? deps.runs
+      const records = runRegistry.list({
         ...(stateArg === '' ? {} : { state: stateArg as RunState }),
         ...(batchId === '' ? {} : { batchId }),
         limit,
@@ -82,7 +83,7 @@ export function runsTool(deps: Pick<ToolDeps, 'runs'>): ToolSpec {
 
       return {
         ok: true,
-        active: deps.runs.activeCount(),
+        active: runRegistry.activeCount(),
         count: records.length,
         runs: records.map(view),
         ...(records.length === 0

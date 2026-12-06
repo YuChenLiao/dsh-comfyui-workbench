@@ -1,5 +1,6 @@
 import type { AssetIndex } from '../../components/panel-gallery/server/store/index.js'
 import type { ComfyClient } from '../comfy/index.js'
+import type { WorkbenchDriver } from '../driver/types.js'
 import type { LoggerLike } from '../host/types.js'
 import type { MaterialRegistry } from '../materials/types.js'
 
@@ -132,6 +133,8 @@ export interface MaterialSource {
 
 /** 工具执行需要的依赖。 */
 export interface ToolDeps {
+  /** 统一工作台驱动：装配层注入，未传时各工具回退到本地直连依赖以保持单测兼容。 */
+  driver?: WorkbenchDriver | undefined
   client: ComfyClient
   workflowsDir: string
   outputDir: string

@@ -234,7 +234,9 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
       const workflowId = asString(args.workflowId).trim()
       if (workflowId === '') return { ok: false, message: '需要 workflowId。' }
 
-      const entry = readEntry(deps.workflowsDir, workflowId)
+      const entry = deps.driver !== undefined
+        ? deps.driver.workflows.get(workflowId)
+        : readEntry(deps.workflowsDir, workflowId)
       if (entry === undefined) return { ok: false, message: `没有这个工作流：${workflowId}。` }
 
       const changed: Array<{ nodeId: string; input: string; before: unknown; after: unknown }> = []
@@ -263,19 +265,29 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
 
       // ── 备注 ──
       if (Object.keys(notes).length > 0) {
-        // **必须先摊开已有的 meta**：这份文件里还住着 `enabled` 与 `presets`，
-        // 从零重建的话，"改一句备注"会把它们静默抹掉 —— 面板那侧的
-        // `handleWorkflowUpdate` 一直是摊开的，两条写入路径不能语义相反。
-        const next: WorkflowMeta = {
-          ...(entry.meta ?? {}),
-          ...(typeof notes.title === 'string' ? { title: notes.title } : {}),
-          ...(typeof notes.description === 'string' ? { description: notes.description } : {}),
-          ...(Array.isArray(notes.tags)
-            ? { tags: notes.tags.filter((tag): tag is string => typeof tag === 'string') }
-            : {}),
-          updatedBy: 'agent',
+        if (deps.driver !== undefined) {
+          deps.driver.workflows.updateMeta(workflowId, {
+            ...(typeof notes.title === 'string' ? { title: notes.title } : {}),
+            ...(typeof notes.description === 'string' ? { description: notes.description } : {}),
+            ...(Array.isArray(notes.tags)
+              ? { tags: notes.tags.filter((tag): tag is string => typeof tag === 'string') }
+              : {}),
+          }, { updatedBy: 'agent' })
+        } else {
+          // **必须先摊开已有的 meta**：这份文件里还住着 `enabled` 与 `presets`，
+          // 从零重建的话，"改一句备注"会把它们静默抹掉 —— 面板那侧的
+          // `handleWorkflowUpdate` 一直是摊开的，两条写入路径不能语义相反。
+          const next: WorkflowMeta = {
+            ...(entry.meta ?? {}),
+            ...(typeof notes.title === 'string' ? { title: notes.title } : {}),
+            ...(typeof notes.description === 'string' ? { description: notes.description } : {}),
+            ...(Array.isArray(notes.tags)
+              ? { tags: notes.tags.filter((tag): tag is string => typeof tag === 'string') }
+              : {}),
+            updatedBy: 'agent',
+          }
+          writeMeta(deps.workflowsDir, workflowId, next)
         }
-        writeMeta(deps.workflowsDir, workflowId, next)
       }
 
       // ── 参数 ──
@@ -333,7 +345,11 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
           const node = next[patch.nodeId]
           if (node !== undefined) node.inputs[patch.input] = patch.value
         }
-        writeWorkflow(deps.workflowsDir, workflowId, next)
+        if (deps.driver !== undefined) {
+          deps.driver.workflows.updateWorkflow(workflowId, next, expectHash)
+        } else {
+          writeWorkflow(deps.workflowsDir, workflowId, next)
+        }
         effectiveWorkflow = next
         persisted = true
       } else if (overrides.length > 0) {
@@ -355,7 +371,11 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
             message: error instanceof Error ? error.message : String(error),
           }
         }
-        writeSchema(deps.workflowsDir, workflowId, nextSchema)
+        if (deps.driver !== undefined) {
+          deps.driver.workflows.updateSchema(workflowId, nextSchema, effectiveHash)
+        } else {
+          writeSchema(deps.workflowsDir, workflowId, nextSchema)
+        }
         schemaUpdated = true
       }
 

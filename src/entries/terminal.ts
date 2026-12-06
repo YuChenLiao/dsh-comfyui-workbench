@@ -54,16 +54,19 @@ export function apply(ctx: HostContext, config: unknown): void {
   ensureHttp(ctx, rt)
 
   const table = createTerminalRoutes({
-    buffer: rt.terminal,
-    status: () => rt.supervisor.status(),
+    buffer: {
+      since: since => rt.driver.nodes.terminalSince(since) as ReturnType<typeof rt.terminal.since>,
+      clear: () => rt.driver.nodes.clearTerminal(),
+    },
+    status: () => rt.driver.nodes.status(),
     // 不等就绪：启动要几十秒，接口立刻返回，进度由轮询的 status 反映。
     start: () => {
-      void rt.supervisor.ensureReady().catch(() => { /* 原因在 status.detail 里，界面会显示 */ })
+      void rt.driver.nodes.start().catch(() => { /* 原因在 status.detail 里，界面会显示 */ })
     },
     // 停在终端自己的路由上，不借 panel.workflow 的 /service/stop：
     // 用户关掉工作流面板后，那条路由不在，点「关机」会 404。
-    stop: () => rt.supervisor.stop(),
-    recheckExternal: () => rt.supervisor.recheckExternal(),
+    stop: () => rt.driver.nodes.stop(),
+    recheckExternal: () => rt.driver.nodes.recheckExternal(),
     busy: busyOf,
   })
 

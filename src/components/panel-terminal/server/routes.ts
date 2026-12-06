@@ -31,7 +31,7 @@ const MAX_PAGE = 2000
 
 export interface TerminalRouteDeps {
   /** 输出缓冲（runtime 持有：supervisor 写、这里读）。 */
-  buffer: TerminalBuffer
+  buffer: Pick<TerminalBuffer, 'since' | 'clear'>
   /** 当前托管状态，面板据此解释「为什么没有输出」。 */
   status: () => ServiceStatus
   /**

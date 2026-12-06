@@ -9,6 +9,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import type { DriverPersonalMaterialsOps, WorkbenchDriver } from '../../../shared/driver/types.js'
 import {
   materialPackV1Schema,
   UNTRUSTED_MATERIAL_NOTICE,
@@ -22,6 +23,7 @@ import type { ToolSpec } from '../../../shared/tools/types.js'
 import type { PersonalImageInput, PersonalMaterialsStore, UpdatePersonalEntryPatch } from './personal-store.js'
 
 export interface MaterialToolDeps {
+  driver?: WorkbenchDriver | undefined
   registry: MaterialRegistry
   uploadsDir: () => string
   personal?: PersonalMaterialsStore | undefined
@@ -29,6 +31,14 @@ export interface MaterialToolDeps {
   canReadFile?: (filePath: string) => boolean
   /** 返回当前挂载的外挂自定义素材包目录。 */
   customPackDirs?: () => string[]
+}
+
+function personalOpsOf(deps: MaterialToolDeps): DriverPersonalMaterialsOps | PersonalMaterialsStore | undefined {
+  return deps.driver?.materials.personal() ?? deps.personal
+}
+
+function listPacksOf(deps: MaterialToolDeps) {
+  return deps.driver !== undefined ? deps.driver.materials.listPacks() : deps.registry.listPacks()
 }
 
 const BUILTIN_READONLY_PACKS = new Set(['atlas', 'costumes-real', 'costumes-anime', 'poses', 'characters'])
@@ -117,14 +127,16 @@ function searchMaterials(deps: MaterialToolDeps, args: Record<string, unknown>):
   if (roleRaw !== '' && !isMaterialRole(roleRaw)) {
     return { ok: false, error: `role 只能是 ${MATERIAL_ROLES.join(' / ')}，收到「${roleRaw}」。` }
   }
-  const knownPacks = deps.registry.listPacks().map(p => p.id)
+  const knownPacks = listPacksOf(deps).map(p => p.id)
   if (pack !== 'all' && !knownPacks.includes(pack)) {
     return { ok: false, error: `pack 只能是 all / ${knownPacks.join(' / ')}，收到「${pack}」。` }
   }
 
   // 组合卡检索模式（图鉴 246 套系统搭配 + 个人组合卡）
   if (args.collections === true) {
-    const res = deps.registry.listCollections({ pack, query, limit })
+    const res = deps.driver !== undefined
+      ? deps.driver.materials.listCollections({ pack, query, limit })
+      : deps.registry.listCollections({ pack, query, limit })
     return {
       ok: true,
       mode: 'collections',
@@ -143,25 +155,30 @@ function searchMaterials(deps: MaterialToolDeps, args: Record<string, unknown>):
     }
   }
 
-  const result = deps.registry.search({
+  const searchOpts = {
     pack,
     query,
-    role: roleRaw === '' ? '' : roleRaw,
+    role: roleRaw === '' ? ('' as const) : (roleRaw as MaterialRole),
     category,
     subcategory,
     onlySafe,
     limit,
-  })
+  }
+  const result = deps.driver !== undefined
+    ? deps.driver.materials.search(searchOpts)
+    : deps.registry.search(searchOpts)
 
   if (result.items.length === 0) {
-    const unfiltered = deps.registry.search({ pack, query, limit: 1 }).total
+    const unfiltered = (deps.driver !== undefined
+      ? deps.driver.materials.search({ pack, query, limit: 1 })
+      : deps.registry.search({ pack, query, limit: 1 })).total
     return {
       ok: true,
       mode: 'search',
       pack,
       total: 0,
       items: [],
-      packs: deps.registry.listPacks().map(p => ({ id: p.id, name: p.name, count: p.count })),
+      packs: listPacksOf(deps).map(p => ({ id: p.id, name: p.name, count: p.count })),
       note: unfiltered === 0
         ? '没有匹配的素材。换个关键词（中英文皆可），或把 pack 设为 "all" 跨库搜索。'
         : `有 ${unfiltered} 条符合关键词，但被 role / category / subcategory / onlySafe 过滤掉了。去掉筛选再查。`,
@@ -200,7 +217,7 @@ function searchMaterials(deps: MaterialToolDeps, args: Record<string, unknown>):
 }
 
 async function fetchMaterial(deps: MaterialToolDeps, ref: string, slot: string, sizeArg: unknown): Promise<Record<string, unknown>> {
-  const entry = deps.registry.getEntry(ref)
+  const entry = deps.driver !== undefined ? deps.driver.materials.getEntry(ref) : deps.registry.getEntry(ref)
   if (entry === undefined) {
     return { ok: false, error: `找不到素材：${ref}。请先搜索拿到正确的 ref（格式为 packId:id）。` }
   }
@@ -236,7 +253,9 @@ async function fetchMaterial(deps: MaterialToolDeps, ref: string, slot: string, 
 
   const size = asString(sizeArg, 'full') === 'thumb' ? 'thumb' : 'full'
   try {
-    const out = await deps.registry.materialize(ref, slot, size, deps.uploadsDir())
+    const out = deps.driver !== undefined
+      ? await deps.driver.materials.materialize(ref, slot, size, deps.uploadsDir())
+      : await deps.registry.materialize(ref, slot, size, deps.uploadsDir())
     return {
       ok: true,
       mode: 'fetch',
@@ -262,7 +281,7 @@ async function fetchMaterial(deps: MaterialToolDeps, ref: string, slot: string, 
 }
 
 function handleCreate(deps: MaterialToolDeps, args: Record<string, unknown>): Record<string, unknown> {
-  const store = deps.personal
+  const store = personalOpsOf(deps)
   if (store === undefined) {
     return { ok: false, error: '个人素材库（panel.personal）未启用，无法写入。' }
   }
@@ -341,7 +360,7 @@ function handleCreate(deps: MaterialToolDeps, args: Record<string, unknown>): Re
 }
 
 function handleUpdate(deps: MaterialToolDeps, args: Record<string, unknown>): Record<string, unknown> {
-  const store = deps.personal
+  const store = personalOpsOf(deps)
   if (store === undefined) {
     return { ok: false, error: '个人素材库（panel.personal）未启用，无法编辑。' }
   }
@@ -401,7 +420,7 @@ function handleUpdate(deps: MaterialToolDeps, args: Record<string, unknown>): Re
 }
 
 function handleUpsertCollection(deps: MaterialToolDeps, args: Record<string, unknown>): Record<string, unknown> {
-  const store = deps.personal
+  const store = personalOpsOf(deps)
   if (store === undefined) {
     return { ok: false, error: '个人素材库（panel.personal）未启用，无法保存组合卡。' }
   }
@@ -425,7 +444,7 @@ function handleUpsertCollection(deps: MaterialToolDeps, args: Record<string, unk
 }
 
 function handleImportBundle(deps: MaterialToolDeps, args: Record<string, unknown>): Record<string, unknown> {
-  const store = deps.personal
+  const store = personalOpsOf(deps)
   if (store === undefined) {
     return { ok: false, error: '个人素材库（panel.personal）未启用，无法导入。' }
   }
@@ -565,11 +584,12 @@ export function materialTool(deps: MaterialToolDeps): ToolSpec {
       const action = asString(args.action).trim()
       if (action === 'schema') {
         const customPackDirs = deps.customPackDirs?.() ?? []
+        const schema = deps.driver !== undefined ? deps.driver.materials.schema() : materialPackV1Schema()
         return {
           ok: true,
           mode: 'schema',
-          ...materialPackV1Schema(),
-          packs: deps.registry.listPacks().map(p => ({ id: p.id, name: p.name, writable: p.writable, count: p.count })),
+          ...schema,
+          packs: listPacksOf(deps).map(p => ({ id: p.id, name: p.name, writable: p.writable, count: p.count })),
           ...(customPackDirs.length > 0 ? { customPackDirs } : {}),
           securityNotice: UNTRUSTED_MATERIAL_NOTICE,
         }

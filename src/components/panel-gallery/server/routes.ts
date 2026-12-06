@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import type { Settings } from '../../../shared/host/config.js'
+import type { WorkbenchDriver } from '../../../shared/driver/types.js'
 import type { AssetIndex, AssetStatus } from './store/index.js'
 import { rebuildFromSidecars } from './store/index.js'
 import type { HostContext } from '../../../shared/host/types.js'
@@ -23,6 +24,8 @@ export type Route = (url: URL, res: ServerResponse, req: IncomingMessage) => voi
 
 /** 相册组件对外提供的路由（全部是精确路径）。 */
 export interface GalleryRouteDeps {
+  /** 统一工作台驱动（装配层注入；测试直调时可省）。 */
+  driver?: WorkbenchDriver | undefined
   /** 额外的授权根（会话级产物目录），在 rootsOf 的缓存之外追加。 */
   extraRoots?: () => readonly string[]
   ctx: HostContext
@@ -38,9 +41,12 @@ export interface GalleryRouteDeps {
  * 这些 handler 只服务相册面板，所以跟着组件走 —— 关掉相册时它们连同路由一起消失。
  */
 export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Route> {
-  const { ctx, settings, index, uploadsDir, defaultOutputDir } = deps
+  const { driver, ctx, settings, index, uploadsDir, defaultOutputDir } = deps
   // 产物目录已经由 index 解析好（默认在工作区下），传进来让授权根也包含它。
   const roots = (): ReturnType<typeof rootsOf> => {
+    if (driver !== undefined) {
+      return driver.assets.roots(deps.extraRoots?.()) as unknown as ReturnType<typeof rootsOf>
+    }
     const base = rootsOf(ctx, { ...settings, resolvedOutputDir: defaultOutputDir })
     // 会话级产物目录：产物落在 <会话>/comfyui-output，而 rootsOf 只认 registry 与默认目录。
     // 不追加的话，出图成功了相册却列不出来、/file 还 403 —— 比落错地方更难查。
@@ -91,8 +97,10 @@ export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Rout
     }
 
     try {
-      const page = queryItems(list, settings, query)
-      sendJson(res, 200, { ok: true, ...page })
+      const payload = driver !== undefined
+        ? driver.assets.listItems(query)
+        : { ok: true, ...queryItems(list, settings, query) }
+      sendJson(res, 200, payload)
     } catch (error) {
       if (error instanceof UnknownRootError) {
         sendJson(res, 400, { ok: false, error: 'unknown-root', message: error.message })
@@ -108,7 +116,7 @@ export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Rout
       sendJson(res, 403, { ok: false, error: 'forbidden', message: '这个路径不在资产库的白名单里。' })
       return
     }
-    const meta = readFullSidecar(target)
+    const meta = driver !== undefined ? driver.assets.getMeta(target) : readFullSidecar(target)
     if (meta === undefined) {
       sendJson(res, 404, { ok: false, error: 'no-metadata', message: '这张图片没有可读的元数据（sidecar）。' })
       return
@@ -245,7 +253,9 @@ export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Rout
     // `soft=0` 才是物理删除；默认软删除 —— 产物旁的 sidecar 是"再来一张"的唯一凭据，
     // 而面板上删除是一次点击，至少要能撤回一次。
     const soft = url.searchParams.get('soft') !== '0'
-    const result = deleteOne(url.searchParams.get('path') ?? '', roots(), { soft })
+    const result = driver !== undefined
+      ? (driver.assets.deleteAsset(url.searchParams.get('path') ?? '', soft) as unknown as ReturnType<typeof deleteOne>)
+      : deleteOne(url.searchParams.get('path') ?? '', roots(), { soft })
     if (result.error !== undefined) {
       sendJson(res, statusForCode(result.code), { ok: false, error: result.code, message: result.error })
       return
@@ -256,6 +266,10 @@ export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Rout
 
   /** 回收站内容：恢复靠 `dir`（`/trash/restore` 要它）。 */
   const handleTrashList = (_url: URL, res: ServerResponse): void => {
+    if (driver !== undefined) {
+      sendJson(res, 200, driver.assets.listTrash())
+      return
+    }
     const entries = listTrash(roots())
     sendJson(res, 200, { ok: true, total: entries.length, entries })
   }
@@ -273,7 +287,9 @@ export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Rout
       return
     }
     const dir = typeof body.dir === 'string' ? body.dir : ''
-    const result = restoreTrash(dir, roots())
+    const result = driver !== undefined
+      ? (driver.assets.restoreTrash(dir) as ReturnType<typeof restoreTrash>)
+      : restoreTrash(dir, roots())
     if (result.ok !== true) {
       sendJson(res, statusForCode(result.code), { ok: false, error: result.code, message: result.error })
       return
@@ -289,7 +305,9 @@ export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Rout
       sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '清空只接受 POST。' })
       return
     }
-    const result = emptyTrash(roots())
+    const result = driver !== undefined
+      ? (driver.assets.emptyTrash() as ReturnType<typeof emptyTrash>)
+      : emptyTrash(roots())
     clearScanCache()
     sendJson(res, 200, {
       ok: true,
@@ -313,7 +331,9 @@ export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Rout
     }
     // 与 `/delete` 同一套语义：默认软删除，`soft=0` 才是物理删除
     const soft = _url.searchParams.get('soft') !== '0'
-    const result = deleteMany(paths, roots(), { soft })
+    const result = driver !== undefined
+      ? driver.assets.deleteMany(paths, soft)
+      : deleteMany(paths, roots(), { soft })
     clearScanCache()
     sendJson(res, 200, { ok: true, ...result })
   }
@@ -375,6 +395,10 @@ export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Rout
 
   /** 从 sidecar 重建索引（不是重新扫描磁盘列表，而是把索引整个换掉）。 */
   const handleRebuild = (url: URL, res: ServerResponse): void => {
+    if (driver !== undefined) {
+      sendJson(res, 200, driver.assets.rebuildIndex())
+      return
+    }
     const list = roots()
     if (list.length === 0) {
       sendJson(res, 200, { ok: true, rebuilt: 0, roots: 0 })

@@ -45,6 +45,7 @@ export function apply(ctx: HostContext, config: unknown): void {
   }
 
   const report = registerTools(TOOL_GROUPS, {
+    driver: rt.driver,
     client: rt.client,
     workflowsDir: rt.flowDir,
     outputDir: rt.outputDir,

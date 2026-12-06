@@ -60,6 +60,7 @@ function applyInner(ctx: HostContext, config: unknown): void {
   ensureHttp(ctx, rt)
 
   const routes = createWorkflowRoutes({
+    driver: rt.driver,
     client: rt.client,
     supervisor: rt.supervisor,
     workflowDir: rt.flowDir,

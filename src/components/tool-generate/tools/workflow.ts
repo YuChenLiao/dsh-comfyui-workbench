@@ -79,7 +79,11 @@ export function workflowTool(deps: ToolDeps): ToolSpec {
     output: jsonOutput(),
     async execute(args) {
       // 体检优先：它和 workflowId 同时给时以体检为准（体检扫的是全库，workflowId 无意义）
-      if (wantsAudit(args.audit)) return auditWorkflows(deps, { refresh: args.refresh === true })
+      if (wantsAudit(args.audit)) {
+        return deps.driver !== undefined
+          ? (await deps.driver.workflows.audit({ refresh: args.refresh === true })) as unknown as Record<string, unknown>
+          : auditWorkflows(deps, { refresh: args.refresh === true })
+      }
       // 模型盘点同理：它问的不是哪套模板
       if (wantsModels(args.models)) return listModels(deps, args)
       // 给了 models 但值不认识：**必须报错**，不能静默降级成列工作流 ——

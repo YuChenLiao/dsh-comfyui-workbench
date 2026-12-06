@@ -4,6 +4,7 @@ import type { ServerResponse } from 'node:http'
 
 import type { Settings } from '../../../shared/host/config.js'
 import type { HostContractIssue } from '../../../shared/host/contract-error.js'
+import type { WorkbenchDriver } from '../../../shared/driver/types.js'
 import type { Toggles } from '../../../shared/host/toggles.js'
 import type { LoggerLike } from '../../../shared/host/types.js'
 import type { ComfyClient, ComfySupervisor } from '../../../shared/comfy/index.js'
@@ -52,6 +53,8 @@ function summarizeGpu(raw: unknown): Array<{ name: string; vramTotal: number; vr
 
 /** 工作流组件对外提供的路由。 */
 export interface WorkflowRouteDeps {
+  /** 统一工作台驱动（装配层注入；测试直调时可省）。 */
+  driver?: WorkbenchDriver | undefined
   client: ComfyClient
   supervisor: ComfySupervisor
   workflowDir: string
@@ -144,7 +147,12 @@ export interface WorkflowRoutes {
  * 关掉这个组件时，`/run`、`/workflows` 这些路径整体消失，相册不受影响。
  */
 export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
-  const { client, supervisor, workflowDir, settings, assertWritable, defaultOutputDir, sessionDir, runs, logger, toggles, getExporter, hostContractErrors, index } = deps
+  const { driver, client, supervisor, workflowDir, settings, assertWritable, defaultOutputDir, sessionDir, runs, logger, toggles, getExporter, hostContractErrors, index } = deps
+
+  const objectInfoFor = (refresh: boolean, options?: { timeoutMs?: number; skipEnsure?: boolean }) =>
+    driver !== undefined
+      ? driver.nodes.objectInfo(refresh, options)
+      : client.objectInfo(refresh, options)
 
 
   return {
@@ -161,7 +169,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           // UI 格式（界面工程文件）做图转换要用 `/object_info`。3 秒上限、不触发拉起 ——
           // 导入是交互动作，不该为此等 ComfyUI 冷启动；拿不到就退回"请用 Export (API)"。
           objectInfo: async () => {
-            const info = await client.objectInfo(false, { timeoutMs: 3_000, skipEnsure: true })
+            const info = await objectInfoFor(false, { timeoutMs: 3_000, skipEnsure: true })
             return info as Record<string, unknown>
           },
         }, res, req)
@@ -173,16 +181,21 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '生成模板只接受 POST。' })
           return
         }
+        const kindsRaw = url.searchParams.get('kinds')
+        const kinds = kindsRaw === null
+          ? undefined
+          : (kindsRaw.split(',').map(item => item.trim()).filter(Boolean) as Array<'txt2img' | 'img2img' | 'inpaint'>)
+        if (driver !== undefined) {
+          const result = await driver.workflows.bootstrap(kinds === undefined ? {} : { kinds })
+          sendJson(res, 200, { ok: true, ...result })
+          return
+        }
         let objectInfo: unknown = null
         try {
           objectInfo = await client.objectInfo(false, { timeoutMs: 3_000, skipEnsure: true })
         } catch {
           objectInfo = null
         }
-        const kindsRaw = url.searchParams.get('kinds')
-        const kinds = kindsRaw === null
-          ? undefined
-          : (kindsRaw.split(',').map(item => item.trim()).filter(Boolean) as Array<'txt2img' | 'img2img' | 'inpaint'>)
         const result = bootstrapWorkflows({
           dir: workflowDir,
           checkpoints: enumOf(objectInfo, 'CheckpointLoaderSimple', 'ckpt_name'),
@@ -197,7 +210,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           const refresh = url.searchParams.get('refresh') === '1'
           let available: Set<string> | null = null
           try {
-            available = availableModels(await client.objectInfo(refresh, { timeoutMs: 2_000, skipEnsure: true }))
+            available = availableModels(await objectInfoFor(refresh, { timeoutMs: 2_000, skipEnsure: true }))
           } catch {
             available = null
           }
@@ -268,6 +281,18 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
       // 只读 + `skipEnsure`：它不该顺手把服务拉起来（那会掩盖"服务没起"这个结论）。
       '/doctor': async (url: URL, res: ServerResponse) => {
         const refresh = url.searchParams.get('refresh') !== '0'
+        if (driver !== undefined) {
+          const report = await driver.nodes.doctor({
+            refresh,
+            ...(hostContractErrors === undefined ? {} : { hostContractErrors: hostContractErrors() }),
+          })
+          sendJson(res, 200, {
+            ok: true,
+            report,
+            ...(report.hostContractErrors !== undefined ? { hostContractErrors: report.hostContractErrors } : {}),
+          })
+          return
+        }
         let objectInfo: unknown = null
         try {
           objectInfo = await client.objectInfo(refresh, { timeoutMs: 2_000, skipEnsure: true })
@@ -338,7 +363,8 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
       }),
       '/free': async (_url: URL, res: ServerResponse) => {
         try {
-          await client.free()
+          if (driver !== undefined) await driver.runs.free()
+          else await client.free()
           sendJson(res, 200, { ok: true })
         } catch (error) {
           sendJson(res, 200, { ok: false, message: error instanceof Error ? error.message : String(error) })
@@ -356,20 +382,26 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
       '/service/stats': async (_url: URL, res: ServerResponse) => {
         let raw: unknown = null
         try {
-          raw = await client.systemStats({ timeoutMs: 2_000, skipEnsure: true })
+          raw = driver !== undefined
+            ? await driver.nodes.systemStats({ timeoutMs: 2_000, skipEnsure: true })
+            : await client.systemStats({ timeoutMs: 2_000, skipEnsure: true })
         } catch {
           raw = null
         }
         // `list` 不按状态过滤，直接取前 5 条会把"最近跑完的 5 条"说成"5 个在跑"。
         // 这里自己筛：只有 running / queued 才算活跃。
-        const recent = runs.list({ limit: 20 }) as Array<{ state?: unknown }>
+        const recent = (driver !== undefined ? driver.runs.list({ limit: 20 }) : runs.list({ limit: 20 })) as Array<{ state?: unknown }>
         const active = recent.filter(row => row.state === 'running' || row.state === 'queued').slice(0, 5)
         // 外部实例关掉后要能自己回到 unknown：这条是面板每 5 秒的轮询入口，
         // 在这里复查比只在终端页签复查覆盖得更全（supervisor 内部有单飞锁，重复调不贵）。
-        if (supervisor.status().state === 'external') await supervisor.recheckExternal()
+        const status = driver !== undefined ? driver.nodes.status() : supervisor.status()
+        if (status.state === 'external') {
+          if (driver !== undefined) await driver.nodes.recheckExternal()
+          else await supervisor.recheckExternal()
+        }
         sendJson(res, 200, {
           ok: true,
-          service: supervisor.status(),
+          service: driver !== undefined ? driver.nodes.status() : supervisor.status(),
           gpu: summarizeGpu(raw),
           active,
         })
@@ -379,7 +411,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
       // 否则"已中断"永远是假消息。
       '/interrupt': async (_url: URL, res: ServerResponse) => {
         try {
-          const sent = await client.interrupt()
+          const sent = driver !== undefined ? await driver.runs.interrupt() : await client.interrupt()
           sendJson(res, 200, sent
             ? { ok: true }
             : { ok: false, message: '中断请求没发出去：ComfyUI 连不上或被拒绝。' })
@@ -399,6 +431,10 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
         }
         const refresh = url.searchParams.get('refresh') === '1'
         try {
+          if (driver !== undefined) {
+            sendJson(res, 200, await driver.workflows.audit({ refresh, timeoutMs: 5_000 }))
+            return
+          }
           sendJson(res, 200, await auditWorkflows({
             workflowsDir: workflowDir,
             client: {
@@ -417,7 +453,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
       const refresh = url.searchParams.get('refresh') === '1'
       let available: Set<string> | null = null
       try {
-        available = availableModels(await client.objectInfo(refresh, { timeoutMs: 2_000, skipEnsure: true }))
+        available = availableModels(await objectInfoFor(refresh, { timeoutMs: 2_000, skipEnsure: true }))
       } catch {
         available = null
       }
@@ -444,7 +480,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
       // 删模板：连 `.schema.json` / `.meta.json` 一起走（`removeWorkflow` 的实现）。
       // 面板上有二次确认 —— 删掉的是模板本身，不是产物。
       if (req.method === 'DELETE') {
-        const removed = removeWorkflow(workflowDir, id)
+        const removed = driver !== undefined ? driver.workflows.remove(id) : removeWorkflow(workflowDir, id)
         // 复核主文件是否真的没了。`removeWorkflow` 的布尔看不出"删掉了几个"，
         // 而把权限失败（被占用 / 只读）当成"不存在"会让用户以为模板已经删了。
         if (fs.existsSync(path.join(workflowDir, `${id}.json`))) {

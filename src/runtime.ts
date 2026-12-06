@@ -18,10 +18,11 @@ import { createHostContractCollector, describeActual, HostContractError } from '
 import type { HostContractCollector, HostContractIssue, HostContractSeverity } from './shared/host/contract-error.js'
 import { onHostDispose, resolveHostRoot } from './shared/host/adapter.js'
 import type { HostContext } from './shared/host/types.js'
-import { resolveOutputDir } from './shared/host/workspace.js'
-import { sessionWorkspaceDir } from './shared/host/workspace.js'
-import { probeWorkspace } from './shared/host/workspace.js'
+import { resolveOutputDir, sessionWorkspaceDir, probeWorkspace } from './shared/host/workspace.js'
 import type { WorkspaceProbe } from './shared/host/workspace.js'
+import { createWorkbenchDriver } from './shared/driver/index.js'
+import type { LocalDriverDelegates } from './shared/driver/local-driver.js'
+import type { WorkbenchDriver } from './shared/driver/types.js'
 import { AssetIndex } from './components/panel-gallery/server/store/index.js'
 import { stopAllWatchers } from './shared/run/index.js'
 import * as httpModule from './http/router.js'
@@ -83,6 +84,10 @@ export interface Runtime {
   exportWorkflows?: RouteHandler
   /** 各工具 entry 的注册结果（供 /config 展示）。 */
   tools: { registered: string[]; failed: Array<{ name: string; message: string }>; skipped: string[] }
+  /** 统一工作台驱动边界（本地模式下为 LocalDriver；远端模式为 RemoteDriver）。 */
+  driver: WorkbenchDriver
+  /** 组件挂接的可选委托包（相册/标签/个人库等组件在上线时挂载，保持 shared/driver 零反向组件依赖）。 */
+  driverDelegates: LocalDriverDelegates
   /** 宿主契约告警汇总（可选服务破坏或早期边界异常，供 /doctor 与面板告警条展示）。 */
   readonly hostContractErrors: HostContractIssue[]
   /** 记录一条宿主契约错误（按特征去重）。 */
@@ -379,6 +384,27 @@ function create(ctx: HostContext, config: unknown): Runtime {
 
   info(`[comfyui-workbench] 运行时就绪：产物 ${outputDir}（来源 ${resolved.source}）`)
 
+  const materialRegistry = createMaterialRegistry()
+  const driverDelegates: LocalDriverDelegates = {
+    hostContractErrors: () => contractCollector.list(),
+  }
+  const driver = createWorkbenchDriver({
+    ctx,
+    settings,
+    client,
+    supervisor,
+    terminal,
+    runs,
+    workflowsDir: flowDir,
+    outputDir,
+    uploadsDir,
+    materialRegistry,
+    assertWritable,
+    resolveOutputDirFor,
+    logger,
+    delegates: driverDelegates,
+  })
+
   return {
     settings,
     client,
@@ -400,7 +426,9 @@ function create(ctx: HostContext, config: unknown): Runtime {
     warn,
     info,
     track,
-    materialRegistry: createMaterialRegistry(),
+    materialRegistry,
+    driver,
+    driverDelegates,
     tools: { registered: [], failed: [], skipped: [] },
     get hostContractErrors(): HostContractIssue[] {
       return contractCollector.list()

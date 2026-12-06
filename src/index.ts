@@ -62,7 +62,7 @@ function mountConfig(ctx: HostContext, rt: ReturnType<typeof acquire>): void {
     exact: {
       '/config': createConfigHandler({
         settings: rt.settings,
-        getBaseUrl: () => rt.supervisor.status().baseUrl,
+        getBaseUrl: () => rt.driver.nodes.baseUrl(),
         outputDir: rt.outputDir,
         workflowsDir: rt.flowDir,
         outputSource: rt.outputSource,
@@ -131,6 +131,8 @@ export { applyOverrides, overrideNotes } from './shared/run/overrides.js'
 export { fileRefsOf, pickArtifacts } from './shared/run/runner.js'
 export { parseWait, resolveWait, waitSchema, WAIT_MAX_MS, WAIT_MIN_MS } from './shared/tools/types.js'
 export { isFillerTail, searchWithPrefixFallback } from './shared/search/fallback.js'
+export { resolveSettings } from './shared/host/config.js'
+export type { Settings } from './shared/host/config.js'
 export { readPref, writePref } from './shared/host/prefs.js'
 export { createHostToolRegistrar, HOST_ROOT_SYMBOL, HOST_TEST_CONTEXT, HostContractError, isHostContractError, isTestContext, markTestContext, mountHostRoutes, onHostDispose, registerHostTool, registerHostTools, resetRootFallbackWarning, resolveHostRoot, resolveHostTools } from './shared/host/adapter.js'
 export { createHostContractCollector, describeActual } from './shared/host/contract-error.js'
@@ -287,4 +289,26 @@ export {
 export { createMaterialsRoutes } from './components/panel-materials/server/routes.js'
 export { materialTool } from './components/panel-materials/server/tools.js'
 export type { SyncJob, SyncJobState } from './components/panel-tags/server/sync-job.js'
+export { createLocalDriver, createWorkbenchDriver } from './shared/driver/index.js'
+export type {
+  DriverAssets,
+  DriverAuditReport,
+  DriverAuditRow,
+  DriverMaterials,
+  DriverMode,
+  DriverNodes,
+  DriverPersonalEntryInput,
+  DriverPersonalEntryPatch,
+  DriverPersonalMaterialsOps,
+  DriverRootEntry,
+  DriverRunSubmitInput,
+  DriverRuns,
+  DriverWorkflowInspectResult,
+  DriverWorkflows,
+  LocalAssetsDelegate,
+  LocalDriverDelegates,
+  LocalDriverDeps,
+  LocalTagsDelegate,
+  WorkbenchDriver,
+} from './shared/driver/index.js'
 export { acquire, release, componentStateOf, mergedRoutes } from './runtime.js'
