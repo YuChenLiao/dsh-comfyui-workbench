@@ -439,7 +439,6 @@ test('settings mode/remote 归一化与 createWorkbenchDriver 模式分派', () 
   const client = new ComfyClient({ baseUrl: () => supervisor.status().baseUrl })
   const runs = new RunRegistry(dirs.outputDir)
   assert.throws(() => createWorkbenchDriver({
-    ctx: markTestContext({}),
     settings: remoteCfg,
     client,
     supervisor,
@@ -486,9 +485,7 @@ runWorkbenchDriverContractSuite('Standalone createLocalDriver', async () => {
 
   const files = new Map()
   const trash = new Map()
-  const ctx = markTestContext({})
   const driver = createLocalDriver({
-    ctx,
     settings,
     client,
     supervisor,

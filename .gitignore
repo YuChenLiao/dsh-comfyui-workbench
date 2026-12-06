@@ -6,3 +6,4 @@ Thumbs.db
 .idea/
 .vscode/
 *.tgz
+packages/*/dist/

@@ -562,7 +562,7 @@ assert.match(detailHtml, /materialsViewSheet/, '图鉴详情应支持切换查�
 assert.match(detailHtml, /materialsDesignTip/, '图鉴详情应展示设计要点')
 assert.match(detailHtml, /materialsCollectAll/, '多槽位外部素材详情应支持收藏全部槽位')
 
-const materialsPanelSource = fs.readFileSync(path.join(here, '..', 'src/components/panel-materials/client/MaterialsPanel.tsx'), 'utf8')
+const materialsPanelSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-materials/client/MaterialsPanel.tsx'), 'utf8')
 assert.doesNotMatch(materialsPanelSource, /window\.confirm/, '素材库删除应使用内置确认弹层，不用原生 window.confirm')
 assert.match(materialsPanelSource, /cma-ref-btn/, '组合卡成员引用应可点击预览')
 assert.match(materialsPanelSource, /cma-confirm-card/, '素材库应包含内置删除确认弹层')
@@ -639,7 +639,7 @@ assert.match(rowOpen, /night/, '预设名要显示出来')
 assert.match(rowOpen, /sendToChat/, '要有「送进对话」入口')
 
 // ── Lightbox：截断提示词回源 /meta 补全文（issue #7）与可编辑焦点守卫 ──
-const lightboxSource = fs.readFileSync(path.join(here, '..', 'src/components/panel-gallery/client/Lightbox.tsx'), 'utf8')
+const lightboxSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-gallery/client/Lightbox.tsx'), 'utf8')
 assert.match(lightboxSource, /fetchMeta/, '灯箱在提示词被截断时应回源 /meta 取全文')
 assert.match(lightboxSource, /promptClipped/, '灯箱应按服务端 promptClipped 标记判定，而不是猜末尾省略号')
 assert.match(lightboxSource, /negativePromptClipped/, '灯箱应同步补拉被截断的负向提示词')
@@ -661,28 +661,28 @@ assert.equal(isEditableEventTarget(null), false)
       if (entry.isDirectory()) collectClient(full)
       else if (/\.(ts|tsx)$/.test(entry.name)) {
         const rel = path.relative(path.join(here, '..'), full).split(path.sep).join('/')
-        if (rel.startsWith('src/client/') || rel.includes('/client/')) clientFiles.push({ rel, text: fs.readFileSync(full, 'utf8') })
+        if (rel.startsWith('packages/dsh/src/client/') || rel.includes('/client/')) clientFiles.push({ rel, text: fs.readFileSync(full, 'utf8') })
       }
     }
   }
-  collectClient(path.join(here, '..', 'src'))
+  collectClient(path.join(here, '..', 'packages/dsh/src'))
   const confirmCalls = clientFiles.filter(f => /\bwindow\.confirm\b/.test(f.text)).map(f => f.rel)
   assert.deepEqual(confirmCalls, [], `客户端代码应使用内联/内置确认态，禁止残留 window.confirm：${confirmCalls.join(', ')}`)
 }
 
 const trashHtml = renderToStaticMarkup(React.createElement(TrashModal, { t, onClose() {}, onChanged() {} }))
 assert.match(trashHtml, /csm-root/, '回收站应渲染弹窗容器')
-const trashSource = fs.readFileSync(path.join(here, '..', 'src/components/panel-gallery/client/TrashModal.tsx'), 'utf8')
+const trashSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-gallery/client/TrashModal.tsx'), 'utf8')
 assert.match(trashSource, /csm-thumb/, '回收站列表应展示缩略图')
 
-const tagsPanelSource = fs.readFileSync(path.join(here, '..', 'src/components/panel-tags/client/TagsPanel.tsx'), 'utf8')
+const tagsPanelSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-tags/client/TagsPanel.tsx'), 'utf8')
 assert.match(tagsPanelSource, /tagsSendPrompt/, '标签行应提供发进对话按钮')
 assert.match(tagsPanelSource, /fetchTagSync/, '打开标签面板应同步检查后台更新状态')
 
 const { Terminal } = mod.__test
 const termHtml = renderToStaticMarkup(React.createElement(Terminal, { t, visible: true }))
 assert.match(termHtml, /termCopy/, '终端工具栏应提供复制日志按钮')
-const termSource = fs.readFileSync(path.join(here, '..', 'src/components/panel-terminal/client/Terminal.tsx'), 'utf8')
+const termSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-terminal/client/Terminal.tsx'), 'utf8')
 assert.doesNotMatch(termSource, /setLines\(\[\]\)\s*void pull\(\)/, '终端禁止在 inflight 锁未释放前递归调用 pull()')
 
 // ── ToolRunCard：对话流里的出图卡片 ──
@@ -861,7 +861,7 @@ assert.match(dotHtml, /class="cst-root"/)
 assert.match(dotHtml, /class="cst-point"/)
 assert.match(dotHtml, /class="cst-label"/)
 assert.doesNotMatch(dotHtml, /class="cst-menu"/, '默认收起，点开才出菜单')
-const dotSource = fs.readFileSync(path.join(here, '..', 'src/client/components/ComposerStatusDot.tsx'), 'utf8')
+const dotSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/client/components/ComposerStatusDot.tsx'), 'utf8')
 assert.doesNotMatch(dotSource, /href="\/comfyui-workbench"/, '打开工作台不能跳不存在的独立路由，必须走宿主面板导航')
 assert.match(dotSource, /onOpenWorkbench/, '打开工作台应通过回调接入宿主导航')
 
@@ -877,7 +877,7 @@ const adminHtml = renderToStaticMarkup(React.createElement(WorkflowAdmin, {
 // 入口按钮本身靠下面的源码断言守（渲染态需要真实数据）
 assert.match(adminHtml, /loadingWorkflows/, '首帧仍应是加载中')
 assert.doesNotMatch(adminHtml, /class="cwa-doctor"/, '自检弹窗默认关闭')
-const adminSource = fs.readFileSync(path.join(here, '..', 'src/components/panel-workflow/client/WorkflowAdmin.tsx'), 'utf8')
+const adminSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-workflow/client/WorkflowAdmin.tsx'), 'utf8')
 assert.match(adminSource, /doctorRun/, '状态条要有环境自检入口')
 assert.match(adminSource, /runBootstrap/, '空态要有一键生成模板入口')
 assert.match(adminSource, /bootstrapWorkflowTemplates/, '生成动作要真的调接口')

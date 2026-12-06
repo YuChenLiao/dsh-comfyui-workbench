@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
 
-const routerText = fs.readFileSync(path.join(root, 'src', 'http', 'router.ts'), 'utf8')
+const routerText = fs.readFileSync(path.join(root, 'packages', 'dsh', 'src', 'http', 'router.ts'), 'utf8')
 
 /**
  * 从 `const NAME = new Set([...])` 里取字符串成员。

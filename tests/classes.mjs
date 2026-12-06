@@ -13,9 +13,10 @@ import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.join(here, '..')
-const clientDir = path.join(root, 'src', 'client')
-// 组件拆分后 UI 分散在 src/components/*/client，扫描要覆盖整个 src
-const srcDir = path.join(root, 'src')
+const dshSrcDir = path.join(root, 'packages', 'dsh', 'src')
+const clientDir = path.join(dshSrcDir, 'client')
+// 组件拆分后 UI 分散在 packages/dsh/src/components/*/client，扫描要覆盖整个 packages/dsh/src
+const srcDir = dshSrcDir
 
 /** 收集一个目录下所有源码。 */
 function sources(dir) {
@@ -32,10 +33,10 @@ function sources(dir) {
 // 每个组件一个独立 .css（构建时按文本导入），外加工作台外壳那份。
 // **新增面板时必须在这里补一行**，否则它用的类名会被判成"没定义"。
 const STYLE_FILES = [
-  path.join(root, 'src', 'components', 'panel-gallery', 'client', 'styles.css'),
-  path.join(root, 'src', 'components', 'panel-tags', 'client', 'styles.css'),
-  path.join(root, 'src', 'components', 'panel-materials', 'client', 'styles.css'),
-  path.join(root, 'src', 'components', 'panel-terminal', 'client', 'styles.css'),
+  path.join(dshSrcDir, 'components', 'panel-gallery', 'client', 'styles.css'),
+  path.join(dshSrcDir, 'components', 'panel-tags', 'client', 'styles.css'),
+  path.join(dshSrcDir, 'components', 'panel-materials', 'client', 'styles.css'),
+  path.join(dshSrcDir, 'components', 'panel-terminal', 'client', 'styles.css'),
   path.join(clientDir, 'styles.css'),
   // 对话流里的出图卡片（`tool.call.toolview`）与输入框状态点，样式与组件同目录
   path.join(clientDir, 'components', 'ToolRunCard.css'),
@@ -60,7 +61,7 @@ for (const file of STYLE_FILES) {
 const used = new Map()
 for (const file of sources(srcDir)) {
   const rel = path.relative(root, file).split(path.sep).join('/')
-  if (!rel.startsWith('src/client/') && !rel.includes('/client/')) continue
+  if (!rel.startsWith('packages/dsh/src/client/') && !rel.includes('/client/')) continue
   const text = fs.readFileSync(file, 'utf8')
   for (const match of text.matchAll(new RegExp(`\\b((?:${PREFIXES})-[a-z0-9-]+)`, 'g'))) {
     const name = match[1]
@@ -88,9 +89,9 @@ console.log(`classes: 全部通过（${used.size} 个类名都有定义${unused.
  * 整条"涂蒙版 → 局部重绘"和"送入工作流"完全进不去。上面的类名检查查不出这种错，
  * 因为类名确实都有定义。
  */
-const galleryStyles = path.join(root, 'src', 'components', 'panel-gallery', 'client', 'styles.css')
+const galleryStyles = path.join(dshSrcDir, 'components', 'panel-gallery', 'client', 'styles.css')
 const galleryCss = fs.readFileSync(galleryStyles, 'utf8')
-const materialsCss = fs.readFileSync(path.join(root, 'src', 'components', 'panel-materials', 'client', 'styles.css'), 'utf8')
+const materialsCss = fs.readFileSync(path.join(dshSrcDir, 'components', 'panel-materials', 'client', 'styles.css'), 'utf8')
 const zIndexOf = (css, selector) => {
   const match = new RegExp(`${selector.replace('.', '\\.')}[^{]*\\{[^}]*z-index:\\s*(\\d+)`).exec(css)
   return match === null ? NaN : Number(match[1])

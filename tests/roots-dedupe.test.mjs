@@ -57,20 +57,14 @@ test('rootsOf：autoRoots 开关与 excludeRoots 精准排除自动根', () => {
   const uploads = path.join(base, 'uploads')
   for (const d of [wsDefault, wsReg, wsKeep, custom, uploads]) fs.mkdirSync(d, { recursive: true })
 
-  const ctx = {
-    get(name) {
-      if (name === 'workingDirectory') return { defaultDirectory: wsDefault }
-      if (name === 'workspaceRegistry') return { list: () => [{ path: wsReg }, { path: wsKeep }] }
-      return undefined
-    },
-  }
+  const hostDirs = { defaultDir: wsDefault, workspaces: [wsReg, wsKeep] }
 
   // 1) 关掉 workspaces 与 cwd 自动根 → 只剩 custom 与 upload/output
-  const noAuto = rootsOf(ctx, {
+  const noAuto = rootsOf({
     roots: [custom],
     uploadsDir: uploads,
     autoRoots: { cwd: false, workspaces: false, comfyOutput: false },
-  })
+  }, hostDirs)
   const noAutoPaths = noAuto.map(r => r.path)
   assert.ok(noAutoPaths.includes(fs.realpathSync.native(custom)))
   assert.equal(noAutoPaths.includes(fs.realpathSync.native(wsDefault)), false)
@@ -78,12 +72,12 @@ test('rootsOf：autoRoots 开关与 excludeRoots 精准排除自动根', () => {
   assert.equal(noAutoPaths.includes(fs.realpathSync.native(process.cwd())), false)
 
   // 2) 开启 workspaces 但 excludeRoots 排除 ws-qq 与 process.cwd()
-  const excluded = rootsOf(ctx, {
+  const excluded = rootsOf({
     roots: [custom],
     uploadsDir: uploads,
     excludeRoots: [wsReg, process.cwd()],
     autoRoots: { cwd: true, workspaces: true, comfyOutput: false },
-  })
+  }, hostDirs)
   const excludedPaths = excluded.map(r => r.path)
   assert.equal(excludedPaths.includes(fs.realpathSync.native(wsReg)), false, 'ws-qq 必须被 excludeRoots 排除')
   assert.equal(excludedPaths.includes(fs.realpathSync.native(process.cwd())), false, 'cwd 必须被排除')

@@ -171,10 +171,10 @@ test('缓存键包含 excludeDirs：改配置后不能吃到旧结果', () => {
 test('客户端的「刷新」与「出图完成」必须带 refresh=1，否则服务端 force 永远走不到', () => {
   // 这条锁的是接线而不是实现：scanRoot 的 force 分支只有 `?refresh=1` 能触发，
   // 客户端漏了这一个参数，缓存 TTL 就变成"新图看不见"的根因（曾经真出现过）。
-  const hook = fs.readFileSync(path.join(ROOT, 'src/components/panel-gallery/client/hooks/useGalleryData.ts'), 'utf8')
+  const hook = fs.readFileSync(path.join(ROOT, 'packages/dsh/src/components/panel-gallery/client/hooks/useGalleryData.ts'), 'utf8')
   assert.match(hook, /if \(force\) params\.refresh = '1'/, 'load 要把 force 翻成 refresh=1')
 
-  const gallery = fs.readFileSync(path.join(ROOT, 'src/components/panel-gallery/client/Gallery.tsx'), 'utf8')
+  const gallery = fs.readFileSync(path.join(ROOT, 'packages/dsh/src/components/panel-gallery/client/Gallery.tsx'), 'utf8')
   assert.match(gallery, /onRefresh=\{\(\) => gallery\.reload\(true, true\)\}/, '刷新按钮要强制重扫')
   assert.match(gallery, /reloadRef\.current\(true, true\)/, '出图完成后的刷新也要强制重扫')
 })
@@ -285,8 +285,8 @@ test('跨 bundle 缓存失效：共享 AssetIndex 写入/删除/重写均清缓�
   assert.equal(scanRoot(root, settings, false), cached, '退订后不应再触发 clearScanCache')
 
   // 接线断言：确认 gallery entry 真的订阅了 rt.index.onMutate 且 /upload 也清缓存
-  const entry = fs.readFileSync(path.join(ROOT, 'src/entries/gallery.ts'), 'utf8')
+  const entry = fs.readFileSync(path.join(ROOT, 'packages/dsh/src/entries/gallery.ts'), 'utf8')
   assert.match(entry, /rt\.index\.onMutate\(clearScanCache\)/, 'gallery entry 必须订阅共享索引的变更')
-  const routes = fs.readFileSync(path.join(ROOT, 'src/components/panel-gallery/server/routes.ts'), 'utf8')
+  const routes = fs.readFileSync(path.join(ROOT, 'packages/dsh/src/components/panel-gallery/server/routes.ts'), 'utf8')
   assert.match(routes, /createUploadHandler\(uploadsDir,\s*clearScanCache\)/, '/upload 落盘后也要清扫描缓存')
 })

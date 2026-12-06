@@ -4,28 +4,29 @@ import tseslint from 'typescript-eslint'
 
 const root = path.dirname(fileURLToPath(import.meta.url))
 
-/** 与 tests/arch.mjs 保持一致的 shared 内部单向依赖白名单。 */
-const SHARED_ALLOWED = {
-  'shared/host': [],
-  'shared/search': [],
-  'shared/materials': ['shared/host', 'shared/search'],
-  'shared/tools': ['shared/host', 'shared/comfy', 'shared/workflow', 'shared/materials', 'shared/driver'],
-  'shared/http': [],
-  'shared/authz': ['shared/host'],
-  'shared/workflow': ['shared/host'],
-  'shared/comfy': ['shared/host', 'shared/workflow'],
-  'shared/media': [],
-  'shared/run': ['shared/host', 'shared/comfy', 'shared/workflow', 'shared/media'],
-  'shared/driver': ['shared/host', 'shared/comfy', 'shared/workflow', 'shared/run', 'shared/materials', 'shared/authz', 'shared/media'],
+/** `@cwb/core` 内部单向依赖白名单（与 tests/arch.mjs 保持严格一致）。 */
+const CORE_ALLOWED = {
+  'core/foundation': [],
+  'core/search': [],
+  'core/media': [],
+  'core/gallery': [],
+  'core/authz': ['core/foundation'],
+  'core/workflow': ['core/foundation'],
+  'core/materials': ['core/foundation', 'core/search'],
+  'core/assets': ['core/foundation', 'core/authz', 'core/media'],
+  'core/comfy': ['core/foundation', 'core/workflow'],
+  'core/run': ['core/foundation', 'core/comfy', 'core/workflow', 'core/media', 'core/assets'],
+  'core/driver': ['core/foundation', 'core/comfy', 'core/workflow', 'core/run', 'core/materials', 'core/authz'],
+  'core/tools': ['core/foundation', 'core/comfy', 'core/workflow', 'core/materials', 'core/driver', 'core/run', 'core/assets', 'core/search'],
 }
 
 /** 外壳里唯一允许组装组件的文件。 */
 const SHELL_ASSEMBLY = new Set([
-  'src/client/index.tsx',
-  'src/client/components/Workbench.tsx',
+  'packages/dsh/src/client/index.tsx',
+  'packages/dsh/src/client/components/Workbench.tsx',
 ])
 
-const ALLOWED_EXTERNAL = new Set([
+const ALLOWED_DSH_EXTERNAL = new Set([
   'react',
   'react-dom',
   'react/jsx-runtime',
@@ -37,26 +38,32 @@ function normalize(filePath) {
 
 function unitOf(rel) {
   const parts = rel.split('/')
-  if (parts[0] !== 'src') return null
-  if (parts[1] === 'shared') return `shared/${parts[2] ?? ''}`
-  if (parts[1] === 'components') {
-    return parts[3] === 'server' || parts[3] === 'client'
-      ? `components/${parts[2]}/${parts[3]}`
-      : `components/${parts[2]}`
+  if (parts[0] !== 'packages' || parts[2] !== 'src') return null
+  if (parts[1] === 'core') {
+    return parts.length === 4 ? 'core/root' : `core/${parts[3]}`
   }
-  if (parts[1] === 'client') return 'client'
-  if (parts[1] === 'http') return 'http'
-  return 'root'
+  if (parts[1] === 'dsh') {
+    if (parts[3] === 'components') {
+      return parts[5] === 'server' || parts[5] === 'client'
+        ? `dsh/components/${parts[4]}/${parts[5]}`
+        : `dsh/components/${parts[4]}`
+    }
+    if (parts[3] === 'host') return 'dsh/host'
+    if (parts[3] === 'client') return 'dsh/client'
+    if (parts[3] === 'http') return 'dsh/http'
+    return 'dsh/root'
+  }
+  return null
 }
 
-/** 本地轻量插件：把 tests/arch.mjs 的模块分层与零依赖门禁前移到 IDE 实时报错。 */
+/** 本地轻量插件：把 Monorepo 模块分层、core 纯净度与零依赖门禁前移到 IDE 实时报错。 */
 const workbenchPlugin = {
   rules: {
     'module-boundaries': {
       meta: {
         type: 'problem',
         docs: {
-          description: '强制执行 shared 单向分层、前后端隔离、外壳隔离与运行时零外部包依赖',
+          description: '强制执行 @cwb/core 单向分层与纯净度、前后端隔离、外壳隔离与运行时零外部包依赖',
         },
         schema: [],
       },
@@ -69,12 +76,17 @@ const workbenchPlugin = {
 
         function checkTarget(node, target) {
           if (typeof target !== 'string' || target.length === 0) return
-          if (target.startsWith('node:') || ALLOWED_EXTERNAL.has(target)) return
+          if (target.startsWith('node:')) return
 
+          const inCore = from.startsWith('core/')
           if (!target.startsWith('.')) {
+            if (!inCore && (target === '@cwb/core' || target.startsWith('@cwb/core/'))) return
+            if (!inCore && ALLOWED_DSH_EXTERNAL.has(target)) return
             context.report({
               node,
-              message: `禁止引入外部包 "${target}"（运行时必须零外部依赖；宿主能力请通过 shared/host 或 client/host 最小结构接口声明）`,
+              message: inCore
+                ? `@cwb/core 禁止引入外部包或工作区包 "${target}"（仅允许 node:* 内置模块）`
+                : `禁止引入外部包 "${target}"（运行时必须零外部依赖；核心能力请导入 @cwb/core，宿主能力请通过 dsh/host 或 client/host 声明）`,
             })
             return
           }
@@ -83,18 +95,26 @@ const workbenchPlugin = {
           const to = unitOf(normalize(resolved))
           if (to === null || to === from) return
 
-          if (from.startsWith('shared/') && to.startsWith('shared/')) {
-            const allowed = SHARED_ALLOWED[from] ?? []
+          if (inCore && to.startsWith('dsh/')) {
+            context.report({
+              node,
+              message: `违反核心纯净度：${from} 不允许反向依赖 DSH 适配层 ${to}`,
+            })
+            return
+          }
+
+          if (inCore && from !== 'core/root' && to.startsWith('core/')) {
+            const allowed = CORE_ALLOWED[from] ?? []
             if (!allowed.includes(to)) {
               context.report({
                 node,
-                message: `违反 shared 单向分层：${from} 不允许依赖 ${to}`,
+                message: `违反 @cwb/core 单向分层：${from} 不允许依赖 ${to}`,
               })
             }
             return
           }
 
-          if (from.includes('/server') && (to.includes('/client') || to === 'client')) {
+          if (from.includes('/server') && (to.includes('/client') || to === 'dsh/client')) {
             context.report({
               node,
               message: `违反前后端隔离：后端单元（${from}）不允许依赖前端单元（${to}）`,
@@ -102,7 +122,7 @@ const workbenchPlugin = {
             return
           }
 
-          if (from === 'client' && to.startsWith('components/') && !SHELL_ASSEMBLY.has(rel)) {
+          if (from === 'dsh/client' && to.startsWith('dsh/components/') && !SHELL_ASSEMBLY.has(rel)) {
             context.report({
               node,
               message: `违反外壳隔离：公共外壳模块（含 client/host）不允许依赖具体组件 ${to}（仅 SHELL_ASSEMBLY 允许装配）`,
@@ -131,13 +151,48 @@ const workbenchPlugin = {
   },
 }
 
+const HOST_COUPLING_RULES = [
+  {
+    selector: 'CallExpression[callee.type="MemberExpression"][callee.object.name="ctx"][callee.property.name="get"]',
+    message: '禁止直接调用 ctx.get()，应收口到 packages/dsh/src/host/adapter.ts 或 client/host/。',
+  },
+  {
+    selector: 'CallExpression[callee.type="MemberExpression"][callee.object.name="ctx"][callee.property.name="effect"]',
+    message: '禁止直接调用 ctx.effect()，请改用 packages/dsh/src/host/adapter.ts 的 onHostDispose / mountHostRoutes。',
+  },
+  {
+    selector: 'CallExpression[callee.type="MemberExpression"][callee.object.name="slots"][callee.property.name=/^(register|inject)$/]',
+    message: '禁止直接调用 slots.register() / slots.inject()，请改用 packages/dsh/src/client/host/slots.ts。',
+  },
+  {
+    selector: 'Identifier[name="betterSidebar"]',
+    message: '禁止直接引用 betterSidebar，请收口到 packages/dsh/src/client/host/slots.ts。',
+  },
+  {
+    selector: 'Literal[value="betterSidebar"]',
+    message: '禁止硬编码 "betterSidebar" 服务名，请收口到 packages/dsh/src/client/host/slots.ts。',
+  },
+  {
+    selector: 'Literal[value="plugin:dsh-comfyui-workbench"]',
+    message: '禁止硬编码 "plugin:dsh-comfyui-workbench"，请复用 packages/dsh/src/host/session.ts 的 NOTICE_SOURCE_KIND / deliverSessionNotice。',
+  },
+  {
+    selector: 'TemplateElement[value.raw="plugin:dsh-comfyui-workbench"]',
+    message: '禁止硬编码 "plugin:dsh-comfyui-workbench"，请复用 packages/dsh/src/host/session.ts 的 NOTICE_SOURCE_KIND / deliverSessionNotice。',
+  },
+  {
+    selector: 'CallExpression[callee.type="MemberExpression"][callee.property.name="followup"]',
+    message: '禁止直接调用 .followup() 投递会话通知，请改用 packages/dsh/src/host/session.ts 的 deliverSessionNotice。',
+  },
+]
+
 export default [
   {
-    ignores: ['lib/**', 'node_modules/**', 'docs/**', 'data/**', 'comfyui-output/**'],
+    ignores: ['lib/**', 'packages/*/dist/**', 'node_modules/**', 'docs/**', 'data/**', 'comfyui-output/**'],
   },
-  // 1. 全量 src/ 源码：模块依赖边界 + 零外部依赖
+  // 1. 全量 packages/{core,dsh}/src 源码：模块依赖边界 + 零外部依赖
   {
-    files: ['src/**/*.{ts,tsx}'],
+    files: ['packages/core/src/**/*.{ts,tsx}', 'packages/dsh/src/**/*.{ts,tsx}'],
     languageOptions: {
       parser: tseslint.parser,
       parserOptions: {
@@ -153,52 +208,18 @@ export default [
       'workbench/module-boundaries': 'error',
     },
   },
-  // 2. 宿主双向契约隔离：禁止业务层、入口层、run 域与非适配层前端直调 DSH 原始宿主 API
+  // 2. 宿主双向契约隔离：@cwb/core 全域 + DSH 非适配层源码均禁止直调 DSH 原始宿主 API
   {
     files: [
-      'src/index.ts',
-      'src/entries/**/*.{ts,tsx}',
-      'src/components/**/*.{ts,tsx}',
-      'src/shared/run/**/*.{ts,tsx}',
-      'src/client/**/*.{ts,tsx}',
+      'packages/core/src/**/*.{ts,tsx}',
+      'packages/dsh/src/index.ts',
+      'packages/dsh/src/entries/**/*.{ts,tsx}',
+      'packages/dsh/src/components/**/*.{ts,tsx}',
+      'packages/dsh/src/client/**/*.{ts,tsx}',
     ],
-    ignores: ['src/client/host/**'],
+    ignores: ['packages/dsh/src/client/host/**'],
     rules: {
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: 'CallExpression[callee.type="MemberExpression"][callee.object.name="ctx"][callee.property.name="get"]',
-          message: '禁止直接调用 ctx.get()，应收口到 src/shared/host/adapter.ts 或 src/client/host/。',
-        },
-        {
-          selector: 'CallExpression[callee.type="MemberExpression"][callee.object.name="ctx"][callee.property.name="effect"]',
-          message: '禁止直接调用 ctx.effect()，请改用 src/shared/host/adapter.ts 的 onHostDispose / mountHostRoutes。',
-        },
-        {
-          selector: 'CallExpression[callee.type="MemberExpression"][callee.object.name="slots"][callee.property.name=/^(register|inject)$/]',
-          message: '禁止直接调用 slots.register() / slots.inject()，请改用 src/client/host/slots.ts。',
-        },
-        {
-          selector: 'Identifier[name="betterSidebar"]',
-          message: '禁止直接引用 betterSidebar，请收口到 src/client/host/slots.ts。',
-        },
-        {
-          selector: 'Literal[value="betterSidebar"]',
-          message: '禁止硬编码 "betterSidebar" 服务名，请收口到 src/client/host/slots.ts。',
-        },
-        {
-          selector: 'Literal[value="plugin:dsh-comfyui-workbench"]',
-          message: '禁止硬编码 "plugin:dsh-comfyui-workbench"，请复用 src/shared/host/session.ts 的 NOTICE_SOURCE_KIND / deliverSessionNotice。',
-        },
-        {
-          selector: 'TemplateElement[value.raw="plugin:dsh-comfyui-workbench"]',
-          message: '禁止硬编码 "plugin:dsh-comfyui-workbench"，请复用 src/shared/host/session.ts 的 NOTICE_SOURCE_KIND / deliverSessionNotice。',
-        },
-        {
-          selector: 'CallExpression[callee.type="MemberExpression"][callee.property.name="followup"]',
-          message: '禁止直接调用 .followup() 投递会话通知，请改用 src/shared/host/session.ts 的 deliverSessionNotice。',
-        },
-      ],
+      'no-restricted-syntax': ['error', ...HOST_COUPLING_RULES],
     },
   },
 ]

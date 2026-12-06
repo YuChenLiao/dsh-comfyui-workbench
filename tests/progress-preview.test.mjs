@@ -292,7 +292,7 @@ test('watchRun：对话工具路径开启 progressStream 时真正写入进度�
       async history() { return undefined },
       async view() { return Buffer.alloc(0) },
     },
-    target: { followup: () => {} },
+    deliverNotice: () => {},
     promptId: 'tool-p1',
     outputDir: '.',
     intervalMs: 60_000,

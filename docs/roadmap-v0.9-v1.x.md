@@ -1,8 +1,8 @@
 # `dsh-comfyui-workbench` 后续演进产品企划书（v0.10 → v0.x）
 
-> 修订日期：2026-12-06  
+> 修订日期：2026-12-07  
 > 当前基线：`v0.9.0`（已发布）  
-> 版本策略说明：鉴于 DSH 宿主仍处于高频快速迭代期、短期内不会发布正式版，本插件下一个大版本定为 **`v0.10.0`**（不急于升至 `v1.0.0`），后续按 **`v0.10.x` / `v0.11.x` / `v0.x`** 节奏推进；同步启动独立后端仓库 **`comfyui-workbench-server`**，实现 `local` / `remote` 双模式解耦。
+> 版本与仓库策略说明：鉴于 DSH 宿主仍处于高频快速迭代期、短期内不会发布正式版，本插件下一个大版本定为 **`v0.10.0`**（不急于升至 `v1.0.0`），后续按 **`v0.10.x` / `v0.11.x` / `v0.x`** 节奏推进；本仓库升级为**轻量化 Monorepo（根包继续作为 `dsh-comfyui-workbench` 发布壳 + `packages/core` + `packages/dsh` + 未来 `packages/mcp` 等多 Harness 适配壳，零重依赖）**，而可选重型后端 **`comfyui-workbench-server`** 作为**完全独立的外部仓库**演进，二者通过稳定的 REST/SSE OpenAPI v1 契约解耦。
 
 ---
 
@@ -114,20 +114,24 @@
 - **契约按需暴露**：在 `comfyui_material` 增加契约查询模式（如 `action: 'schema'`），按需返回 `cwb-material-pack/v1` 字段规范、多槽位/`crop`/组合卡结构、ZIP 布局与最小样例。
 - **模型侧受控写入与包导入**：复用 `PersonalMaterialsStore`（安全白名单、16 MB + magic bytes、`canReadAsset`、原子写盘），开放单条/批量创建更新、相册原图归档、`cwb-material-pack/v1` 目录/ZIP 导入（`merge`/`rename`）及外挂自定义 Pack 目录挂载，外部文本标注数据来源安全提示。
 
-#### 需求 A5：`WorkbenchDriver` 双模式驱动抽象（为独立后端铺路）
+#### 需求 A5：轻量化 Monorepo 切分（`packages/core` + `packages/dsh`）与 `WorkbenchDriver` 双模式抽象
 
-- 在插件内部抽象统一边界 **`WorkbenchDriver`**，覆盖 5 组核心能力：`workflows`、`runs`（含进度与潜空间预览流）、`assets`（含上传/检索/回收站/导出）、`materials & tags`、`nodes & health`。
-- **`LocalDriver`**：将现有本地文件系统、本地扫描索引、本地 ComfyUI Client 与 `Supervisor` 无损收口为默认实现，保持既有 5 面板与 14 工具行为 100% 兼容。
-- **`RemoteDriver`**：基于 `mode: 'remote'` + `endpoint` + `apiKey` 对接 `comfyui-workbench-server`：
-  - 参考图/蒙版走对象存储预签名直传；
-  - 工作流/任务/资产/素材/标签走标准 REST API；
-  - 进度、潜空间预览与节点终端日志走 SSE。
+- **轻量化 Monorepo 架构（在 Phase 4 边界收口后切换，绝不混入重型后端依赖）**：
+  - **仓库根继续作为 `dsh-comfyui-workbench` 发布壳**（保留根 `package.json`、`exports`、`lib/`、`data/`、`cordis.patch.yml`，老用户 `github:YuChenLiao/dsh-comfyui-workbench` 安装与更新 100% 零破坏，根 `dependencies` 保持为空）。
+  - **`packages/core`**（`private: true`，零宿主依赖纯 TS，仅依赖 `node:*`）：承载工作流 IO 反推引擎 v2、变量/覆盖/Preset/Grid/Rerun 编排、`ComfyClient` & `Supervisor`、素材契约与个人库、资产索引、`WorkbenchDriver` 抽象、标准 JSON Schema 宿主无关工具集与 REST/SSE 协议类型；**改 `core` 无需发 npm 即可与所有适配壳同仓联调**。
+  - **`packages/dsh`**：DSH 双向适配层、13 条 Cordis entry 与 5 面板 React 客户端；构建时通过 esbuild 将 `packages/core` 编译期内联至根 `lib/`，产物继续保持**运行时零外部依赖**。
+  - **未来多 Harness 扩展位**（`packages/mcp` 一次覆盖 AGY / Claude Code / Codex / Cursor / VS Code / Cline / Goose；以及按需扩展 `packages/opencode` / `packages/pi` / `packages/openclaw` 等薄壳），全部直接引用 `packages/core` 并复用根目录 `data/`。
+  - 升级 `tests/arch.mjs` + ESLint 为 Workspace 级门禁，锁死 `packages/core` 不反向依赖任何适配壳。
+- **`WorkbenchDriver` 双模式驱动抽象**：
+  - 覆盖 5 组核心能力：`workflows`、`runs`（含进度与潜空间预览流）、`assets`（含上传/检索/回收站/导出）、`materials & tags`、`nodes & health`。
+  - **`LocalDriver`**（默认）：无损收口现有本地文件系统、扫描索引、本地 `ComfyClient` 与 `Supervisor`，5 面板与 14 工具零回归。
+  - **`RemoteDriver`**（可选）：基于 `mode: 'remote'` + `endpoint` + `apiKey` 对接独立仓库 `comfyui-workbench-server`（参考图/蒙版走预签名直传、业务走 REST、进度/潜空间预览/终端日志走 SSE）。
 
 ---
 
-### 阶段 B：独立后端仓库 `comfyui-workbench-server`（与 v0.10.x 双轨并行）
+### 阶段 B：独立可选后端仓库 `comfyui-workbench-server`（独立仓库、与插件侧双轨并行）
 
-定位：完全脱离 DSH / Cordis 依赖的标准化后端服务，解决 **Windows DSH + WSL2 / 远程 Linux GPU ComfyUI** 跨环境解耦与一键部署，后期可薄封装 MCP 或对接任意 Harness。
+定位：作为**完全独立的可选重型后端仓库**（不放进插件 Monorepo，避免 NestJS / Prisma / Redis / Docker 重依赖污染轻量插件安装与 CI），零 DSH / Cordis 依赖，解决 **Windows DSH + WSL2 / 远程 Linux GPU ComfyUI** 跨环境解耦与一键部署；与插件侧通过 OpenAPI/SSE v1 契约及稳定版 `core` 纯算法（按里程碑引入）协作。
 
 #### 技术栈
 - **服务框架**：NestJS（TypeScript）+ Zod / `class-validator` + Pino（结构化日志 + `traceId`）
@@ -159,7 +163,8 @@
 4. **托管 ComfyUI 云服务商适配（面向低配机 / 无自建云 GPU 用户）**：
    - **原生 API 协议兼容（优先）**：为 `ComfyClient` 补齐可选 `apiPrefix`（`"/api"`）、鉴权头（`X-API-Key` / `Bearer`）、`ws` Token 参数、`/view` 302 重定向（跨域剥离鉴权头）与 `/history_v2` / `/api/jobs` 兜底，一键兼容 **Comfy Cloud 官方云** 与带鉴权代理的远程云 GPU 镜像（仙宫云 / AutoDL 等）。
    - **节点覆写型云托管驱动（基于 `WorkbenchDriver`）**：面向国内主流无卡托管平台（以 **RunningHub** 为代表），新增可选云端 Provider 驱动，将现有 `IOSlot.bind` 直接映射为 `nodeInfoList: [{ nodeId, fieldName, fieldValue }]` 提交运行（保留模型对话调参体验，结构编辑等不支持能力自动置灰）。
-5. **远期扩展（v0.11.x / v0.x）**：ComfyUI 原生 Lazy Execution / Switch 条件槽位识别、`VarType` 扩展 `video`/`audio` 输入、多计算节点按工作流标签/底模自动路由，以及与 DSH 本地推理插件（如 Strata）的显存协同。
+5. **多 Harness 适配生态扩展（基于 `packages/core`）**：新增 `packages/mcp` 薄壳（`stdio` + Streamable HTTP + `.antigravity-plugin` / `.claude-plugin` / `.cursor-plugin` 多平台清单 + `SKILL.md` + 可选 MCP Apps 卡片），一次覆盖 AGY、Claude Code、Codex、Cursor、VS Code、Goose、Hermes 等主流 Harness；视需求按 ~150 行薄壳扩展 OpenCode / Pi / OpenClaw 原生插件。
+6. **远期扩展（v0.11.x / v0.x）**：ComfyUI 原生 Lazy Execution / Switch 条件槽位识别、`VarType` 扩展 `video`/`audio` 输入、多计算节点按工作流标签/底模自动路由，以及与 DSH 本地推理插件（如 Strata）的显存协同。
 
 ---
 
@@ -169,9 +174,9 @@
 | --- | --- | --- | --- |
 | **v0.9 前置** | ✅ 已完成 | 服务端/客户端 DSH 双向适配层、`tests/arch.mjs` 与 ESLint 门禁 | 业务组件与 `entries/*` 零直接宿主耦合 |
 | **v0.9.0** | ✅ 已发布 | `tool.call.toolview` 卡片+潜空间预览、迷你状态点、`deliverables/presented`、`Doctor`、统一素材中心 | 对话内可看进度/预览与成图；5 页签统一素材中心跑通 |
-| **v0.10.0（插件侧）** | 🎯 近期高优 | **P0 边界收口**（`outputPath` / `excludeRoots`+去重 / `Doctor`+`audit` 误报清零 / LoRA 枚举热刷新 / 撞端口自动换口纳管 / 速查文档减负）、防腐层 `HostContractError`、**IO 反推引擎 v2**、素材契约暴露+模型上传、`WorkbenchDriver`（`LocalDriver` + `RemoteDriver` 接口） | 相对 `outputPath` 不再落到 profile 根；UNET/占位符零误报；新放 LoRA 免重启免改 schema 可用；撞非 ComfyUI 端口可自动换端口拉起并全链路联动；宿主破坏性更新有精准报错；Flux/多图/僵尸节点反推准确且兼容老预设 |
-| **Server M1–M3（独立后端）** | 🎯 双轨并进 | `comfyui-workbench-server`（NestJS + PG + Redis/BullMQ + MinIO + Nginx 单端口 Docker Compose + `setup.sh`）、`RemoteDriver` 联调、迁移 CLI、`comfy-supervisor` | Windows DSH 通过单端口直连 WSL2/远程 GPU 后端完成出图、SSE 预览与 MinIO 资产读写；本地模式零回归 |
-| **v0.10.x / v0.11.x** | 📋 后续演进 | 哈希元数据抽屉、`Dry-Run` 与异常降级、X/Y Grid 对比与星标挑图、托管 ComfyUI 云服务商适配（Comfy Cloud 原生协议 + RunningHub 节点覆写驱动）、Lazy 分支与 `video/audio` 输入、多节点路由与显存协同 | 批量抽卡挑图闭环成型；低配无卡机型可直接接入云端托管 ComfyUI；支持多算力节点自动路由 |
+| **v0.10.0（插件侧）** | 🎯 近期高优 | **P0 边界收口**（`outputPath` / `excludeRoots`+去重 / `Doctor`+`audit` 误报清零 / LoRA 枚举热刷新 / 撞端口自动换口纳管 / 速查文档减负）、防腐层 `HostContractError`、**IO 反推引擎 v2**、素材契约暴露+模型上传、**轻量化 Monorepo（`packages/core` + `packages/dsh`）+ `WorkbenchDriver`** | 相对 `outputPath` 不再落到 profile 根；UNET/占位符零误报；新放 LoRA 免重启免改 schema 可用；撞非 ComfyUI 端口可自动换端口拉起并全链路联动；宿主破坏性更新有精准报错；Flux/多图/僵尸节点反推准确且兼容老预设；老用户 Git 直装 100% 零破坏 |
+| **Server M1–M3（独立后端仓库）** | 🎯 独立可选 | 独立仓库 `comfyui-workbench-server`（NestJS + PG + Redis/BullMQ + MinIO + Nginx 单端口 Docker Compose + `setup.sh`）、`RemoteDriver` 联调、迁移 CLI、`comfy-supervisor` | Windows DSH 通过单端口直连 WSL2/远程 GPU 后端完成出图、SSE 预览与 MinIO 资产读写；不污染插件仓库依赖，本地模式零回归 |
+| **v0.10.x / v0.11.x** | 📋 后续演进 | `packages/mcp` 多 Harness 适配壳（AGY/Claude/Cursor/Codex）、哈希元数据抽屉、`Dry-Run` 与异常降级、X/Y Grid 对比与星标挑图、托管 ComfyUI 云服务商适配（Comfy Cloud 原生协议 + RunningHub 节点覆写驱动）、Lazy 分支与 `video/audio` 输入、多节点路由与显存协同 | 一套 `core` 跨多 Harness 复用；批量抽卡挑图闭环成型；低配无卡机型可直接接入云端托管 ComfyUI；支持多算力节点自动路由 |
 
 ---
 

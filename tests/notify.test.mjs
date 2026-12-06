@@ -14,6 +14,7 @@ import { listenSafe } from './helpers.mjs'
 
 
 import { ComfyClient } from '../lib/comfy.js'
+import { deliverSessionNotice } from '../lib/index.js'
 import { watchRun } from '../lib/run.js'
 
 const PNG = Buffer.from(
@@ -59,7 +60,7 @@ test('出图完成后把通知塞回会话（含产物路径）', async () => {
   try {
     const stop = watchRun({
       client: new ComfyClient({ baseUrl: comfy.url }),
-      target: { followup: message => messages.push(message) },
+      deliverNotice: text => deliverSessionNotice({ followup: message => messages.push(message) }, text),
       promptId: 'p1',
       outputDir: out,
       intervalMs: 20,
@@ -91,7 +92,7 @@ test('执行失败也通知，而不是静默', async () => {
   try {
     const stop = watchRun({
       client: new ComfyClient({ baseUrl: comfy.url }),
-      target: { followup: message => messages.push(message) },
+      deliverNotice: text => deliverSessionNotice({ followup: message => messages.push(message) }, text),
       promptId: 'p1',
       outputDir: fs.mkdtempSync(path.join(os.tmpdir(), 'cwf-notify-err-')),
       intervalMs: 20,
@@ -115,7 +116,7 @@ test('还没完成时不发通知，直到超时才收尾', async () => {
   try {
     const stop = watchRun({
       client: new ComfyClient({ baseUrl: comfy.url }),
-      target: { followup: message => messages.push(message) },
+      deliverNotice: text => deliverSessionNotice({ followup: message => messages.push(message) }, text),
       promptId: 'p1',
       outputDir: fs.mkdtempSync(path.join(os.tmpdir(), 'cwf-notify-wait-')),
       intervalMs: 20,
@@ -146,7 +147,7 @@ test('logger 自己抛错也不能吞掉通知', async () => {
   try {
     const stop = watchRun({
       client: new ComfyClient({ baseUrl: comfy.url }),
-      target: { followup: message => messages.push(message) },
+      deliverNotice: text => deliverSessionNotice({ followup: message => messages.push(message) }, text),
       promptId: 'p1',
       outputDir: fs.mkdtempSync(path.join(os.tmpdir(), 'cwf-notify-logger-')),
       intervalMs: 20,
@@ -179,7 +180,7 @@ test('投递失败 + logger 抛错，不能逃逸成 unhandledRejection', async 
   try {
     const stop = watchRun({
       client: new ComfyClient({ baseUrl: comfy.url }),
-      target: { followup: () => { throw new Error('followup boom') } },
+      deliverNotice: () => { throw new Error('followup boom') },
       promptId: 'p1',
       outputDir: fs.mkdtempSync(path.join(os.tmpdir(), 'cwf-notify-both-')),
       intervalMs: 20,

@@ -1,0 +1,9 @@
+{
+  "name": "@cwb/dsh",
+  "version": "0.10.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@cwb/core": "workspace:*"
+  }
+}

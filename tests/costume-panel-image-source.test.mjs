@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 test('旧衣装 API 与新统一素材 API 都必须显式带库标识，杜绝同号串库', () => {
-  const api = fs.readFileSync(path.join(ROOT, 'src/client/api.ts'), 'utf8')
+  const api = fs.readFileSync(path.join(ROOT, 'packages/dsh/src/client/api.ts'), 'utf8')
 
   assert.match(api, /export function costumeImageUrl\([^)]*source\?: CostumeSource\)/, 'costumeImageUrl 必须接 source')
   assert.match(api, /source === 'anime' \? '&source=anime' : ''/, '要把 source 拼进 URL')
@@ -27,9 +27,9 @@ test('旧衣装 API 与新统一素材 API 都必须显式带库标识，杜绝�
   assert.match(api, /export function materialMediaUrl\(/, 'materialMediaUrl 应为拼图板按图板路径寻址并回退 materialImageUrl')
   assert.match(api, /return materialImageUrl\(item\.ref, media\.slot, size\)/, '非拼图板素材必须仍走 ref 寻址')
 
-  const panel = fs.readFileSync(path.join(ROOT, 'src/components/panel-materials/client/MaterialsPanel.tsx'), 'utf8')
-  const card = fs.readFileSync(path.join(ROOT, 'src/components/panel-materials/client/MaterialCard.tsx'), 'utf8')
-  const detail = fs.readFileSync(path.join(ROOT, 'src/components/panel-materials/client/MaterialDetail.tsx'), 'utf8')
+  const panel = fs.readFileSync(path.join(ROOT, 'packages/dsh/src/components/panel-materials/client/MaterialsPanel.tsx'), 'utf8')
+  const card = fs.readFileSync(path.join(ROOT, 'packages/dsh/src/components/panel-materials/client/MaterialCard.tsx'), 'utf8')
+  const detail = fs.readFileSync(path.join(ROOT, 'packages/dsh/src/components/panel-materials/client/MaterialDetail.tsx'), 'utf8')
   assert.match(panel, /materialMediaUrl\(item,/, 'MaterialsPanel 取图必须传完整 item 含 packId/ref')
   assert.match(card, /materialMediaUrl\(item,/, 'MaterialCard 取图必须传完整 item 含 packId/ref')
   assert.match(detail, /materialMediaUrl\(item,/, 'MaterialDetail 取图必须传完整 item 含 packId/ref')
@@ -37,7 +37,7 @@ test('旧衣装 API 与新统一素材 API 都必须显式带库标识，杜绝�
 })
 
 test('统一素材库筛选区吸顶：sticky + 抵消 .cma-root 的 padding + 实色背景', () => {
-  const css = fs.readFileSync(path.join(ROOT, 'src/components/panel-materials/client/styles.css'), 'utf8')
+  const css = fs.readFileSync(path.join(ROOT, 'packages/dsh/src/components/panel-materials/client/styles.css'), 'utf8')
   const rootRule = /\.cma-root\{([^}]*)\}/.exec(css)
   assert.ok(rootRule !== null, '找不到 .cma-root 规则')
   const padding = /padding:(\d+)px (\d+)px/.exec(rootRule[1])

@@ -41,7 +41,10 @@ function failingClient(code, times = Infinity) {
 /** 造一个不投消息的 agent。 */
 function silentAgent() {
   const messages = []
-  return { messages, followup: (message) => { messages.push(message) } }
+  return {
+    messages,
+    deliver: text => { messages.push(text) },
+  }
 }
 
 /** 等条件成立。 */
@@ -62,7 +65,7 @@ test('watchRun：单次 5xx 不判死，保持原状态并继续等', async () =
   const agent = silentAgent()
   const stop = watchRun({
     client,
-    target: agent,
+    deliverNotice: agent.deliver,
     promptId: 'p1',
     outputDir: dir,
     intervalMs: 60,
@@ -91,7 +94,7 @@ test('watchRun：连续 6 次才判 unknown，且文案不说"执行失败"', as
   const agent = silentAgent()
   const stop = watchRun({
     client,
-    target: agent,
+    deliverNotice: agent.deliver,
     promptId: 'p1',
     outputDir: dir,
     intervalMs: 50,
@@ -102,7 +105,7 @@ test('watchRun：连续 6 次才判 unknown，且文案不说"执行失败"', as
     const settled = await waitFor(() => registry.get('p1')?.state === 'unknown', 5_000)
     assert.equal(settled, true, '连续失败到上限应标 unknown')
     assert.ok(agent.messages.length >= 1, '应当发一条说明')
-    const text = String(agent.messages[0]?.content?.[0]?.text ?? '')
+    const text = String(agent.messages[0] ?? '')
     assert.match(text, /查不到|comfyui_run|promptId/, '文案要给出续查方式')
     assert.ok(!/执行失败/.test(text), `没有证据说任务失败，不该说"执行失败"：${text}`)
   } finally {
@@ -119,7 +122,7 @@ test('watchRun：execution_failed 立即判死（确定终态不等）', async (
   const agent = silentAgent()
   const stop = watchRun({
     client,
-    target: agent,
+    deliverNotice: agent.deliver,
     promptId: 'p1',
     outputDir: dir,
     intervalMs: 50,
@@ -152,7 +155,7 @@ test('判据真一致：同一组"恒 500"，watch 与 sweep 的终态相同（�
   const agentA = silentAgent()
   const stopA = watchRun({
     client: failingClient('comfy_unreachable'),
-    target: agentA,
+    deliverNotice: agentA.deliver,
     promptId: 'p2',
     outputDir: dir,
     intervalMs: 40,
@@ -227,7 +230,7 @@ test('"连续"计数：成功但未完成的 tick 会复位，不是累计', asy
   }
   const stop = watchRun({
     client,
-    target: silentAgent(),
+    deliverNotice: silentAgent().deliver,
     promptId: 'p1',
     outputDir: dir,
     intervalMs: 30,
