@@ -1,4 +1,5 @@
 import type { Settings } from '../../../shared/host/config.js'
+import type { HostContractIssue } from '../../../shared/host/contract-error.js'
 import { effectiveProgressStream, effectiveRunWait } from '../../../shared/host/toggles.js'
 import type { TogglePatch, Toggles } from '../../../shared/host/toggles.js'
 import { readJsonBody, sendJson } from '../../../shared/http/respond.js'
@@ -31,6 +32,7 @@ export function createConfigHandler(deps: {
   getDiagnostics?: () => {
     components?: Record<string, boolean>
     tools?: { registered: string[]; failed: Array<{ name: string; message: string }>; skipped: string[] }
+    hostContractErrors?: HostContractIssue[]
   }
 }): (url: URL, res: import('node:http').ServerResponse, req: import('node:http').IncomingMessage) => Promise<void> {
   /** 开关的当前有效值 + 它来自哪里（面板改过就是 toggle，否则是配置）。 */
@@ -64,6 +66,9 @@ export function createConfigHandler(deps: {
       ...(deps.workspaceProbe === undefined ? {} : { workspaceProbe: deps.workspaceProbe }),
       ...(diagnostics.components === undefined ? {} : { components: diagnostics.components }),
       ...(diagnostics.tools === undefined ? {} : { tools: diagnostics.tools }),
+      ...(diagnostics.hostContractErrors !== undefined && diagnostics.hostContractErrors.length > 0
+        ? { hostContractErrors: diagnostics.hostContractErrors }
+        : {}),
     }
   }
 

@@ -19,14 +19,14 @@ import { registerTools } from '../lib/index.js'
 const isoHome = fs.mkdtempSync(path.join(os.tmpdir(), 'cwf-comp-'))
 process.env.USERPROFILE = isoHome
 process.env.HOME = isoHome
-const { applyAll } = await import('../lib/index.js')
+const { applyAll, markTestContext } = await import('../lib/index.js')
 
 /** 最小假宿主：只提供 webServer 与 tools。 */
 async function boot(config) {
   const routes = []
   const tools = []
   const skills = []
-  const ctx = {
+  const ctx = markTestContext({
     effect: factory => { factory() },
     get: name => {
       if (name === 'webServer') return { register: route => { routes.push(route); return () => {} } }
@@ -35,7 +35,7 @@ async function boot(config) {
       return undefined
     },
     logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
-  }
+  })
   applyAll(ctx, config)
 
   const route = routes.find(item => item.path === '/comfyui-workbench/api')

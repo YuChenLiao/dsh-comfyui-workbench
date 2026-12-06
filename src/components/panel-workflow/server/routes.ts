@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { ServerResponse } from 'node:http'
 
 import type { Settings } from '../../../shared/host/config.js'
+import type { HostContractIssue } from '../../../shared/host/contract-error.js'
 import type { Toggles } from '../../../shared/host/toggles.js'
 import type { LoggerLike } from '../../../shared/host/types.js'
 import type { ComfyClient, ComfySupervisor } from '../../../shared/comfy/index.js'
@@ -117,6 +118,8 @@ export interface WorkflowRouteDeps {
   toggles?: { read: () => Toggles } | undefined
   /** 批量导出的处理器（相册组件提供）；关掉相册时返回 undefined。 */
   getExporter: () => Route | undefined
+  /** 宿主契约异常清单（供 GET /doctor 透出）。 */
+  hostContractErrors?: () => readonly HostContractIssue[]
 }
 
 /** 工作流组件额外暴露的动态路径处理器（`/workflows` 与 `/workflows/:id`）。 */
@@ -141,7 +144,7 @@ export interface WorkflowRoutes {
  * 关掉这个组件时，`/run`、`/workflows` 这些路径整体消失，相册不受影响。
  */
 export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
-  const { client, supervisor, workflowDir, settings, assertWritable, defaultOutputDir, sessionDir, runs, logger, toggles, getExporter, index } = deps
+  const { client, supervisor, workflowDir, settings, assertWritable, defaultOutputDir, sessionDir, runs, logger, toggles, getExporter, hostContractErrors, index } = deps
 
 
   return {
@@ -286,8 +289,13 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           workflowCount: () => workflowCount,
           outputDir: defaultOutputDir,
           assertWritable: dir => assertWritable(dir),
+          ...(hostContractErrors === undefined ? {} : { hostContractErrors }),
         })
-        sendJson(res, 200, { ok: true, report })
+        sendJson(res, 200, {
+          ok: true,
+          report,
+          ...(report.hostContractErrors !== undefined ? { hostContractErrors: report.hostContractErrors } : {}),
+        })
       },
       // 潜空间预览帧：直接回图片字节，`<img src>` 可以直连，不用 JSON 再 base64 一层
       // （base64 会让 40KB 的帧变成 55KB，且浏览器多一次解码）。

@@ -1,4 +1,7 @@
+import { describeActual, HostContractError, HOST_TEST_CONTEXT, isHostContractError, isTestContext, markTestContext } from './contract-error.js'
 import type { Disposer, HostContext } from './types.js'
+
+export { HOST_TEST_CONTEXT, HostContractError, isHostContractError, isTestContext, markTestContext }
 
 /** 宿主工具规格的最小面（只要求有工具名）。 */
 export interface HostToolSpec {
@@ -22,6 +25,8 @@ export interface RegisterHostToolOptions {
   missingMessage?: string
   /** 注册失败时是否向上抛出（供 `registerTools` 自行收集 `report.failed`）。 */
   throwOnError?: boolean
+  /** 宿主服务契约破坏回调（必选服务契约破坏仍会抛出 `HostContractError`）。 */
+  onContractError?: (error: HostContractError) => void
   /** 预留给 v0.9.0 deliverables/presented（局部探测 `sessionProjections`）的挂钩点。 */
   onRegistered?: (spec: HostToolSpec, ctx: HostContext) => void
 }
@@ -29,20 +34,29 @@ export interface RegisterHostToolOptions {
 /**
  * 统一封装 `ctx.effect` 存在性检查与生命周期注册。
  *
- * 宿主或测试传入的 `ctx` 可能不带 `effect`（例如无容器的单测环境），
- * 此时静默跳过注册，不抛异常。
+ * 只有显式标记为测试上下文（`markTestContext(ctx)`）时才允许缺省 `ctx.effect`；
+ * 生产环境下缺少 `ctx.effect` 属于宿主核心契约破坏，直接抛 `HostContractError`。
  */
 export function onHostDispose(ctx: HostContext, label: string, cleanup: () => void): void {
   if (typeof ctx.effect === 'function') {
     ctx.effect(() => cleanup, label)
+    return
   }
+  if (isTestContext(ctx)) return
+  throw new HostContractError({
+    surface: 'server',
+    capability: 'cordis.ctx',
+    feature: 'effect',
+    expected: 'function',
+    actual: describeActual(ctx.effect),
+  })
 }
 
 /**
  * 统一封装路由生命周期注册。
  *
  * `ctx.effect` 存在时把 `mountFn` 挂进作用域，卸载时自动执行返回的清理函数；
- * 缺省时直接执行 `mountFn` 并返回清理函数。
+ * 显式测试上下文缺省时直接执行 `mountFn`；生产缺失 `ctx.effect` 直接 Fail-Fast 抛 `HostContractError`。
  */
 export function mountHostRoutes(ctx: HostContext, label: string, mountFn: () => Disposer): Disposer {
   if (typeof ctx.effect === 'function') {
@@ -52,15 +66,35 @@ export function mountHostRoutes(ctx: HostContext, label: string, mountFn: () => 
       return mountFn()
     }, label)
     if (mounted) return () => {}
+    return mountFn()
   }
-  return mountFn()
+  if (isTestContext(ctx)) return mountFn()
+  throw new HostContractError({
+    surface: 'server',
+    capability: 'cordis.ctx',
+    feature: 'effect',
+    expected: 'function',
+    actual: describeActual(ctx.effect),
+  })
 }
 
-/** 从宿主上下文安全读取 `tools` 服务。 */
-export function resolveHostTools(ctx: HostContext): HostToolsService | undefined {
+/** 从宿主上下文安全读取 `tools` 服务（未安装返回 `undefined`；存在但契约破坏抛 `HostContractError`）。 */
+export function resolveHostTools(
+  ctx: HostContext,
+  options?: { onContractError?: (error: HostContractError) => void },
+): HostToolsService | undefined {
   const tools = ctx.get?.('tools') as Partial<HostToolsService> | undefined
-  if (tools === undefined || tools === null || typeof tools.register !== 'function') {
-    return undefined
+  if (tools === undefined || tools === null) return undefined
+  if (typeof tools.register !== 'function') {
+    const err = new HostContractError({
+      surface: 'server',
+      capability: 'tools',
+      feature: 'register',
+      expected: 'function',
+      actual: describeActual(typeof tools === 'object' ? (tools as { register?: unknown }).register ?? tools : tools),
+    })
+    options?.onContractError?.(err)
+    throw err
   }
   return tools as HostToolsService
 }
@@ -74,7 +108,7 @@ export function registerHostTool(
   options?: RegisterHostToolOptions,
 ): boolean {
   const warn = options?.warn ?? ((message: string) => console.warn(message))
-  const tools = resolveHostTools(ctx)
+  const tools = resolveHostTools(ctx, options?.onContractError === undefined ? undefined : { onContractError: options.onContractError })
   if (tools === undefined) {
     if (options?.missingMessage !== undefined) warn(options.missingMessage)
     return false
@@ -106,7 +140,7 @@ export function registerHostTools(
   options?: RegisterHostToolOptions,
 ): number {
   const warn = options?.warn ?? ((message: string) => console.warn(message))
-  if (resolveHostTools(ctx) === undefined) {
+  if (resolveHostTools(ctx, options?.onContractError === undefined ? undefined : { onContractError: options.onContractError }) === undefined) {
     if (options?.missingMessage !== undefined) warn(options.missingMessage)
     return 0
   }
@@ -130,7 +164,7 @@ export function createHostToolRegistrar(
   ctx: HostContext,
   options?: Omit<RegisterHostToolOptions, 'missingMessage' | 'throwOnError'>,
 ): ((spec: unknown) => void) | undefined {
-  if (resolveHostTools(ctx) === undefined) return undefined
+  if (resolveHostTools(ctx, options?.onContractError === undefined ? undefined : { onContractError: options.onContractError }) === undefined) return undefined
   return (spec: unknown) => {
     registerHostTool(ctx, spec as HostToolSpec, { ...options, throwOnError: true })
   }
@@ -171,26 +205,45 @@ export const HOST_ROOT_SYMBOL: symbol = Symbol.for('cordis.root')
 /** 本 bundle 内的兜底警告只打一次，避免同一 entry 反复调用 `sharedOf` 时刷屏。 */
 let rootFallbackWarned = false
 
-export function resolveHostRoot(ctx: HostContext, warn?: (message: string) => void): unknown {
+export function resolveHostRoot(
+  ctx: HostContext,
+  warn?: (message: string) => void,
+  onContractError?: (error: HostContractError) => void,
+): unknown {
   const candidate = ctx as unknown as Record<symbol, unknown> & { root?: unknown }
+  let symbolError: unknown
+  let propError: unknown
 
   try {
     const viaSymbol = candidate[HOST_ROOT_SYMBOL]
     if (viaSymbol !== undefined && viaSymbol !== null) return viaSymbol
-  } catch {
-    // 个别宿主会对 symbol 读取也走校验分支：忽略，走下面的兼容路径。
+  } catch (error) {
+    symbolError = error
   }
 
   try {
     const viaProperty = candidate.root
     if (viaProperty !== undefined && viaProperty !== null) return viaProperty
-  } catch {
-    // 新版本 cordis（issue #3 报告的那支）：读 ctx.root 直接抛错。这就是要兜住的那条。
+  } catch (error) {
+    propError = error
   }
 
-  // 两条路都没取到：退回 entry 自己的 ctx。这会让每个 entry 各建一份共享运行时
-  // （路由表、refs 计数都不再共享），症状是"某些接口 404 但没报错"——
-  // 必须留下痕迹，否则排查成本远高于一条警告。
+  // 显式测试上下文允许无 root 退回 ctx 自身；生产上下文两条路都失效属于宿主契约破坏。
+  if (isTestContext(ctx)) return ctx
+
+  const actualParts = [
+    symbolError !== undefined ? `symbol threw: ${symbolError instanceof Error ? symbolError.message : String(symbolError)}` : 'symbol missing',
+    propError !== undefined ? `root threw: ${propError instanceof Error ? propError.message : String(propError)}` : `root=${describeActual(candidate.root)}`,
+  ]
+  onContractError?.(new HostContractError({
+    surface: 'server',
+    capability: 'cordis.ctx',
+    feature: 'root',
+    expected: 'Symbol.for("cordis.root") | ctx.root object',
+    actual: actualParts.join('; '),
+  }))
+
+  // 两条路都没取到：退回 entry 自己的 ctx，避免阻塞自检路由注册，同时留痕告警。
   if (!rootFallbackWarned) {
     rootFallbackWarned = true
     const message = '[comfyui-workbench] 取不到 cordis 根上下文（symbol 与 ctx.root 都不可用），'

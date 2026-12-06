@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import type { HostContext } from '../host/types.js'
+import { describeActual, HostContractError } from '../host/contract-error.js'
 import { foldPathCase, isExcludedPath, pluginDataDir } from '../host/paths.js'
 import { canonical, comfyImageOutputDir } from './legacy-paths.js'
 
@@ -50,7 +51,11 @@ export interface RootsSettings {
  * @param ctx - 宿主上下文。
  * @param settings - 归一化配置。
  */
-export function rootsOf(ctx: HostContext, settings: RootsSettings): RootEntry[] {
+export function rootsOf(
+  ctx: HostContext,
+  settings: RootsSettings,
+  onContractError?: (error: HostContractError) => void,
+): RootEntry[] {
   const assetRoots = settings.assetRoots ?? []
   const excludeRoots = settings.excludeRoots ?? []
   const auto = {
@@ -76,19 +81,42 @@ export function rootsOf(ctx: HostContext, settings: RootsSettings): RootEntry[] 
   if (auto.workspaces) {
     try {
       const cwd = ctx.get?.('workingDirectory') as { defaultDirectory?: unknown } | undefined
-      const dir = cwd?.defaultDirectory
-      if (typeof dir === 'string' && dir !== '') candidates.push({ path: dir, kind: 'workspace' })
+      if (cwd !== undefined && cwd !== null) {
+        const dir = cwd.defaultDirectory
+        if (typeof dir === 'string' && dir !== '') candidates.push({ path: dir, kind: 'workspace' })
+        else if (dir !== undefined && dir !== null) {
+          onContractError?.(new HostContractError({
+            surface: 'server',
+            capability: 'workingDirectory',
+            feature: 'defaultDirectory',
+            expected: 'string | undefined',
+            actual: describeActual(dir),
+          }))
+        }
+      }
     } catch {
       // 服务未挂载：下面还有其它来源
     }
 
     try {
       const registry = ctx.get?.('workspaceRegistry') as { list?: () => unknown } | undefined
-      const list = typeof registry?.list === 'function' ? registry.list() : []
-      if (Array.isArray(list)) {
-        for (const workspace of list) {
-          const p = workspace !== null && typeof workspace === 'object' ? (workspace as { path?: unknown }).path : undefined
-          if (typeof p === 'string') candidates.push({ path: p, kind: 'workspace' })
+      if (registry !== undefined && registry !== null) {
+        if (typeof registry.list !== 'function') {
+          onContractError?.(new HostContractError({
+            surface: 'server',
+            capability: 'workspaceRegistry',
+            feature: 'list',
+            expected: 'function',
+            actual: describeActual(typeof registry === 'object' ? registry.list ?? registry : registry),
+          }))
+        } else {
+          const list = registry.list()
+          if (Array.isArray(list)) {
+            for (const workspace of list) {
+              const p = workspace !== null && typeof workspace === 'object' ? (workspace as { path?: unknown }).path : undefined
+              if (typeof p === 'string') candidates.push({ path: p, kind: 'workspace' })
+            }
+          }
         }
       }
     } catch {

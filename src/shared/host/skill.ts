@@ -10,6 +10,7 @@
  * 不是工具手册 —— 每个工具的参数在它们的 description 里，这里只讲**取舍与顺序**。
  * 正文放在 `workbench.skill.md`，构建时按文本内联（与样式表同一套 loader）。
  */
+import { describeActual, HostContractError } from './contract-error.js'
 import { NOTICE_SOURCE_KIND } from './session.js'
 import type { HostContext } from './types.js'
 import skillBody from './workbench.skill.md'
@@ -45,9 +46,35 @@ interface SkillRegistryLike {
  *
  * @param ctx - 宿主上下文。
  */
-export function mountWorkbenchSkill(ctx: HostContext): void {
-  const skills = ctx.get?.('skills') as SkillRegistryLike | undefined
-  if (skills?.register === undefined) return
+export function mountWorkbenchSkill(
+  ctx: HostContext,
+  onContractError?: (error: HostContractError) => void,
+): void {
+  let raw: unknown
+  try {
+    raw = ctx.get?.('skills')
+  } catch (error) {
+    onContractError?.(new HostContractError({
+      surface: 'server',
+      capability: 'skills',
+      feature: 'get',
+      expected: 'SkillRegistry service | undefined',
+      actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
+    }))
+    return
+  }
+  if (raw === undefined || raw === null) return
+  const skills = raw as SkillRegistryLike
+  if (typeof skills.register !== 'function') {
+    onContractError?.(new HostContractError({
+      surface: 'server',
+      capability: 'skills',
+      feature: 'register',
+      expected: 'function',
+      actual: describeActual(typeof raw === 'object' ? (raw as { register?: unknown }).register ?? raw : raw),
+    }))
+    return
+  }
   try {
     skills.register({
       name: WORKBENCH_SKILL_NAME,
@@ -55,7 +82,16 @@ export function mountWorkbenchSkill(ctx: HostContext): void {
       content: skillBody,
       source: NOTICE_SOURCE_KIND,
     })
-  } catch {
-    // 宿主版本不认这个形状（或同名冲突）时，别让它带崩整条 entry
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (!/already registered|duplicate/i.test(message)) {
+      onContractError?.(new HostContractError({
+        surface: 'server',
+        capability: 'skills',
+        feature: 'register()',
+        expected: 'valid skill registration',
+        actual: `threw: ${message}`,
+      }))
+    }
   }
 }

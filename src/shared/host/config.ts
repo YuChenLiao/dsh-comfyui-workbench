@@ -108,6 +108,8 @@ export interface Settings {
   atlasOrigin: string
   /** 个人素材库目录；null 表示用默认（~/.dsh-comfyui-workbench/personal-materials）。 */
   personalMaterialsDir: string | null
+  /** 额外挂载的本地 `cwb-material-pack/v1` 自定义素材包目录列表（含 pack.json 的目录或其父目录）。 */
+  customMaterialPackDirs: string[]
 }
 
 /** 环境变量 → 配置键（与既有插件同名，保证三个插件指向同一台服务）。 */
@@ -230,5 +232,6 @@ export function resolveSettings(input: unknown, env: NodeJS.ProcessEnv = process
     personalMaterialsDir: typeof raw.personalMaterialsDir === 'string' && raw.personalMaterialsDir.trim() !== ''
       ? raw.personalMaterialsDir.trim()
       : null,
+    customMaterialPackDirs: listOf(raw.customMaterialPackDirs),
   }
 }

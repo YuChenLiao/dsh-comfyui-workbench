@@ -14,7 +14,9 @@ import type { MaterialSource } from './shared/tools/types.js'
 import { resolveSettings } from './shared/host/config.js'
 import { resolveLogger } from './shared/host/logger.js'
 import { canonical, ensureDir, pluginDataDir, workflowsDir } from './shared/host/paths.js'
-import { resolveHostRoot } from './shared/host/adapter.js'
+import { createHostContractCollector, describeActual, HostContractError } from './shared/host/contract-error.js'
+import type { HostContractCollector, HostContractIssue, HostContractSeverity } from './shared/host/contract-error.js'
+import { onHostDispose, resolveHostRoot } from './shared/host/adapter.js'
 import type { HostContext } from './shared/host/types.js'
 import { resolveOutputDir } from './shared/host/workspace.js'
 import { sessionWorkspaceDir } from './shared/host/workspace.js'
@@ -81,6 +83,10 @@ export interface Runtime {
   exportWorkflows?: RouteHandler
   /** 各工具 entry 的注册结果（供 /config 展示）。 */
   tools: { registered: string[]; failed: Array<{ name: string; message: string }>; skipped: string[] }
+  /** 宿主契约告警汇总（可选服务破坏或早期边界异常，供 /doctor 与面板告警条展示）。 */
+  readonly hostContractErrors: HostContractIssue[]
+  /** 记录一条宿主契约错误（按特征去重）。 */
+  recordHostContractError: (error: HostContractError, severity?: HostContractSeverity) => void
 }
 
 /** 组件启用状态：由配置的 disabledComponents 推导。 */
@@ -124,29 +130,29 @@ interface Shared {
   tables: Map<string, RouteTable>
   /** HTTP 前缀是否已注册（跨 bundle 共享，避免重复注册被宿主拒绝）。 */
   httpMounted: boolean
+  /** 宿主契约错误去重收集器（跨 bundle 与 entry 共享）。 */
+  contractCollector: HostContractCollector
   /** 最近一次 acquire 的调用方 ctx：注册类操作要用它，而不是创建者的。 */
   currentCaller?: HostContext
 }
 
 const SHARED_PROP = '__dshComfyuiWorkbench'
 
-/**
- * 取共享状态。
- *
- * 关键：锚点是**根上下文**（见 resolveHostRoot），不是 entry 自己的 ctx，也不用 globalThis。
- * 已由真实 cordis 4.0.5 实测：每条 entry 的 ctx 是 `parent.extend({ fiber })` 出来的
- * 独立对象（兄弟之间不共享自有属性），而 globalThis 在宿主的模块加载器下同样不共享。
- * 只有根上下文是所有 entry 共同的原点；具体取法随宿主版本变，见 `resolveHostRoot`。
- */
 function sharedOf(ctx: HostContext): Shared {
-  // 根上下文的取法随 cordis 版本变（新版本是 ctx[Context.root] symbol，旧版本是 ctx.root
-  // 普通属性，读错的那个在 Proxy 上会直接抛错），统一交给适配层判断，见 resolveHostRoot。
-  const anchor = resolveHostRoot(ctx) as Record<string, Shared | undefined>
+  const earlyErrors: HostContractError[] = []
+  const anchor = resolveHostRoot(ctx, undefined, err => earlyErrors.push(err)) as Record<string, Shared | undefined>
   let slot = anchor[SHARED_PROP]
   if (slot === undefined) {
-    slot = { current: undefined, refs: 0, tables: new Map(), httpMounted: false }
+    slot = {
+      current: undefined,
+      refs: 0,
+      tables: new Map(),
+      httpMounted: false,
+      contractCollector: createHostContractCollector(),
+    }
     anchor[SHARED_PROP] = slot
   }
+  for (const err of earlyErrors) slot.contractCollector.record(err, 'degraded')
   return slot
 }
 
@@ -179,9 +185,20 @@ export function ensureHttp(ctx: HostContext, rt: Runtime): void {
   if (shared.httpMounted) return
 
   const server = ctx.get?.('webServer') as { register?: (route: unknown) => (() => void) | void } | undefined
-  if (server === undefined || typeof server.register !== 'function') {
+  if (server === undefined || server === null) {
     rt.warn('[comfyui-workbench] 拿不到 webServer 服务，面板接口未注册。')
     return
+  }
+  if (typeof server.register !== 'function') {
+    const err = new HostContractError({
+      surface: 'server',
+      capability: 'webServer',
+      feature: 'register',
+      expected: 'function',
+      actual: describeActual(typeof server === 'object' ? server.register ?? server : server),
+    })
+    rt.recordHostContractError(err, 'fatal')
+    throw err
   }
   const { createDispatch, PREFIX } = httpModule
   try {
@@ -247,12 +264,17 @@ function create(ctx: HostContext, config: unknown): Runtime {
   const logger = resolveLogger(ctx, 'comfyui-workbench')
   const warn = (message: string): void => { logger?.warn?.(message) }
   const info = (message: string): void => { logger?.info?.(message) }
+  const contractCollector = sharedOf(ctx).contractCollector
+  const recordHostContractError = (error: HostContractError, severity: HostContractSeverity = 'degraded'): void => {
+    contractCollector.record(error, severity)
+    warn(error.message)
+  }
 
   const flowDir = settings.workflowsDir ?? workflowsDir()
   const uploadsDir = settings.uploadsDir ?? `${pluginDataDir()}/uploads`
   ensureDir(uploadsDir)
 
-  const { guess, probe } = probeWorkspace(ctx)
+  const { guess, probe } = probeWorkspace(ctx, err => recordHostContractError(err, 'degraded'))
   const projectDir = guess !== undefined && guess.source !== 'cwd' ? guess.dir : undefined
   const resolved = resolveOutputDir(settings.outputDir, guess, pluginDataDir())
   const outputDir = resolved.dir
@@ -264,11 +286,12 @@ function create(ctx: HostContext, config: unknown): Runtime {
   // 会话产物目录登记表：相册的授权根也要含它，否则产物落对了却读不出来。
   const sessionOutputDirs = new Set<string>()
 
-  const resolveSessionDirFor = (agent: unknown): string | undefined => sessionWorkspaceDir(ctx, agent)
+  const resolveSessionDirFor = (agent: unknown): string | undefined =>
+    sessionWorkspaceDir(ctx, agent, err => recordHostContractError(err, 'degraded'))
 
   const resolveOutputDirFor = (agent: unknown): string => {
     if (settings.outputDir !== null) return settings.outputDir
-    const sessionDir = sessionWorkspaceDir(ctx, agent)
+    const sessionDir = resolveSessionDirFor(agent)
     if (sessionDir === undefined) return outputDir
     const dir = path.join(sessionDir, 'comfyui-output')
     ensureDir(dir)
@@ -315,9 +338,7 @@ function create(ctx: HostContext, config: unknown): Runtime {
   logTimer.unref?.()
   pumpLog()
   // 热重载会重新 create；不清掉的话每个旧实例都留一条定时器往死掉的 buffer 里 push
-  if (typeof ctx.effect === 'function') {
-    ctx.effect(() => () => { clearInterval(logTimer) }, 'runtime: log pump')
-  }
+  onHostDispose(ctx, 'runtime: log pump', () => { clearInterval(logTimer) })
 
   const client = new ComfyClient({
     baseUrl: () => supervisor.status().baseUrl,
@@ -330,14 +351,14 @@ function create(ctx: HostContext, config: unknown): Runtime {
 
   const rootsSettings = { ...settings, resolvedOutputDir: outputDir }
   const assertWritable = (dir: string, agent?: unknown): void => {
-    const roots = rootsOf(ctx, rootsSettings)
+    const roots = rootsOf(ctx, rootsSettings, err => recordHostContractError(err, 'degraded'))
     if (roots.length === 0) return
     // 会话级工作区可能还没登记进 registry（新开的工作区、或 registry 缓存过期）——
     // 只按 defaultDirectory 判的话，产物落在正确的工作区里却会被拦下来。
     if (isAuthorized(dir, roots)) return
     // 只放行 <会话工作区>/comfyui-output 这一棵，不把整个会话 cwd 变成授权面 ——
     // 会话 cwd 可以是盘根（实测设成 D:\ 就等于整盘放行），那样这道闸就形同虚设。
-    const sessionDir = sessionWorkspaceDir(ctx, agent)
+    const sessionDir = resolveSessionDirFor(agent)
     if (sessionDir !== undefined) {
       // 与 rootsOf 同语义：目标路径在 isAuthorized 里会先 realpath，
       // 这里不规范化的话，工作区是 junction / 符号链接时产物目录会把自己拒掉。
@@ -381,5 +402,9 @@ function create(ctx: HostContext, config: unknown): Runtime {
     track,
     materialRegistry: createMaterialRegistry(),
     tools: { registered: [], failed: [], skipped: [] },
+    get hostContractErrors(): HostContractIssue[] {
+      return contractCollector.list()
+    },
+    recordHostContractError,
   }
 }

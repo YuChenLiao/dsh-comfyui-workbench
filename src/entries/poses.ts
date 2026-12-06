@@ -119,6 +119,7 @@ function applyInner(ctx: HostContext, config: unknown): void {
   registerHostTools(ctx, [poseTool(deps)], {
     label: 'poses',
     missingMessage: '[comfyui-workbench] 拿不到 tools 服务，姿势工具未注册。',
+    onContractError: err => rt.recordHostContractError(err, 'fatal'),
   })
 
   const stats = index.stats()

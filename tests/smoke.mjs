@@ -66,7 +66,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cfa-smoke-'))
 process.env.USERPROFILE = root
 process.env.HOME = root
 
-const { applyAll } = await import('../lib/index.js')
+const { applyAll, markTestContext } = await import('../lib/index.js')
 const nested = path.join(root, 'out')
 fs.mkdirSync(nested, { recursive: true })
 
@@ -102,7 +102,7 @@ const outsideImage = path.join(outside, 'secret.png')
 fs.writeFileSync(outsideImage, png)
 
 let route = null
-const ctx = {
+const ctx = markTestContext({
   get(name) {
     if (name === 'webServer') {
       return {
@@ -119,7 +119,7 @@ const ctx = {
     callback()
     return () => {}
   },
-}
+})
 
 // 宿主会把进程 cwd 也算作一个根目录。这里把 cwd 切到临时目录，
 // 免得插件自己目录里的图片（例如 README 截图）污染计数断言。

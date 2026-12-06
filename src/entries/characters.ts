@@ -189,6 +189,7 @@ function applyInner(ctx: HostContext, config: unknown): void {
   registerHostTools(ctx, [characterTool({ index, images, uploadsDir })], {
     label: 'characters',
     missingMessage: '[comfyui-workbench] 拿不到 tools 服务，角色工具未注册。',
+    onContractError: err => rt.recordHostContractError(err, 'fatal'),
   })
 
   const stats = index.stats()

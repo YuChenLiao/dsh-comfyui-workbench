@@ -11,7 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
-import { foldPathCase, isAuthorized, probeWorkspace, resolveOutputDir, runTool, sessionWorkspaceDir, workspaceDirOf } from '../lib/index.js'
+import { foldPathCase, isAuthorized, markTestContext, probeWorkspace, resolveOutputDir, runTool, sessionWorkspaceDir, workspaceDirOf } from '../lib/index.js'
 
 const fakeCtx = (paths) => ({ get: (name) => (name === 'workspaceRegistry' ? { list: () => paths.map(item => ({ path: item })) } : undefined) })
 
@@ -322,7 +322,7 @@ test('assertWritable 的会话边界：只放 <会话>/comfyui-output 一棵', a
   const ws = path.join(base, "ws")
   fs.mkdirSync(ws, { recursive: true })
   try {
-    const ctx = {
+    const ctx = markTestContext({
       get: (name) =>
         name === 'workingDirectory'
           ? { defaultDirectory: path.join(os.homedir(), ".dsh", "profiles", "desktop"), get: () => ws }
@@ -330,7 +330,7 @@ test('assertWritable 的会话边界：只放 <会话>/comfyui-output 一棵', a
             ? { list: () => [{ path: path.join(base, "unrelated") }] }
             : undefined,
       root: {},
-    }
+    })
     const rt = acquire(ctx, {})
     const agent = { session: { id: "s" } }
     const out = rt.resolveOutputDirFor(agent)
@@ -368,7 +368,7 @@ test('junction 工作区：会话根必须规范化，否则产物目录把自�
     fs.mkdirSync(out, { recursive: true })
     fs.writeFileSync(path.join(out, "t2i_00006_.png"), "")
 
-    const ctx = {
+    const ctx = markTestContext({
       get: (name) =>
         name === 'workingDirectory'
           ? { defaultDirectory: path.join(os.homedir(), ".dsh", "profiles", "desktop"), get: () => link }
@@ -376,7 +376,7 @@ test('junction 工作区：会话根必须规范化，否则产物目录把自�
             ? { list: () => [{ path: path.join(base, "unrelated") }] }
             : undefined,
       root: {},
-    }
+    })
     const rt = acquire(ctx, {})
     const agent = { session: { id: "s" } }
     const resolved = rt.resolveOutputDirFor(agent)
@@ -400,7 +400,7 @@ test('相册的授权根要含会话产物目录', async () => {
   const ws = path.join(base, "ws")
   fs.mkdirSync(ws, { recursive: true })
   try {
-    const ctx = {
+    const ctx = markTestContext({
       get: (name) =>
         name === 'workingDirectory'
           ? { defaultDirectory: path.join(os.homedir(), ".dsh", "profiles", "desktop"), get: () => ws }
@@ -408,7 +408,7 @@ test('相册的授权根要含会话产物目录', async () => {
             ? { list: () => [{ path: path.join(base, "unrelated") }] }
             : undefined,
       root: {},
-    }
+    })
     const rt = acquire(ctx, {})
     const out = rt.resolveOutputDirFor({ session: { id: "s" } })
 
@@ -430,7 +430,7 @@ test('相册 roots 真的收到会话产物目录（接线不能断）', async (
   const ws = path.join(base, "ws")
   fs.mkdirSync(ws, { recursive: true })
   try {
-    const ctx = {
+    const ctx = markTestContext({
       get: (name) =>
         name === 'workingDirectory'
           ? { defaultDirectory: path.join(os.homedir(), ".dsh", "profiles", "desktop"), get: () => ws }
@@ -438,7 +438,7 @@ test('相册 roots 真的收到会话产物目录（接线不能断）', async (
             ? { list: () => [{ path: path.join(base, "unrelated") }] }
             : undefined,
       root: {},
-    }
+    })
     const rt = acquire(ctx, {})
     const out = rt.resolveOutputDirFor({ session: { id: "s" } })
 

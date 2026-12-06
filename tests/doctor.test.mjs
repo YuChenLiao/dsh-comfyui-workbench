@@ -198,3 +198,37 @@ test('runDoctor：只有 UNETLoader / DiffusionModelLoader（Flux / Anima / MOSS
   assert.equal(models.level, 'ok')
   assert.match(models.detail, /3 个 diffusion_models/)
 })
+
+test('runDoctor：存在 hostContractErrors 时追加 host 诊断项并按致命度判定 ok', async () => {
+  const warnReport = await runDoctor(healthyDeps({
+    hostContractErrors: [{
+      surface: 'server',
+      capability: 'sessionProjections',
+      feature: 'stateOf',
+      expected: 'function',
+      actual: 'object(empty)',
+      timestamp: Date.now(),
+      severity: 'degraded',
+      message: '[host-contract:server] sessionProjections.stateOf 契约不匹配',
+    }],
+  }))
+  assert.equal(warnReport.ok, true, 'degraded 级宿主异常记为 warn，不阻塞出图')
+  const warnHost = warnReport.items.find(item => item.id === 'host')
+  assert.equal(warnHost?.level, 'warn')
+  assert.match(warnHost?.detail ?? '', /sessionProjections\.stateOf/)
+
+  const fatalReport = await runDoctor(healthyDeps({
+    hostContractErrors: [{
+      surface: 'server',
+      capability: 'webServer',
+      feature: 'register',
+      expected: 'function',
+      actual: 'undefined',
+      timestamp: Date.now(),
+      severity: 'fatal',
+      message: '[host-contract:server] webServer.register 契约不匹配',
+    }],
+  }))
+  assert.equal(fatalReport.ok, false, 'fatal 级宿主契约破坏必须令自检 fail')
+  assert.equal(fatalReport.items.find(item => item.id === 'host')?.level, 'fail')
+})

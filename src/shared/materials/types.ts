@@ -246,7 +246,11 @@ export interface MaterialRegistry {
   materialize: (ref: string, slot: string, size: 'thumb' | 'full', uploadsDir: string) => Promise<MaterializeResult & { entry: MaterialHit }>
 }
 
-const VALID_PACK_ID = /^[a-z0-9][a-z0-9_-]{0,48}$/
+export const VALID_PACK_ID = /^[a-z0-9][a-z0-9_-]{0,48}$/
+
+export function isValidPackId(value: unknown): value is string {
+  return typeof value === 'string' && VALID_PACK_ID.test(value)
+}
 
 /** 拼全局引用。 */
 export function formatRef(packId: string, id: string): string {

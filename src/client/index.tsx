@@ -34,9 +34,10 @@ import { Terminal } from '../components/panel-terminal/client/Terminal.js'
 import { terminalActions } from '../components/panel-terminal/client/buttons.js'
 import { copyPrompt } from './actions.js'
 import { addImageToConversation, addToConversation, findComposerEditor, isVisibleElement, pasteFile, pickComposerEditor } from './conversation.js'
+import { HostContractError, isHostContractError } from '../shared/host/contract-error.js'
 import { hostLocale, navigateToConversation, navigateToWorkbench } from './host/runtime.js'
 import { composerStatusPropsFrom, inputDockPropsFrom, toolViewPropsFrom } from './host/props.js'
-import { mountComposerStatus, mountInputDock, mountToolView, mountWorkbenchEntries } from './host/slots.js'
+import { clearClientHostContractIssues, getClientHostContractIssues, mountComposerStatus, mountInputDock, mountToolView, mountWorkbenchEntries } from './host/slots.js'
 import type { ClientHostContext } from './host/types.js'
 import { shouldAutoFill, shouldLoadMore } from './scroll.js'
 import { metaLine, planPage } from './format.js'
@@ -174,4 +175,8 @@ export const __test = {
   navigateToConversation,
   navigateToWorkbench,
   hostLocale,
+  getClientHostContractIssues,
+  clearClientHostContractIssues,
+  HostContractError,
+  isHostContractError,
 }

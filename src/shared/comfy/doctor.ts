@@ -15,13 +15,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import type { HostContractIssue } from '../host/contract-error.js'
+
 /** 单项结论。 */
 export type DoctorLevel = 'ok' | 'warn' | 'fail'
 
 /** 一条诊断项。 */
 export interface DoctorItem {
   /** 稳定的机器可读 id（面板据此跳转/排序）。 */
-  id: 'service' | 'models' | 'workflows' | 'output' | 'gpu'
+  id: 'service' | 'models' | 'workflows' | 'output' | 'gpu' | 'host'
   title: string
   level: DoctorLevel
   /** 现状描述（会直接显示给用户）。 */
@@ -35,6 +37,8 @@ export interface DoctorReport {
   /** 没有 `fail` 项就算通过。 */
   ok: boolean
   items: DoctorItem[]
+  /** 宿主契约破坏异常清单（仅存在异常时附带）。 */
+  hostContractErrors?: HostContractIssue[]
 }
 
 /** 自检需要的外部能力（全部注入，`shared/comfy` 不认识组件层）。 */
@@ -51,6 +55,8 @@ export interface DoctorDeps {
   outputDir: string
   /** 可写性校验；抛错即不可写。 */
   assertWritable: (dir: string) => void
+  /** 宿主接口契约异常列表（可选；无异常时不追加 `host` 项）。 */
+  hostContractErrors?: readonly HostContractIssue[] | (() => readonly HostContractIssue[])
 }
 
 /** 从 `/object_info` 里按节点字段取枚举值（如 `ckpt_name`）。 */
@@ -216,7 +222,29 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       ...(gpu.vramGb >= 6 ? {} : { fix: '显存偏小，SDXL 可能 OOM；可以改用 SD1.5 或更小的分辨率。' }),
     })
 
-  return { ok: items.every(item => item.level !== 'fail'), items }
+  // 6. 宿主接口契约异常（仅当存在破坏性变更时追加，正常情况不污染五项清单）
+  const hostErrors = typeof deps.hostContractErrors === 'function'
+    ? deps.hostContractErrors()
+    : (deps.hostContractErrors ?? [])
+  if (hostErrors.length > 0) {
+    const hasFatal = hostErrors.some(issue => issue.severity === 'fatal')
+    const summary = hostErrors
+      .map(issue => `${issue.capability}.${issue.feature}（期望 ${issue.expected}，实际 ${issue.actual}）`)
+      .join('；')
+    items.push({
+      id: 'host',
+      title: '宿主接口契约',
+      level: hasFatal ? 'fail' : 'warn',
+      detail: `检测到 ${hostErrors.length} 项宿主契约异常：${summary}`,
+      fix: 'DSH 宿主或可选扩展接口与插件预期不一致，请核对宿主版本或更新工作台插件。',
+    })
+  }
+
+  return {
+    ok: items.every(item => item.level !== 'fail'),
+    items,
+    ...(hostErrors.length > 0 ? { hostContractErrors: [...hostErrors] } : {}),
+  }
 }
 
 /** 可以一键生成的开箱模板。 */

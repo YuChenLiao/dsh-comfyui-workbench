@@ -17,6 +17,8 @@
  * "能渲染但信息少"，不能抛错把整个对话流打崩。
  */
 
+import { describeActual, HostContractError } from '../../shared/host/contract-error.js'
+
 /** 工具卡片阶段。 */
 export type ToolViewPhase = 'preparing' | 'start' | 'result'
 
@@ -93,13 +95,44 @@ function textOf(content: unknown): string {
  *
  * @param host - 宿主原始 props。
  */
-export function toolViewPropsFrom(host: ToolViewHostProps): ToolViewProps {
+export function toolViewPropsFrom(
+  host: ToolViewHostProps,
+  onContractError?: (error: HostContractError) => void,
+): ToolViewProps {
+  if (host.phase !== undefined && host.phase !== 'preparing' && host.phase !== 'start' && host.phase !== 'result') {
+    onContractError?.(new HostContractError({
+      surface: 'client',
+      capability: 'slot.tool.call.toolview',
+      feature: 'phase',
+      expected: '"preparing" | "start" | "result"',
+      actual: describeActual(host.phase),
+    }))
+  }
+  if (host.block !== undefined && (host.block === null || typeof host.block !== 'object' || Array.isArray(host.block))) {
+    onContractError?.(new HostContractError({
+      surface: 'client',
+      capability: 'slot.tool.call.toolview',
+      feature: 'block',
+      expected: 'object({ content, isError, argsRaw })',
+      actual: describeActual(host.block),
+    }))
+  }
+
   const block = (host.block !== null && typeof host.block === 'object' ? host.block : {}) as {
     content?: unknown
     isError?: unknown
     error?: unknown
     argsRaw?: unknown
     call?: unknown
+  }
+  if (block.content !== undefined && !Array.isArray(block.content)) {
+    onContractError?.(new HostContractError({
+      surface: 'client',
+      capability: 'slot.tool.call.toolview',
+      feature: 'block.content',
+      expected: 'Array<{ type, text }>',
+      actual: describeActual(block.content),
+    }))
   }
 
   const phase: ToolViewPhase = host.phase === 'result'
@@ -132,7 +165,10 @@ export function toolViewPropsFrom(host: ToolViewHostProps): ToolViewProps {
  *
  * @param host - 宿主原始 props。
  */
-export function composerStatusPropsFrom(host: Record<string, unknown>): ComposerStatusProps {
+export function composerStatusPropsFrom(
+  host: Record<string, unknown>,
+  _onContractError?: (error: HostContractError) => void,
+): ComposerStatusProps {
   const sessionId = str(host.sessionId)
   return { ...(sessionId === undefined ? {} : { sessionId }) }
 }
@@ -145,8 +181,21 @@ export function composerStatusPropsFrom(host: Record<string, unknown>): Composer
  *
  * @param host - 宿主原始 props。
  */
-export function inputDockPropsFrom(host: Record<string, unknown>): InputDockProps {
-  const zone = (host.inputZone ?? host.zone ?? host) as { input?: unknown; session?: unknown }
+export function inputDockPropsFrom(
+  host: Record<string, unknown>,
+  onContractError?: (error: HostContractError) => void,
+): InputDockProps {
+  const rawZone = host.inputZone ?? host.zone
+  if (rawZone !== undefined && (rawZone === null || typeof rawZone !== 'object' || Array.isArray(rawZone))) {
+    onContractError?.(new HostContractError({
+      surface: 'client',
+      capability: 'slot.conversation.input.dock',
+      feature: 'inputZone',
+      expected: 'object({ session, input })',
+      actual: describeActual(rawZone),
+    }))
+  }
+  const zone = (rawZone !== null && typeof rawZone === 'object' ? rawZone : host) as { input?: unknown; session?: unknown }
   const input = (zone.input !== null && typeof zone.input === 'object' ? zone.input : {}) as { draft?: unknown; text?: unknown }
   const session = (zone.session !== null && typeof zone.session === 'object' ? zone.session : {}) as { id?: unknown }
   const draft = str(input.draft) ?? str(input.text) ?? str(host.draft) ?? ''

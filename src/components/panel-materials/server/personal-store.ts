@@ -94,12 +94,19 @@ export interface ImportBundleResult {
 
 export interface PersonalMaterialsStore extends MaterialPackProvider {
   dir: string
+  canReadAsset: (filePath: string) => boolean
   createEntry: (input: CreatePersonalEntryInput) => MaterialHit
   updateEntry: (id: string, patch: UpdatePersonalEntryPatch) => MaterialHit
   deleteEntry: (id: string) => boolean
   upsertCollection: (col: Omit<MaterialCollection, 'id'> & { id?: string }) => MaterialCollection
   deleteCollection: (id: string) => boolean
   exportZip: () => Buffer
+  importPackObject: (
+    incoming: MaterialPackFile,
+    mode?: 'merge' | 'rename',
+    resolveImage?: (media: MaterialMedia) => Buffer | undefined,
+  ) => ImportBundleResult
+  importDirectory: (dirOrPackFile: string, mode?: 'merge' | 'rename') => ImportBundleResult
   importBundle: (buffer: Buffer, mode?: 'merge' | 'rename') => ImportBundleResult
 }
 
@@ -291,9 +298,116 @@ export function createPersonalMaterialsStore(options: CreatePersonalStoreOptions
     return entry.media.find(m => m.slot === 'main') ?? entry.media[0]
   }
 
+  const importPackObject = (
+    incoming: MaterialPackFile,
+    mode: 'merge' | 'rename' = 'merge',
+    resolveImage?: (media: MaterialMedia) => Buffer | undefined,
+  ): ImportBundleResult => {
+    if (incoming.schema !== 'cwb-material-pack/v1' || !Array.isArray(incoming.entries)) {
+      throw new Error('素材包格式不对（期望 cwb-material-pack/v1）')
+    }
+
+    const current = readPack()
+    const existingIds = new Set(current.entries.map(e => e.id))
+    const addedEntries: MaterialEntry[] = []
+    const idRemap = new Map<string, string>()
+    let added = 0
+    let skipped = 0
+    let renamed = 0
+
+    for (const raw of incoming.entries) {
+      if (typeof raw.name !== 'string' || raw.name.trim() === '') continue
+      const rawId = typeof raw.id === 'string' && SAFE_ID.test(raw.id) ? raw.id : generateId('p')
+      let finalId = rawId
+      if (existingIds.has(finalId)) {
+        if (mode === 'merge') {
+          skipped += 1
+          continue
+        }
+        finalId = generateId('p')
+        renamed += 1
+      }
+      existingIds.add(finalId)
+      idRemap.set(rawId, finalId)
+
+      const media: MaterialMedia[] = []
+      if (resolveImage !== undefined) {
+        for (const m of Array.isArray(raw.media) ? raw.media : []) {
+          const imgBuf = resolveImage(m)
+          if (imgBuf === undefined) continue
+          const written = writeSlotImage(finalId, m.slot || 'main', m.label || m.slot || '主图', imgBuf)
+          media.push(written)
+        }
+      }
+
+      const role: MaterialRole = isMaterialRole(raw.role) ? raw.role : 'other'
+      const taxonomy = cleanStrings(raw.taxonomy, 2)
+      if (taxonomy.length === 0) taxonomy.push('导入素材')
+
+      addedEntries.push({
+        id: finalId,
+        role,
+        name: raw.name.trim(),
+        ...(typeof raw.en === 'string' && raw.en.trim() !== '' ? { en: raw.en.trim() } : {}),
+        ...(typeof raw.subtitle === 'string' && raw.subtitle.trim() !== '' ? { subtitle: raw.subtitle.trim() } : {}),
+        ...(typeof raw.description === 'string' && raw.description.trim() !== '' ? { description: raw.description.trim() } : {}),
+        taxonomy,
+        tags: cleanStrings(raw.tags, 40),
+        ...(typeof raw.prompt === 'string' && raw.prompt.trim() !== '' ? { prompt: raw.prompt.trim() } : {}),
+        ...(typeof raw.negativePrompt === 'string' && raw.negativePrompt.trim() !== '' ? { negativePrompt: raw.negativePrompt.trim() } : {}),
+        ...(raw.adult === true ? { adult: true } : {}),
+        media,
+        extra: {
+          ...(raw.extra ?? {}),
+          importedAt: new Date().toISOString(),
+        },
+      })
+      added += 1
+    }
+
+    const existingColIds = new Set((current.collections ?? []).map(c => c.id))
+    const addedCols: MaterialCollection[] = []
+    for (const rawCol of Array.isArray(incoming.collections) ? incoming.collections : []) {
+      if (typeof rawCol.name !== 'string' || rawCol.name.trim() === '') continue
+      let colId = typeof rawCol.id === 'string' && SAFE_ID.test(rawCol.id) ? rawCol.id : generateId('col')
+      if (existingColIds.has(colId)) {
+        if (mode === 'merge') continue
+        colId = generateId('col')
+      }
+      existingColIds.add(colId)
+      const refs = cleanStrings(rawCol.refs, 64).map(ref => {
+        if (ref.startsWith(`${PERSONAL_PACK_ID}:`)) {
+          const oldId = ref.slice(PERSONAL_PACK_ID.length + 1)
+          const mapped = idRemap.get(oldId)
+          if (mapped !== undefined) return `${PERSONAL_PACK_ID}:${mapped}`
+        }
+        return ref
+      })
+      addedCols.push({
+        id: colId,
+        name: rawCol.name.trim(),
+        ...(typeof rawCol.description === 'string' && rawCol.description.trim() !== '' ? { description: rawCol.description.trim() } : {}),
+        ...(typeof rawCol.palette === 'string' && rawCol.palette.trim() !== '' ? { palette: rawCol.palette.trim() } : {}),
+        refs,
+        ...(typeof rawCol.prompt === 'string' && rawCol.prompt.trim() !== '' ? { prompt: rawCol.prompt.trim() } : {}),
+      })
+    }
+
+    if (addedEntries.length > 0 || addedCols.length > 0) {
+      writePack({
+        ...current,
+        entries: [...addedEntries, ...current.entries],
+        collections: [...addedCols, ...(current.collections ?? [])],
+      })
+    }
+
+    return { added, skipped, renamed, collectionsAdded: addedCols.length }
+  }
+
   return {
     id: PERSONAL_PACK_ID,
     dir,
+    canReadAsset,
 
     manifest: () => buildPackManifest(readPack()),
 
@@ -588,6 +702,24 @@ export function createPersonalMaterialsStore(options: CreatePersonalStoreOptions
       return buildZip(files)
     },
 
+    importPackObject,
+
+    importDirectory: (dirOrPackFile, mode = 'merge') => {
+      const target = path.resolve(dirOrPackFile)
+      if (!fs.existsSync(target)) throw new Error(`素材包目录或文件不存在：${dirOrPackFile}`)
+      const stat = fs.statSync(target)
+      const packJsonPath = stat.isDirectory() ? path.join(target, 'pack.json') : target
+      const packDir = path.dirname(packJsonPath)
+      if (!fs.existsSync(packJsonPath)) throw new Error(`目录里找不到 pack.json：${packDir}`)
+      const incoming = JSON.parse(fs.readFileSync(packJsonPath, 'utf8')) as MaterialPackFile
+      return importPackObject(incoming, mode, media => {
+        const rel = media.full || media.thumb
+        if (typeof rel !== 'string' || rel.trim() === '') return undefined
+        const resolved = resolveInside(packDir, rel)
+        return fs.existsSync(resolved) ? fs.readFileSync(resolved) : undefined
+      })
+    },
+
     importBundle: (buffer, mode = 'merge') => {
       let incoming: MaterialPackFile
       const imageMap = new Map<string, Buffer>()
@@ -609,103 +741,7 @@ export function createPersonalMaterialsStore(options: CreatePersonalStoreOptions
         incoming = JSON.parse(buffer.toString('utf8')) as MaterialPackFile
       }
 
-      if (incoming.schema !== 'cwb-material-pack/v1' || !Array.isArray(incoming.entries)) {
-        throw new Error('素材包格式不对（期望 cwb-material-pack/v1）')
-      }
-
-      const current = readPack()
-      const existingIds = new Set(current.entries.map(e => e.id))
-      const addedEntries: MaterialEntry[] = []
-      const idRemap = new Map<string, string>()
-      let added = 0
-      let skipped = 0
-      let renamed = 0
-
-      for (const raw of incoming.entries) {
-        if (typeof raw.name !== 'string' || raw.name.trim() === '') continue
-        const rawId = typeof raw.id === 'string' && SAFE_ID.test(raw.id) ? raw.id : generateId('p')
-        let finalId = rawId
-        if (existingIds.has(finalId)) {
-          if (mode === 'merge') {
-            skipped += 1
-            continue
-          }
-          finalId = generateId('p')
-          renamed += 1
-        }
-        existingIds.add(finalId)
-        idRemap.set(rawId, finalId)
-
-        const media: MaterialMedia[] = []
-        for (const m of Array.isArray(raw.media) ? raw.media : []) {
-          const imgBuf = imageMap.get(m.full) ?? imageMap.get(m.thumb)
-          if (imgBuf === undefined) continue
-          const written = writeSlotImage(finalId, m.slot || 'main', m.label || m.slot || '主图', imgBuf)
-          media.push(written)
-        }
-
-        const role: MaterialRole = isMaterialRole(raw.role) ? raw.role : 'other'
-        const taxonomy = cleanStrings(raw.taxonomy, 2)
-        if (taxonomy.length === 0) taxonomy.push('导入素材')
-
-        addedEntries.push({
-          id: finalId,
-          role,
-          name: raw.name.trim(),
-          ...(typeof raw.en === 'string' && raw.en.trim() !== '' ? { en: raw.en.trim() } : {}),
-          ...(typeof raw.subtitle === 'string' && raw.subtitle.trim() !== '' ? { subtitle: raw.subtitle.trim() } : {}),
-          ...(typeof raw.description === 'string' && raw.description.trim() !== '' ? { description: raw.description.trim() } : {}),
-          taxonomy,
-          tags: cleanStrings(raw.tags, 40),
-          ...(typeof raw.prompt === 'string' && raw.prompt.trim() !== '' ? { prompt: raw.prompt.trim() } : {}),
-          ...(typeof raw.negativePrompt === 'string' && raw.negativePrompt.trim() !== '' ? { negativePrompt: raw.negativePrompt.trim() } : {}),
-          ...(raw.adult === true ? { adult: true } : {}),
-          media,
-          extra: {
-            ...(raw.extra ?? {}),
-            importedAt: new Date().toISOString(),
-          },
-        })
-        added += 1
-      }
-
-      const existingColIds = new Set((current.collections ?? []).map(c => c.id))
-      const addedCols: MaterialCollection[] = []
-      for (const rawCol of Array.isArray(incoming.collections) ? incoming.collections : []) {
-        if (typeof rawCol.name !== 'string' || rawCol.name.trim() === '') continue
-        let colId = typeof rawCol.id === 'string' && SAFE_ID.test(rawCol.id) ? rawCol.id : generateId('col')
-        if (existingColIds.has(colId)) {
-          if (mode === 'merge') continue
-          colId = generateId('col')
-        }
-        existingColIds.add(colId)
-        const refs = cleanStrings(rawCol.refs, 64).map(ref => {
-          if (ref.startsWith(`${PERSONAL_PACK_ID}:`)) {
-            const oldId = ref.slice(PERSONAL_PACK_ID.length + 1)
-            const mapped = idRemap.get(oldId)
-            if (mapped !== undefined) return `${PERSONAL_PACK_ID}:${mapped}`
-          }
-          return ref
-        })
-        addedCols.push({
-          id: colId,
-          name: rawCol.name.trim(),
-          ...(typeof rawCol.description === 'string' && rawCol.description.trim() !== '' ? { description: rawCol.description.trim() } : {}),
-          ...(typeof rawCol.palette === 'string' && rawCol.palette.trim() !== '' ? { palette: rawCol.palette.trim() } : {}),
-          refs,
-          ...(typeof rawCol.prompt === 'string' && rawCol.prompt.trim() !== '' ? { prompt: rawCol.prompt.trim() } : {}),
-        })
-      }
-
-      if (addedEntries.length > 0 || addedCols.length > 0) {
-        writePack({
-          ...current,
-          entries: [...addedEntries, ...current.entries],
-          collections: [...addedCols, ...(current.collections ?? [])],
-        })
-      }
-
-      return { added, skipped, renamed, collectionsAdded: addedCols.length }
+      return importPackObject(incoming, mode, media => imageMap.get(media.full) ?? imageMap.get(media.thumb))
     },
 
     invalidate: () => {

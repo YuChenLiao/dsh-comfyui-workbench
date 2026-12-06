@@ -19,13 +19,13 @@ import { importWorkflowFile } from '../lib/workflow.js'
 const isoHome = fs.mkdtempSync(path.join(os.tmpdir(), 'cwf-home-'))
 process.env.USERPROFILE = isoHome
 process.env.HOME = isoHome
-const { applyAll } = await import('../lib/index.js')
+const { applyAll, markTestContext } = await import('../lib/index.js')
 
 /** 起一个只含必要服务的假宿主。 */
 async function boot(config) {
   const prefixRoutes = []
   const tools = []
-  const ctx = {
+  const ctx = markTestContext({
     get(name) {
       if (name === 'webServer') {
         return {
@@ -48,7 +48,7 @@ async function boot(config) {
     effect(run) {
       return run()
     },
-  }
+  })
 
   const runtime = applyAll(ctx, config)
 

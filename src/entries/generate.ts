@@ -37,6 +37,7 @@ export function apply(ctx: HostContext, config: unknown): void {
     label: 'generate',
     track: dispose => rt.track(dispose),
     warn: rt.warn,
+    onContractError: err => rt.recordHostContractError(err, 'fatal'),
   })
   if (registerHost === undefined) {
     rt.warn('[comfyui-workbench] 拿不到 tools 服务，生图工具未注册。')
@@ -55,8 +56,8 @@ export function apply(ctx: HostContext, config: unknown): void {
     runWaitMaxMs: rt.settings.runWaitMaxMs,
     // 与面板同源：工具侧也能吃到 /ws 进度与潜空间预览（默认关，开关改完下一次提交生效）。
     progressStream: () => effectiveProgressStream(rt.settings, readToggles()),
-    // 宿主没这套投影时返回 undefined，工具侧用可选链调用。
-    presentDeliverables: createDeliverablesPresenter(ctx),
+    // 宿主没这套投影时返回 undefined，工具侧用可选链调用；若契约破坏则隔离降级并记录到 hostContractErrors。
+    presentDeliverables: createDeliverablesPresenter(ctx, err => rt.recordHostContractError(err, 'degraded')),
     // 组件 tool.sync-wait 关掉时，三个出图工具不再暴露 wait 参数。
     syncWait: !new Set(rt.settings.disabledComponents).has('tool.sync-wait'),
     overrides: new Map(),

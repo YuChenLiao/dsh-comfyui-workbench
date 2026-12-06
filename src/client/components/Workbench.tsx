@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 
 import { fetchConfig } from '../api.js'
+import type { HostContractIssueView } from '../api.js'
+import { getClientHostContractIssues } from '../host/slots.js'
 import type { Translate } from '../i18n.js'
 import WORKBENCH_CSS from '../styles.css'
 import { Gallery } from '../../components/panel-gallery/client/Gallery.js'
@@ -51,17 +53,33 @@ export function Workbench({ t, visible, embedded, goToConversation, openSidebar 
     'panel.atlas': true,
     'panel.personal': true,
   })
+  const [serverIssues, setServerIssues] = useState<HostContractIssueView[]>([])
+  const [bannerDismissed, setBannerDismissed] = useState(false)
 
   useEffect(() => {
     if (!visible) return undefined
     let alive = true
     fetchConfig()
       .then(config => {
-        if (alive && config.components !== undefined) setEnabled(config.components)
+        if (!alive) return
+        if (config.components !== undefined) setEnabled(config.components)
+        if (Array.isArray(config.hostContractErrors)) setServerIssues(config.hostContractErrors)
       })
       .catch(() => { /* 拿不到配置就按全开，至少能用 */ })
     return () => { alive = false }
   }, [visible])
+
+  const contractIssues = [...serverIssues]
+  for (const issue of getClientHostContractIssues()) {
+    const dup = contractIssues.some(item => (
+      item.surface === issue.surface
+      && item.capability === issue.capability
+      && item.feature === issue.feature
+      && item.expected === issue.expected
+      && item.actual === issue.actual
+    ))
+    if (!dup) contractIssues.push(issue)
+  }
 
   const anyMaterialPackOn = MATERIAL_SUB_COMPONENTS.some(key => enabled[key] !== false)
   const available = TABS.filter(item => {
@@ -78,6 +96,25 @@ export function Workbench({ t, visible, embedded, goToConversation, openSidebar 
         确保从资产库灯箱点「存为素材」打开 PersonalEditor 弹层时样式始终生效。
       */}
       <style>{[WORKBENCH_CSS, TAGS_CSS, MATERIALS_CSS].join('\n')}</style>
+      {contractIssues.length > 0 && !bannerDismissed ? (
+        <aside className="cwb-contract-banner" role="alert">
+          <div className="cwb-contract-head">
+            <strong>{t('hostContractTitle')} ({contractIssues.length})</strong>
+            <button type="button" className="cwf-ghost" onClick={() => setBannerDismissed(true)}>
+              {t('hostContractDismiss')}
+            </button>
+          </div>
+          <ul className="cwb-contract-list">
+            {contractIssues.map((issue, idx) => (
+              <li key={`${issue.surface}:${issue.capability}:${issue.feature}:${idx}`} className="cwb-contract-item">
+                <code>[{issue.surface}] {issue.capability}.{issue.feature}</code>
+                <span>{issue.expected} ≠ {issue.actual}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="cwf-hint">{t('hostContractHint')}</div>
+        </aside>
+      ) : null}
       {available.length === 0 ? (
         <div className="cwf-empty">
           <div className="cwf-empty-title">{t('allPanelsOff')}</div>

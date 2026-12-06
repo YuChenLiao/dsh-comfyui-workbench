@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { describeActual, HostContractError } from './contract-error.js'
 import { foldPathCase } from './paths.js'
 
 /** 只要求能按名字取服务。 */
@@ -75,7 +76,10 @@ export function workspaceDirOf(ctx: ServiceBag): WorkspaceGuess | undefined {
  *
  * @param ctx - 宿主上下文。
  */
-export function probeWorkspace(ctx: ServiceBag): { guess: WorkspaceGuess | undefined; probe: WorkspaceProbe } {
+export function probeWorkspace(
+  ctx: ServiceBag,
+  onContractError?: (error: HostContractError) => void,
+): { guess: WorkspaceGuess | undefined; probe: WorkspaceProbe } {
   const cwd = process.cwd()
   const probe: WorkspaceProbe = {
     env: typeof process.env.DSH_WORKSPACE === 'string' && process.env.DSH_WORKSPACE.trim() !== '' ? process.env.DSH_WORKSPACE : null,
@@ -113,16 +117,52 @@ export function probeWorkspace(ctx: ServiceBag): { guess: WorkspaceGuess | undef
   // 之前只靠 workspaceRegistry.list() 的返回顺序猜，cwd 匹配不上时取第一个 ——
   // 那个顺序跟用户当前在哪个工作区无关，产物会落到不相关的工作区里。
   try {
-    const wd = ctx.get?.('workingDirectory') as { defaultDirectory?: unknown } | undefined
-    const dir = wd?.defaultDirectory
-    // 先记原值：被排除时也要能从诊断里看出【它本来是哪个路径】，否则分不清
-    // 「服务没挂载」和「路径被判成内部目录」。
-    if (typeof dir === 'string' && dir !== '') probe.workingDirectory = dir
-    if (typeof dir === 'string' && dir !== '' && !looksInternal(dir)) {
-      return { guess: { dir: path.resolve(dir), source: 'workingDirectory' as const }, probe }
+    const wdRaw = ctx.get?.('workingDirectory')
+    if (wdRaw !== undefined && wdRaw !== null) {
+      if (typeof wdRaw !== 'object') {
+        onContractError?.(new HostContractError({
+          surface: 'server',
+          capability: 'workingDirectory',
+          feature: 'service',
+          expected: 'object({ defaultDirectory?: string, get?: fn })',
+          actual: describeActual(wdRaw),
+        }))
+      } else {
+        const wd = wdRaw as { defaultDirectory?: unknown; get?: unknown }
+        const dir = wd.defaultDirectory
+        if (dir !== undefined && dir !== null && typeof dir !== 'string') {
+          onContractError?.(new HostContractError({
+            surface: 'server',
+            capability: 'workingDirectory',
+            feature: 'defaultDirectory',
+            expected: 'string | undefined',
+            actual: describeActual(dir),
+          }))
+        } else if (dir === undefined && typeof wd.get !== 'function') {
+          onContractError?.(new HostContractError({
+            surface: 'server',
+            capability: 'workingDirectory',
+            feature: 'defaultDirectory',
+            expected: 'defaultDirectory property or get()',
+            actual: describeActual(wdRaw),
+          }))
+        }
+        // 先记原值：被排除时也要能从诊断里看出【它本来是哪个路径】，否则分不清
+        // 「服务没挂载」和「路径被判成内部目录」。
+        if (typeof dir === 'string' && dir !== '') probe.workingDirectory = dir
+        if (typeof dir === 'string' && dir !== '' && !looksInternal(dir)) {
+          return { guess: { dir: path.resolve(dir), source: 'workingDirectory' as const }, probe }
+        }
+      }
     }
-  } catch {
-    // 服务未挂载：继续往下探
+  } catch (error) {
+    onContractError?.(new HostContractError({
+      surface: 'server',
+      capability: 'workingDirectory',
+      feature: 'get',
+      expected: 'workingDirectory service | undefined',
+      actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
+    }))
   }
 
   let paths: string[] = []
@@ -130,13 +170,40 @@ export function probeWorkspace(ctx: ServiceBag): { guess: WorkspaceGuess | undef
     // 服务名是 workspaceRegistry —— `workspace` 只是它在 storages 里的**域名**
     // （workspace.json 的 unit.name），不是 ctx 上的服务名。仓内 authz/roots.ts 用的就是前者。
     const service = ctx.get?.('workspaceRegistry') as { list?: () => unknown } | undefined
-    const raw = typeof service?.list === 'function' ? service.list() : []
-    if (Array.isArray(raw)) {
-      paths = raw
-        .map(item => (item !== null && typeof item === 'object' ? (item as { path?: unknown }).path : undefined))
-        .filter((item): item is string => typeof item === 'string' && item !== '')
+    if (service !== undefined && service !== null) {
+      if (typeof service.list !== 'function') {
+        onContractError?.(new HostContractError({
+          surface: 'server',
+          capability: 'workspaceRegistry',
+          feature: 'list',
+          expected: 'function',
+          actual: describeActual(typeof service === 'object' ? service.list ?? service : service),
+        }))
+      } else {
+        const raw = service.list()
+        if (!Array.isArray(raw)) {
+          onContractError?.(new HostContractError({
+            surface: 'server',
+            capability: 'workspaceRegistry',
+            feature: 'list()',
+            expected: 'Array<{ path: string }>',
+            actual: describeActual(raw),
+          }))
+        } else {
+          paths = raw
+            .map(item => (item !== null && typeof item === 'object' ? (item as { path?: unknown }).path : undefined))
+            .filter((item): item is string => typeof item === 'string' && item !== '')
+        }
+      }
     }
-  } catch {
+  } catch (error) {
+    onContractError?.(new HostContractError({
+      surface: 'server',
+      capability: 'workspaceRegistry',
+      feature: 'list',
+      expected: 'workspaceRegistry service | undefined',
+      actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
+    }))
     paths = []
   }
 
@@ -171,7 +238,11 @@ export function probeWorkspace(ctx: ServiceBag): { guess: WorkspaceGuess | undef
  * @param ctx - 宿主上下文。
  * @param agent - 发起本次调用的 Agent（ToolExec.agent）。
  */
-export function sessionWorkspaceDir(ctx: ServiceBag, agent: unknown): string | undefined {
+export function sessionWorkspaceDir(
+  ctx: ServiceBag,
+  agent: unknown,
+  onContractError?: (error: HostContractError) => void,
+): string | undefined {
   if (agent === null || typeof agent !== 'object') return undefined
   const holder = agent as { session?: unknown; sessionId?: unknown; id?: unknown }
   const session = holder.session ?? holder.sessionId ?? holder.id
@@ -180,13 +251,39 @@ export function sessionWorkspaceDir(ctx: ServiceBag, agent: unknown): string | u
   let service: unknown
   try {
     service = ctx.get?.('workingDirectory')
-  } catch {
+  } catch (error) {
+    onContractError?.(new HostContractError({
+      surface: 'server',
+      capability: 'workingDirectory',
+      feature: 'get',
+      expected: 'workingDirectory service | undefined',
+      actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
+    }))
     return undefined
   }
-  if (service === null || typeof service !== 'object') return undefined
+  if (service === null || service === undefined) return undefined
+  if (typeof service !== 'object') {
+    onContractError?.(new HostContractError({
+      surface: 'server',
+      capability: 'workingDirectory',
+      feature: 'service',
+      expected: 'object({ get: fn })',
+      actual: describeActual(service),
+    }))
+    return undefined
+  }
 
   const getter = (service as { get?: unknown }).get
-  if (typeof getter !== 'function') return undefined
+  if (typeof getter !== 'function') {
+    onContractError?.(new HostContractError({
+      surface: 'server',
+      capability: 'workingDirectory',
+      feature: 'get()',
+      expected: 'function',
+      actual: describeActual(getter),
+    }))
+    return undefined
+  }
 
   let result: unknown
   try {

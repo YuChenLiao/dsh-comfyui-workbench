@@ -1,6 +1,25 @@
+import { createHostContractCollector, describeActual, HostContractError } from '../../shared/host/contract-error.js'
+import type { HostContractIssue, HostContractSeverity } from '../../shared/host/contract-error.js'
 import { composerStatusPropsFrom, inputDockPropsFrom, toolViewPropsFrom } from './props.js'
 import type { ComposerStatusProps, InputDockProps, ToolViewProps } from './props.js'
 import type { BetterSidebarLike, ClientHostContext, SlotRegistryLike } from './types.js'
+
+const clientContracts = createHostContractCollector()
+
+/** 读取前端契约告警列表（由 slots / betterSidebar / layout / props 适配器汇总）。 */
+export function getClientHostContractIssues(): HostContractIssue[] {
+  return clientContracts.list()
+}
+
+/** 记录一条前端宿主契约错误（按特征去重）。 */
+export function recordClientContractError(error: HostContractError, severity: HostContractSeverity = 'degraded'): HostContractIssue {
+  return clientContracts.record(error, severity)
+}
+
+/** 测试用：清空前端契约告警缓冲。 */
+export function clearClientHostContractIssues(): void {
+  clientContracts.clear()
+}
 
 /** 主面板 id（`sidebar.panellist` 与 `main` 的 key 必须一致，否则点图标切不过去）。 */
 export const PANEL_ID = 'comfyui-workbench'
@@ -30,27 +49,39 @@ export interface SlotMountOptions {
 }
 
 function resolveSlots(ctx: ClientHostContext): SlotRegistryLike | undefined {
-  const slots = ctx.get?.('slots') as Partial<SlotRegistryLike> | undefined
-  if (slots === undefined || slots === null || typeof slots.inject !== 'function' || typeof slots.register !== 'function') {
-    return undefined
+  const raw = ctx.get?.('slots')
+  if (raw === undefined || raw === null) return undefined
+  const slots = raw as Partial<SlotRegistryLike>
+  if (typeof slots !== 'object' || typeof slots.inject !== 'function' || typeof slots.register !== 'function') {
+    const feature = typeof slots !== 'object'
+      ? 'service'
+      : typeof slots.inject !== 'function'
+        ? 'inject'
+        : 'register'
+    const err = new HostContractError({
+      surface: 'client',
+      capability: 'slots',
+      feature,
+      expected: 'object({ inject: fn, register: fn })',
+      actual: describeActual(typeof raw === 'object' ? (raw as Record<string, unknown>)[feature] ?? raw : raw),
+    })
+    recordClientContractError(err, 'fatal')
+    throw err
   }
   return slots as SlotRegistryLike
 }
 
 /** 宿主 props → 组件 props 的归一化函数。 */
-export type SlotPropsAdapter = (hostProps: Record<string, unknown>) => unknown
+export type SlotPropsAdapter = (
+  hostProps: Record<string, unknown>,
+  onContractError?: (error: HostContractError) => void,
+) => unknown
 
 /**
  * 往一个槽位注册组件。
  *
  * `adapter` 是适配层的另一半：给了它，组件收到的是**归一化后**的 props，
  * 而不是宿主原始形状；没给就原样透传（用于不需要映射的位置）。
- *
- * @param ctx - 客户端上下文。
- * @param slotName - 槽位名。
- * @param options - 注册参数（key / id / order / label）。
- * @param component - 组件。
- * @param adapter - 可选的 props 归一化。
  */
 function mountSlot(
   ctx: ClientHostContext,
@@ -62,11 +93,26 @@ function mountSlot(
   const slots = resolveSlots(ctx)
   if (slots === undefined) return false
 
+  const onContractError = (error: HostContractError): void => {
+    recordClientContractError(error, 'degraded')
+  }
   const rendered = adapter === undefined
     ? component
-    : (hostProps: Record<string, unknown>) => (component as (props: unknown) => unknown)(adapter(hostProps))
+    : (hostProps: Record<string, unknown>) => (component as (props: unknown) => unknown)(adapter(hostProps, onContractError))
 
-  slots.inject(slotName, () => slots.register({ ...options, name: slotName }, rendered))
+  try {
+    slots.inject(slotName, () => slots.register({ ...options, name: slotName }, rendered))
+  } catch (error) {
+    const err = new HostContractError({
+      surface: 'client',
+      capability: 'slots',
+      feature: `inject(${slotName})`,
+      expected: 'successful slot registration',
+      actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
+    })
+    recordClientContractError(err, 'fatal')
+    throw err
+  }
   return true
 }
 
@@ -88,29 +134,63 @@ export function mountWorkbenchEntries(
     try {
       sidebar.openTab({ type: TAB_ID })
       return true
-    } catch {
+    } catch (error) {
+      recordClientContractError(new HostContractError({
+        surface: 'client',
+        capability: 'betterSidebar',
+        feature: 'openTab',
+        expected: 'openTab({ type: string }) without error',
+        actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
+      }), 'degraded')
       return false
     }
   }
 
   ctx.inject?.(['betterSidebar'], scope => {
     const service = scope?.betterSidebar
-    if (service === undefined || typeof service.registerTab !== 'function') return
+    if (service === undefined || service === null || typeof service.registerTab !== 'function' || typeof service.openTab !== 'function') {
+      const feature = service === undefined || service === null
+        ? 'service'
+        : typeof service.registerTab !== 'function'
+          ? 'registerTab'
+          : 'openTab'
+      const err = new HostContractError({
+        surface: 'client',
+        capability: 'betterSidebar',
+        feature,
+        expected: 'object({ registerTab: fn, openTab: fn })',
+        actual: describeActual(service),
+      })
+      recordClientContractError(err, 'degraded')
+      console.warn(err.message)
+      return
+    }
 
     const register = (): (() => void) => {
-      const dispose = service.registerTab({
-        id: TAB_ID,
-        title: handlers.title,
-        description: handlers.description,
-        icon: handlers.renderTabIcon,
-        order: 40,
-        single: true,
-        component: handlers.renderTab,
-      })
-      sidebar = service
-      return () => {
-        sidebar = null
-        dispose()
+      try {
+        const dispose = service.registerTab({
+          id: TAB_ID,
+          title: handlers.title,
+          description: handlers.description,
+          icon: handlers.renderTabIcon,
+          order: 40,
+          single: true,
+          component: handlers.renderTab,
+        })
+        sidebar = service
+        return () => {
+          sidebar = null
+          dispose()
+        }
+      } catch (error) {
+        recordClientContractError(new HostContractError({
+          surface: 'client',
+          capability: 'betterSidebar',
+          feature: 'registerTab()',
+          expected: 'disposer function',
+          actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
+        }), 'degraded')
+        return () => {}
       }
     }
 

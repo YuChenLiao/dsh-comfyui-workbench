@@ -38,6 +38,18 @@ export interface TogglesView {
   runWaitSource: 'toggle' | 'config'
 }
 
+/** 宿主接口契约异常记录（与服务端 HostContractIssue 同形）。 */
+export interface HostContractIssueView {
+  surface: 'server' | 'client'
+  capability: string
+  feature: string
+  expected: string
+  actual: string
+  timestamp: number
+  severity: 'fatal' | 'degraded'
+  message: string
+}
+
 /** 宿主配置（界面上要显示的默认路径等）。 */
 export interface HostConfig {
   baseUrl: string
@@ -50,6 +62,8 @@ export interface HostConfig {
   /** 各组件是否启用。 */
   components?: Record<string, boolean>
   tools?: { registered: string[]; failed: Array<{ name: string; message: string }>; skipped: string[] }
+  /** 宿主契约异常列表（仅异常时出现）。 */
+  hostContractErrors?: HostContractIssueView[]
   /** 面板开关（`progressStream` 等）。 */
   toggles?: TogglesView
 }
@@ -958,6 +972,7 @@ export interface DoctorItem {
 export interface DoctorReport {
   ok: boolean
   items: DoctorItem[]
+  hostContractErrors?: HostContractIssueView[]
 }
 
 /** 跑一次环境自检。 */
@@ -965,10 +980,16 @@ export async function fetchDoctor(): Promise<DoctorReport> {
   const data = await apiJson('/doctor')
   const report = data.report
   if (report === null || typeof report !== 'object') throw new Error('自检没有返回结论')
-  const bag = report as { ok?: unknown; items?: unknown }
+  const bag = report as { ok?: unknown; items?: unknown; hostContractErrors?: unknown }
+  const hostErrors = Array.isArray(bag.hostContractErrors)
+    ? (bag.hostContractErrors as HostContractIssueView[])
+    : Array.isArray(data.hostContractErrors)
+      ? (data.hostContractErrors as HostContractIssueView[])
+      : undefined
   return {
     ok: bag.ok === true,
     items: Array.isArray(bag.items) ? (bag.items as DoctorItem[]) : [],
+    ...(hostErrors === undefined ? {} : { hostContractErrors: hostErrors }),
   }
 }
 

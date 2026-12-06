@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 
+import { describeActual, HostContractError } from './contract-error.js'
 import type { HostContext, LoggerLike } from './types.js'
 
 /**
@@ -110,32 +111,80 @@ interface AppendableSession {
  * @param ctx - 服务端上下文。
  * @returns 写入器；宿主不支持时 `undefined`。
  */
-export function createDeliverablesPresenter(ctx: HostContext): DeliverablesPresenter | undefined {
-  let projections: SessionProjectionsLike | undefined
+export function createDeliverablesPresenter(
+  ctx: HostContext,
+  onContractError?: (error: HostContractError) => void,
+): DeliverablesPresenter | undefined {
+  let raw: unknown
   try {
-    const candidate = ctx.get?.('sessionProjections') as Partial<SessionProjectionsLike> | undefined
-    if (candidate !== undefined && candidate !== null && typeof candidate.stateOf === 'function') {
-      projections = candidate as SessionProjectionsLike
-    }
-  } catch {
-    // 服务未挂载：交付物登记整体缺席
+    raw = ctx.get?.('sessionProjections')
+  } catch (error) {
+    // 宿主读取服务时抛错：隔离降级，同时上报契约异常。
+    onContractError?.(new HostContractError({
+      surface: 'server',
+      capability: 'sessionProjections',
+      feature: 'get',
+      expected: 'SessionProjections service | undefined',
+      actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
+    }))
+    return undefined
   }
-  if (projections === undefined) return undefined
-  const service = projections
+  // 可选服务未安装：静默缺席，不上报契约错误
+  if (raw === undefined || raw === null) return undefined
+  if (typeof (raw as Partial<SessionProjectionsLike>).stateOf !== 'function') {
+    onContractError?.(new HostContractError({
+      surface: 'server',
+      capability: 'sessionProjections',
+      feature: 'stateOf',
+      expected: 'function',
+      actual: describeActual(typeof raw === 'object' ? (raw as { stateOf?: unknown }).stateOf ?? raw : raw),
+    }))
+    return undefined
+  }
+  const service = raw as SessionProjectionsLike
 
   return (agent, files, callId) => {
     if (files.length === 0) return
     try {
       const session = (agent as { session?: unknown } | undefined)?.session as AppendableSession | undefined
-      if (session === undefined || session === null || typeof session.append !== 'function') return
+      if (session === undefined || session === null) return
+      if (typeof session.append !== 'function') {
+        onContractError?.(new HostContractError({
+          surface: 'server',
+          capability: 'session',
+          feature: 'append',
+          expected: 'function',
+          actual: describeActual(typeof session === 'object' ? (session as { append?: unknown }).append ?? session : session),
+        }))
+        return
+      }
 
       const boundary = service.stateOf(session, 'turnBoundary') as
         | { lastTurn?: unknown; openTurnStartSeq?: unknown }
         | undefined
+      if (boundary !== undefined && boundary !== null && typeof boundary !== 'object') {
+        onContractError?.(new HostContractError({
+          surface: 'server',
+          capability: 'sessionProjections',
+          feature: 'turnBoundary',
+          expected: 'object | undefined',
+          actual: describeActual(boundary),
+        }))
+        return
+      }
       // 回合已关闭：写进去也没人渲染，不如不写（会污染 durable log）
-      if (boundary === undefined || boundary.openTurnStartSeq === null || boundary.openTurnStartSeq === undefined) return
+      if (boundary === undefined || boundary === null || boundary.openTurnStartSeq === null || boundary.openTurnStartSeq === undefined) return
       const turn = boundary.lastTurn
-      if (typeof turn !== 'number') return
+      if (typeof turn !== 'number') {
+        onContractError?.(new HostContractError({
+          surface: 'server',
+          capability: 'sessionProjections',
+          feature: 'turnBoundary.lastTurn',
+          expected: 'number',
+          actual: describeActual(turn),
+        }))
+        return
+      }
 
       session.append('deliverables/presented', {
         turn,

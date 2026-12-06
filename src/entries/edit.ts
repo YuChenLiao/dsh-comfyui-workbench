@@ -34,6 +34,7 @@ export function apply(ctx: HostContext, config: unknown): void {
     label: 'edit',
     track: dispose => rt.track(dispose),
     warn: rt.warn,
+    onContractError: err => rt.recordHostContractError(err, 'fatal'),
   })
   if (registerHost === undefined) {
     rt.warn('[comfyui-workbench] 拿不到 tools 服务，工作流编辑工具未注册。')

@@ -133,6 +133,8 @@
         atlasOrigin: https://gladosai.github.io/female-appearance-atlas
         # 个人素材库目录；不写则用 ~/.dsh-comfyui-workbench/personal-materials。
         personalMaterialsDir: null
+        # 额外挂载的本地自定义素材包目录（符合 cwb-material-pack/v1，内含 pack.json，或包含多个子包目录）。
+        customMaterialPackDirs: []
     - id: comfyui-workbench:gallery
       name: dsh-comfyui-workbench/gallery
       config: *cwf

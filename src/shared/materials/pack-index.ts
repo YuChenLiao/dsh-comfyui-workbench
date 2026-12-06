@@ -10,7 +10,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { searchWithPrefixFallback } from '../search/fallback.js'
-import { scoreMaterialMatch } from './registry.js'
+import { extOfMediaType, mediaTypeOf } from './image-cache.js'
+import { scoreMaterialMatch, validateMaterialPackData } from './registry.js'
 import { formatRef } from './types.js'
 import type {
   MaterialCollection,
@@ -18,6 +19,7 @@ import type {
   MaterialHit,
   MaterialPackFile,
   MaterialPackManifest,
+  MaterialPackProvider,
   MaterialSearchOptions,
   MaterialSearchResult,
   TaxonomyFacet,
@@ -273,4 +275,129 @@ export function createPackIndex(options: CreatePackIndexOptions): PackIndex {
       stamp = ''
     },
   }
+}
+
+const LOCAL_MAX_IMAGE_BYTES = 16 * 1024 * 1024
+
+function resolvePackInside(rootDir: string, relativePath: string): string {
+  const normalized = relativePath.replace(/\\/g, '/')
+  if (normalized === '' || normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized) || normalized.includes('..')) {
+    throw new Error(`非法素材路径：${relativePath}`)
+  }
+  const full = path.resolve(rootDir, normalized)
+  const base = path.resolve(rootDir)
+  if (full !== base && !full.startsWith(`${base}${path.sep}`)) {
+    throw new Error(`素材路径越界：${relativePath}`)
+  }
+  return full
+}
+
+function readLocalPackImage(rootDir: string, relativePath: string): { buffer: Buffer; mediaType: string; ext: string } {
+  const full = resolvePackInside(rootDir, relativePath)
+  if (!fs.existsSync(full)) throw new Error(`素材图片不存在：${relativePath}`)
+  const buffer = fs.readFileSync(full)
+  if (buffer.length < 32) throw new Error(`素材图片内容过小：${relativePath}`)
+  if (buffer.length > LOCAL_MAX_IMAGE_BYTES) throw new Error(`素材图片超过 ${LOCAL_MAX_IMAGE_BYTES / 1024 / 1024} MB 上限`)
+  const mediaType = mediaTypeOf(buffer)
+  if (mediaType === undefined) throw new Error(`只支持 PNG / JPEG / WebP 图片：${relativePath}`)
+  return { buffer, mediaType, ext: extOfMediaType(mediaType) }
+}
+
+/**
+ * 从外挂本地目录（内含标准 `cwb-material-pack/v1` `pack.json` + 可选图片）挂载只读素材包。
+ */
+export function createLocalMaterialPack(options: { dir: string }): MaterialPackProvider {
+  const dir = path.resolve(options.dir)
+  const packJsonPath = path.join(dir, 'pack.json')
+  if (!fs.existsSync(packJsonPath)) {
+    throw new Error(`自定义素材包目录缺少 pack.json：${dir}`)
+  }
+  const initial = validateMaterialPackData(JSON.parse(fs.readFileSync(packJsonPath, 'utf8')))
+  const index = createPackIndex({ dataDir: dir, packDir: '.', bundledFile: packJsonPath })
+
+  const findMedia = (entry: MaterialEntry, slot: string): MaterialEntry['media'][number] | undefined => {
+    if (slot !== '') {
+      const exact = entry.media.find(m => m.slot === slot)
+      if (exact !== undefined) return exact
+    }
+    return entry.media.find(m => m.slot === 'main') ?? entry.media[0]
+  }
+
+  return {
+    id: initial.id,
+    manifest: () => ({ ...index.manifest(), kind: 'local', writable: false }),
+    search: opts => index.search(opts),
+    get: id => index.get(id),
+    collections: query => index.collections(query),
+    fetchImage: async (id, slot, size) => {
+      const entry = index.get(id)
+      if (entry === undefined) throw new Error(`素材包 ${initial.id} 没有：${id}`)
+      const media = findMedia(entry, slot)
+      if (media === undefined) throw new Error(`素材 ${id} 没有图片`)
+      const rel = size === 'thumb' && media.thumb !== '' ? media.thumb : media.full
+      const { buffer, mediaType } = readLocalPackImage(dir, rel)
+      return { buffer, mediaType, from: 'local' }
+    },
+    fetchFile: async relativePath => {
+      const { buffer, mediaType } = readLocalPackImage(dir, relativePath)
+      return { buffer, mediaType, from: 'local' }
+    },
+    materialize: async (id, slot, size, uploadsDir) => {
+      const entry = index.get(id)
+      if (entry === undefined) throw new Error(`素材包 ${initial.id} 没有：${id}`)
+      const media = findMedia(entry, slot)
+      if (media === undefined) throw new Error(`素材 ${id} 没有图片`)
+      const rel = size === 'thumb' && media.thumb !== '' ? media.thumb : media.full
+      const { buffer, mediaType, ext } = readLocalPackImage(dir, rel)
+      const outDir = path.join(uploadsDir, initial.id)
+      fs.mkdirSync(outDir, { recursive: true })
+      const safeSlot = media.slot.replace(/[^a-zA-Z0-9_-]/g, '_') || 'main'
+      const safeId = entry.id.replace(/[^a-zA-Z0-9_-]/g, '_')
+      const target = path.join(outDir, `${safeId}_${safeSlot}.${ext}`)
+      const tmp = `${target}.${process.pid}.tmp`
+      fs.writeFileSync(tmp, buffer)
+      fs.renameSync(tmp, target)
+      return { file: target, mediaType }
+    },
+    invalidate: () => index.invalidate(),
+  }
+}
+
+/** 发现一组外挂目录中所有包含 `pack.json` 的包目录（目录本身有 `pack.json`，或直接子目录里有）。 */
+export function scanCustomMaterialPackDirs(roots: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const push = (dirPath: string): void => {
+    const resolved = path.resolve(dirPath)
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push(resolved)
+  }
+  for (const raw of roots) {
+    if (typeof raw !== 'string' || raw.trim() === '') continue
+    const abs = path.resolve(raw.trim())
+    if (!fs.existsSync(abs)) continue
+    let stat: fs.Stats
+    try {
+      stat = fs.statSync(abs)
+    } catch {
+      continue
+    }
+    if (!stat.isDirectory()) continue
+    if (fs.existsSync(path.join(abs, 'pack.json'))) {
+      push(abs)
+      continue
+    }
+    try {
+      for (const child of fs.readdirSync(abs, { withFileTypes: true })) {
+        if (!child.isDirectory()) continue
+        const sub = path.join(abs, child.name)
+        if (fs.existsSync(path.join(sub, 'pack.json'))) push(sub)
+      }
+    } catch {
+      // 忽略不可读目录
+    }
+  }
+  return out
 }

@@ -19,6 +19,7 @@ import { mountHostRoutes, onHostDispose, registerHostTools } from '../shared/hos
 import { resolveSettings } from '../shared/host/config.js'
 import { pluginDataDir } from '../shared/host/paths.js'
 import type { HostContext } from '../shared/host/types.js'
+import { createLocalMaterialPack, scanCustomMaterialPackDirs } from '../shared/materials/pack-index.js'
 import type { MaterialPackProvider } from '../shared/materials/types.js'
 import { acquire, ensureHttp, mountRoutes, release } from '../runtime.js'
 
@@ -88,20 +89,47 @@ function applyInner(ctx: HostContext, config: unknown): void {
     }
   }
 
-  // 2. 挂载个人素材库（本地可写）
+  // 2. 挂载个人素材库（本地可写）与授权文件读取门禁
+  const canReadAsset = (filePath: string): boolean => {
+    const roots = [
+      ...rootsOf(ctx, { ...settings, resolvedOutputDir: rt.outputDir }, err => rt.recordHostContractError(err, 'degraded')),
+      ...[...rt.sessionOutputDirs].map(dirPath => ({ path: dirPath, label: 'session-output', kind: 'workspace' as const })),
+    ]
+    if (roots.length === 0) return false
+    return isAuthorized(filePath, roots)
+  }
+
   let personal: PersonalMaterialsStore | undefined
   if (!disabled.has('panel.personal')) {
     const personalDir = settings.personalMaterialsDir ?? path.join(dataDir, 'personal-materials')
-    const canReadAsset = (filePath: string): boolean => {
-      const roots = [
-        ...rootsOf(ctx, { ...settings, resolvedOutputDir: rt.outputDir }),
-        ...[...rt.sessionOutputDirs].map(dirPath => ({ path: dirPath, label: 'session-output', kind: 'workspace' as const })),
-      ]
-      if (roots.length === 0) return false
-      return isAuthorized(filePath, roots)
-    }
     personal = createPersonalMaterialsStore({ dir: personalDir, canReadAsset })
     disposers.push(rt.materialRegistry.register(personal))
+  }
+
+  // 3. 挂载外挂自定义本地素材包（<dataDir>/material-packs/* 与 settings.customMaterialPackDirs）
+  const customPackDirsFound = scanCustomMaterialPackDirs([
+    path.join(dataDir, 'material-packs'),
+    ...settings.customMaterialPackDirs,
+  ])
+  const mountedCustomDirs: string[] = []
+  for (const packDir of customPackDirsFound) {
+    try {
+      const pack = createLocalMaterialPack({ dir: packDir })
+      if (rt.materialRegistry.getPack(pack.id) !== undefined) {
+        rt.warn(`[comfyui-workbench] 自定义素材包 id 冲突（${pack.id} 已存在），跳过挂载：${packDir}`)
+        continue
+      }
+      disposers.push(rt.materialRegistry.register(pack))
+      mountedCustomDirs.push(packDir)
+    } catch (error) {
+      rt.warn(`[comfyui-workbench] 自定义素材包加载失败（${packDir}）：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const canReadToolFile = (filePath: string): boolean => {
+    if (canReadAsset(filePath)) return true
+    if (mountedCustomDirs.length === 0) return false
+    return isAuthorized(filePath, mountedCustomDirs.map(dirPath => ({ path: dirPath, label: 'custom-pack', kind: 'custom' })))
   }
 
   if (disposers.length > 0) {
@@ -119,9 +147,16 @@ function applyInner(ctx: HostContext, config: unknown): void {
   ensureHttp(ctx, rt)
   mountHostRoutes(ctx, 'materials: routes', () => mountRoutes(ctx, COMPONENT, { exact: routes.exact }))
 
-  registerHostTools(ctx, [materialTool({ registry: rt.materialRegistry, uploadsDir })], {
+  registerHostTools(ctx, [materialTool({
+    registry: rt.materialRegistry,
+    uploadsDir,
+    personal,
+    canReadFile: canReadToolFile,
+    customPackDirs: () => [...mountedCustomDirs],
+  })], {
     label: 'materials',
     missingMessage: '[comfyui-workbench] 拿不到 tools 服务，统一素材工具未注册。',
+    onContractError: err => rt.recordHostContractError(err, 'fatal'),
   })
 
   const packCount = rt.materialRegistry.listPacks().length

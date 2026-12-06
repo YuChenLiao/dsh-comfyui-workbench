@@ -84,10 +84,14 @@ test('toolViewPropsFrom：缺字段一律降级，不抛错', async () => {
   assert.equal('errorCode' in empty, false, '没有错误码时不该塞 undefined')
   assert.equal(empty.argsRaw, '')
 
-  // 脏数据：block 不是对象、content 不是数组、phase 是野值
-  const dirty = toolViewPropsFrom({ phase: 'weird', block: 42, content: 'nope' })
+  // 脏数据：block 不是对象、content 不是数组、phase 是野值 → 仍安全降级，但可通过回调上报 HostContractError
+  const dirtyErrors = []
+  const dirty = toolViewPropsFrom({ phase: 'weird', block: 42, content: 'nope' }, err => dirtyErrors.push(err))
   assert.equal(dirty.phase, 'preparing')
   assert.equal(dirty.text, '')
+  assert.equal(dirtyErrors.length, 2)
+  assert.equal(dirtyErrors[0].feature, 'phase')
+  assert.equal(dirtyErrors[1].feature, 'block')
 
   // start 阶段：argsRaw 直接从 block 上取
   const started = toolViewPropsFrom({ phase: 'start', block: { argsRaw: '{"a":1}' } })

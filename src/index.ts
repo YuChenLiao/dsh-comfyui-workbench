@@ -70,6 +70,7 @@ function mountConfig(ctx: HostContext, rt: ReturnType<typeof acquire>): void {
         getDiagnostics: () => ({
           components: componentStateOf(rt),
           tools: rt.tools,
+          ...(rt.hostContractErrors.length === 0 ? {} : { hostContractErrors: rt.hostContractErrors }),
         }),
         // 面板开关：写在插件数据目录的 settings.json，改完下一次提交就生效，
         // 不用碰 profile 里的 cordis.patch.yml（那要重启）。
@@ -89,7 +90,7 @@ export function apply(ctx: HostContext, config: unknown): void {
   // 前缀也由 core 兜一次：核心 entry 不会被单独关掉，重载后它能把 API 重新挂上。
   ensureHttp(ctx, rt)
   mountConfig(ctx, rt)
-  mountWorkbenchSkill(ctx)
+  mountWorkbenchSkill(ctx, err => rt.recordHostContractError(err, 'degraded'))
 }
 
 /**
@@ -104,7 +105,7 @@ export function applyAll(ctx: HostContext, config: unknown): Runtime {
   // 不返回的话，`new RunRegistry(outputDir)` 漏传目录这种事没有任何测试守得住。
   const rt = acquire(ctx, config)
   mountConfig(ctx, rt)
-  mountWorkbenchSkill(ctx)
+  mountWorkbenchSkill(ctx, err => rt.recordHostContractError(err, 'degraded'))
   applyGallery(ctx, config)
   applyWorkflow(ctx, config)
   applyTags(ctx, config)
@@ -130,7 +131,9 @@ export { fileRefsOf, pickArtifacts } from './shared/run/runner.js'
 export { parseWait, resolveWait, waitSchema, WAIT_MAX_MS, WAIT_MIN_MS } from './shared/tools/types.js'
 export { isFillerTail, searchWithPrefixFallback } from './shared/search/fallback.js'
 export { readPref, writePref } from './shared/host/prefs.js'
-export { createHostToolRegistrar, HOST_ROOT_SYMBOL, mountHostRoutes, onHostDispose, registerHostTool, registerHostTools, resetRootFallbackWarning, resolveHostRoot, resolveHostTools } from './shared/host/adapter.js'
+export { createHostToolRegistrar, HOST_ROOT_SYMBOL, HOST_TEST_CONTEXT, HostContractError, isHostContractError, isTestContext, markTestContext, mountHostRoutes, onHostDispose, registerHostTool, registerHostTools, resetRootFallbackWarning, resolveHostRoot, resolveHostTools } from './shared/host/adapter.js'
+export { createHostContractCollector, describeActual } from './shared/host/contract-error.js'
+export type { HostContractIssue, HostContractSeverity, HostSurface } from './shared/host/contract-error.js'
 export { createDeliverablesPresenter, deliverSessionNotice, NOTICE_SOURCE_KIND, noticeMessage } from './shared/host/session.js'
 export { mountWorkbenchSkill, WORKBENCH_SKILL_DESCRIPTION, WORKBENCH_SKILL_NAME } from './shared/host/skill.js'
 export { dedupeItems, looseKey } from './components/panel-gallery/server/assets/dedupe.js'
@@ -253,6 +256,11 @@ export { charactersPackAdapter } from './components/panel-characters/server/adap
 export {
   createMaterialRegistry,
   createPackIndex,
+  createLocalMaterialPack,
+  scanCustomMaterialPackDirs,
+  materialPackV1Schema,
+  validateMaterialPackData,
+  UNTRUSTED_MATERIAL_NOTICE,
   bundledPackPath,
   scoreMaterialMatch,
   resolveCropRect,

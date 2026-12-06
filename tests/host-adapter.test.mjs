@@ -5,6 +5,9 @@ import { test } from 'node:test'
 const {
   createHostToolRegistrar,
   deliverSessionNotice,
+  HostContractError,
+  isHostContractError,
+  markTestContext,
   mountHostRoutes,
   NOTICE_SOURCE_KIND,
   noticeMessage,
@@ -37,7 +40,7 @@ async function loadClientModule() {
   return captured.factory(require)
 }
 
-test('服务端适配层：tools 缺失或无 register 时安全降级并告警', () => {
+test('服务端适配层：tools 未安装时安全降级；接口契约破坏时 Fail-Fast 抛 HostContractError', () => {
   const warnings = []
   const okMissing = registerHostTool(
     { get: () => undefined },
@@ -47,15 +50,20 @@ test('服务端适配层：tools 缺失或无 register 时安全降级并告警'
   assert.equal(okMissing, false)
   assert.deepEqual(warnings, ['missing tools'])
 
-  const countInvalid = registerHostTools(
-    { get: () => ({}) },
-    [{ name: 'a' }, { name: 'b' }],
-    { warn: msg => warnings.push(msg), missingMessage: 'invalid tools' },
-  )
-  assert.equal(countInvalid, 0)
-  assert.deepEqual(warnings, ['missing tools', 'invalid tools'])
-
   assert.equal(createHostToolRegistrar({ get: () => undefined }), undefined)
+
+  // 服务存在但 register 缺失（接口破坏性变更）→ 必选能力 Fail-Fast 抛 HostContractError
+  const reported = []
+  assert.throws(
+    () => registerHostTools(
+      { get: () => ({}) },
+      [{ name: 'a' }, { name: 'b' }],
+      { onContractError: err => reported.push(err) },
+    ),
+    err => isHostContractError(err) && err.capability === 'tools' && err.feature === 'register',
+  )
+  assert.equal(reported.length, 1)
+  assert.equal(reported[0] instanceof HostContractError, true)
 })
 
 test('服务端适配层：tools.register 成功时追踪 disposer，抛错时兜底或透传', () => {
@@ -104,12 +112,22 @@ test('服务端适配层：tools.register 成功时追踪 disposer，抛错时�
   assert.throws(() => registrar({ name: 'boom' }), /bad spec/)
 })
 
-test('服务端适配层：ctx.effect 缺失时 onHostDispose 与 mountHostRoutes 兼容运行', () => {
-  assert.doesNotThrow(() => onHostDispose({}, 'no-effect', () => {}))
+test('服务端适配层：显式测试上下文缺失 effect 时兼容运行；生产缺 effect 抛 HostContractError', () => {
+  assert.throws(
+    () => onHostDispose({}, 'no-effect', () => {}),
+    err => isHostContractError(err) && err.capability === 'cordis.ctx' && err.feature === 'effect',
+  )
+  assert.throws(
+    () => mountHostRoutes({}, 'direct', () => () => {}),
+    err => isHostContractError(err) && err.capability === 'cordis.ctx' && err.feature === 'effect',
+  )
+
+  const testCtx = markTestContext({})
+  assert.doesNotThrow(() => onHostDispose(testCtx, 'no-effect', () => {}))
 
   let mounted = 0
   let unmounted = 0
-  const unmountDirect = mountHostRoutes({}, 'direct', () => {
+  const unmountDirect = mountHostRoutes(testCtx, 'direct', () => {
     mounted += 1
     return () => { unmounted += 1 }
   })
@@ -298,9 +316,21 @@ test('根上下文取法：新 cordis（symbol）与旧 cordis（ctx.root）都�
   assert.equal(resolveHostRoot(legacy), legacyRoot, '旧 cordis 必须走 ctx.root')
   assert.equal(resolveHostRoot({ root: legacyRoot }), legacyRoot, '旧 cordis 兄弟也共享')
 
-  // 两者都没有：退回自身，不抛错（单测环境）。
-  const bare = { name: 'bare' }
-  assert.equal(resolveHostRoot(bare), bare)
+  // 显式测试上下文两者都没有：静默退回自身，不上报契约错误
+  const bare = markTestContext({ name: 'bare' })
+  const bareErrors = []
+  assert.equal(resolveHostRoot(bare, undefined, err => bareErrors.push(err)), bare)
+  assert.equal(bareErrors.length, 0)
+
+  // 非测试上下文两者都失效：记录契约错误并发出警告
+  const prodBroken = { name: 'broken' }
+  const prodErrors = []
+  const prodWarns = []
+  assert.equal(resolveHostRoot(prodBroken, msg => prodWarns.push(msg), err => prodErrors.push(err)), prodBroken)
+  assert.equal(prodErrors.length, 1)
+  assert.equal(prodErrors[0].capability, 'cordis.ctx')
+  assert.equal(prodErrors[0].feature, 'root')
+  assert.equal(prodWarns.length, 1)
 
   // symbol 存在时优先于旧属性（迁移期宿主可能两者都有）。
   const both = { [HOST_ROOT_SYMBOL]: rootCtx, root: legacyRoot }

@@ -239,3 +239,8 @@
 .cwa-doctor-sum{font-size:12px;opacity:.85}
 .cwa-doctor-sum.bad{color:#d97575}
 .cwa-empty-actions{display:flex;align-items:center;gap:8px;margin-top:6px}
+/* 宿主契约破坏告警条 */
+.cwb-contract-banner{display:flex;flex-direction:column;gap:4px;padding:8px 16px;background:color-mix(in srgb,var(--w-danger) 10%,var(--w-surface));border-bottom:1px solid color-mix(in srgb,var(--w-danger) 40%,var(--w-line));font-size:12px;flex-shrink:0}
+.cwb-contract-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--w-danger)}
+.cwb-contract-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.cwb-contract-item{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;color:var(--w-text)}

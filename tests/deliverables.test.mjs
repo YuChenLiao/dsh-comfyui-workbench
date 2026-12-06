@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-const { createDeliverablesPresenter } = await import('../lib/index.js')
+const { createDeliverablesPresenter, isHostContractError } = await import('../lib/index.js')
 
 /** 造一个最小 session：记录 append 调用。 */
 function fakeSession() {
@@ -26,14 +26,27 @@ function fakeCtx(projections) {
   return { get: name => (name === 'sessionProjections' ? projections : undefined) }
 }
 
-test('createDeliverablesPresenter：宿主没有 sessionProjections 时整体缺席', () => {
-  assert.equal(createDeliverablesPresenter(fakeCtx(undefined)), undefined)
-  assert.equal(createDeliverablesPresenter(fakeCtx({})), undefined, '没有 stateOf 也算缺席')
+test('createDeliverablesPresenter：未安装时静默缺席；接口契约破坏时隔离降级并上报 HostContractError', () => {
+  const absentErrors = []
+  assert.equal(createDeliverablesPresenter(fakeCtx(undefined), err => absentErrors.push(err)), undefined)
+  assert.equal(absentErrors.length, 0, '可选服务未安装不得上报 HostContractError')
+
+  const brokenErrors = []
+  assert.equal(createDeliverablesPresenter(fakeCtx({}), err => brokenErrors.push(err)), undefined, '没有 stateOf 要隔离降级')
+  assert.equal(brokenErrors.length, 1)
+  assert.equal(isHostContractError(brokenErrors[0]), true)
+  assert.equal(brokenErrors[0].capability, 'sessionProjections')
+  assert.equal(brokenErrors[0].feature, 'stateOf')
+
+  const getErrors = []
   assert.equal(
-    createDeliverablesPresenter({ get: () => { throw new Error('service gone') } }),
+    createDeliverablesPresenter({ get: () => { throw new Error('service gone') } }, err => getErrors.push(err)),
     undefined,
     '探测失败要降级成缺席而不是抛错',
   )
+  assert.equal(getErrors.length, 1)
+  assert.equal(getErrors[0].capability, 'sessionProjections')
+  assert.equal(getErrors[0].feature, 'get')
 })
 
 test('createDeliverablesPresenter：有 open turn 时按宿主形状写入', () => {
