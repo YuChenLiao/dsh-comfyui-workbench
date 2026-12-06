@@ -1,28 +1,39 @@
-# `dsh-comfyui-workbench` 后续演进产品企划书（v0.9 → v1.x）
+# `dsh-comfyui-workbench` 后续演进产品企划书（v0.10 → v0.x）
 
-> 制定日期：2026-11-24  
-> 当前基线：`v0.8.0`
+> 修订日期：2026-12-06  
+> 当前基线：`v0.9.0`（已发布）  
+> 版本策略说明：鉴于 DSH 宿主仍处于高频快速迭代期、短期内不会发布正式版，本插件下一个大版本定为 **`v0.10.0`**（不急于升至 `v1.0.0`），后续按 **`v0.10.x` / `v0.11.x` / `v0.x`** 节奏推进；同步启动独立后端仓库 **`comfyui-workbench-server`**，实现 `local` / `remote` 双模式解耦。
 
 ---
 
 ## 一、企划背景与现状评估
 
-### 1.1 当前基线（v0.8.0）
+### 1.1 当前基线（v0.9.0 已交付能力）
 
-`dsh-comfyui-workbench` 已完成从“相册插件”到“ComfyUI 工作台”的架构跃迁，具备清晰的分层与较强的工程护城河：
+`dsh-comfyui-workbench` 已在 `v0.9.0` 完成“从侧栏面板走向对话流原生”以及“统一素材中心”的关键跃迁：
 
-- **通用工作流抽象**：任意 API / UI 格式工作流导入，仅向模型暴露输入/输出与可控变量，支持按底模分组、全库体检与局部编辑。
-- **全媒体资产体系**：统一收纳图片、视频、音频及 sidecar 元数据，支持回收站、双图对比、涂蒙版、批量导出工作流 ZIP。
-- **四大创作素材库**：Danbooru 标签库（99,372 条）、姿势库、衣装库（写实/二次元双源）、角色库，并已通过 `comfyui_compose` 串联。
-- **工程化质量**：11 个独立可控组件 + 完整自动化测试基线。
+- **DSH 双向适配层与架构门禁（v0.9 前置已完成）**：服务端收口 `src/shared/host/adapter.ts` / `session.ts`，客户端收口 `src/client/host/{types,slots,runtime}.ts`，配齐 `tests/arch.mjs` + ESLint AST 边界规则 + 产物级契约单测，已实证抵御 Cordis `ctx.root` 破坏性更新（issue #3）。
+- **对话流原生体验**：`tool.call.toolview` 出图卡片（含按 `clientId` 复用的 `/ws` 进度与零落盘潜空间预览帧）、`conversation.input.left` 迷你状态点、`deliverables/presented` 交付物登记。
+- **冷启动与工作流管理**：`GET /doctor` 五项自检、`POST /workflows/bootstrap` 三套开箱模板、底模分组与红点告警、UI/API JSON/PNG 拖放导入。
+- **统一素材中心与个人素材库**：`cwb-material-pack/v1` 契约与 `rt.materialRegistry`、Danbooru（99,372 条）+ 外观图鉴（7,539 配图词条 / 246 组合卡）+ 姿势/衣装/角色库 + 本地可写个人库（`personal`）、顶层 5 页签与 `comfyui_material` 工具。
 
-### 1.2 核心痛点与生态差距
+### 1.2 真实生产反馈与核心痛点
 
-对照 **DSH 同类生图插件**（`dsh-qwen-paint`、`dsh-comfyui-image`、`dsh-image-gen`、`dsh-comfyui`）、**DSH 宿主生态插件**（`structured-prompt`、`memory-ledger`、`strata`、`pdf-reader`）以及 **ComfyUI 生态**（Comfy MCP、ComfyUI-Manager、Krita AI Diffusion、Lora-Manager），当前主要存在三类缺口：
+结合一线用户长期使用反馈（单/双人生产 8/10，多人与资产维护 6/10）与跨环境部署诉求，当前主要痛点集中在 **6 大方面**：
 
-1. **对话流反馈断层**：工具侧出图缺乏对话内原生进度/预览卡片，且 `progressStream` 尚未打通工具调用；用户只待在对话页时感知偏弱。
-2. **新用户冷启动门槛高**：缺乏一键环境自检（Doctor）与开箱基础模板，遇到缺节点/缺模型/OOM 时仍偏“报错误”而非“引导修复/自愈”。
-3. **高频场景与多算力支持不足**：LoRA/模型元数据依赖手工维护；批量出图缺乏网格挑图流；仅支持单 `baseUrl`，无法兼顾本地与远程/云端 ComfyUI。
+1. **路径、枚举与资产边界未收紧（维护成本偏高，P0 痛点）**：
+   - **相对 `outputPath` 落错目录产生双份资产**：传入相对路径时容易按进程 `cwd` 落到 DSH profile 根，再复制到项目目录产生冗余副本。
+   - **新 LoRA / 枚举滞后**：新放进目录的 LoRA 仍被旧 schema / 枚举缓存拒收，需要手改 schema 或重启插件。
+   - **资产库多根收录重复且不可排除自动根**：`rootsOf` 默认把 `process.cwd()`、全部 workspace、历史目录等一并纳入，导致 profile / 项目 / QQ 等目录重复索引，缺少排除自动根的配置与内容去重机制。
+   - **`audit` / `Doctor` 误报**：工作流里的 `{{unet_name}}` 变量占位符被当成缺失模型报错；`Doctor` 只查 `CheckpointLoaderSimple.ckpt_name`，导致 Anima / Flux / MOSS / Qwen 等 UNET / Diffusion 模型用户被误判“无可用底模”。
+   - **路径工作流落盘与 sidecar 断层**：个别自带路径的工作流产物落在 ComfyUI 默认 `output` 目录、sidecar 不完整，需要人工搬运。
+   - **端口冲突拉起失败**：本地默认端口（如 `8188`）被非 ComfyUI 进程占用且当前无运行中的 ComfyUI 实例时，拉起直接撞端口失败，缺乏自动顺延换端口启动并纳管的能力。
+   - **文档体量与发现成本偏高**：文档累计 5 万+字，高频核心路径（`run / batch / rerun / workflow / assets`）容易被淹没。
+2. **跨环境部署瓶颈（Windows DSH ↔ WSL2 / 远程 Linux GPU）**：当前本地单实例 `baseUrl` 模式强绑定本机文件系统与同机 ComfyUI，无法平滑支撑“Windows 跑 DSH 客户端 + WSL2 或远程 Linux GPU 跑 ComfyUI 与资产存储”的工程拓扑，且缺乏独立于 DSH/Cordis 的标准化服务形态。
+3. **防腐层静默降级掩盖宿主破坏性变更**：现有双向适配层偏重判空降级 / `console.warn`，DSH 破坏性更新时易退化为“无声失灵”。
+4. **核心 IO 反推引擎对复杂/新架构工作流覆盖不足**：`infer.ts` 缺输出反向可达性裁剪（僵尸节点干扰）、漏判 Flux/`BasicGuider`/`CFGGuider` 与空默认提示词、同名同值节点被静默丢弃（无一对多 `bind`）、未利用 `/object_info` 补齐 `enum`/`min`/`max`/`step`/`tooltip`/`output_node`，模型也无法固化 `.schema.json`。
+5. **素材库开放接入仍偏“手工/面板态”**：模型尚不能查询 `cwb-material-pack/v1` 契约，也无法通过工具直接上传/导入外部素材库。
+6. **高阶批量挑图与元数据盘点缺口**：`loras.json` 手工维护；`grid` 批量出图缺 X/Y 矩阵对比与星标挑图流；工作流缺低分辨率 `Dry-Run` 与异常降级重试。
 
 ---
 
@@ -30,119 +41,144 @@
 
 ### 2.1 演进目标
 
-在不改变 **“不复制 ComfyUI 节点画布前端、只做模型与创作协同工作台”** 的核心定位下，将产品从“侧栏工作台面板”升级为 **DSH 原生 AI 创作中枢**：
+在不改变 **“不复制 ComfyUI 节点画布前端、把繁琐调参交给模型对话”** 的核心定位下，实现三大跃迁：
 
-- **对话内即可完成 80% 高频生图与迭代**；
-- **模型更懂本地环境、更少幻觉与报错**；
-- **支持本地与远程混合算力调度**。
+- **边界收敛、零心智内耗**：彻底消除相对路径双份资产、多根重复、LoRA 缓存拒收与 `Doctor`/`audit` 误报，让用户不必“带着规矩小心翼翼地用”；
+- **核心能力开放且自解释**：防腐层显式报错、IO 反推引擎 v2、素材契约工具暴露与模型上传导入；
+- **本地/远程双模式解耦**：抽离 **`WorkbenchDriver`**（`LocalDriver` + `RemoteDriver`）与独立后端 **`comfyui-workbench-server`**，做到“本地零门槛保留 + WSL2/远程 GPU 一键 Docker Compose 接入”。
 
 ### 2.2 设计红线
 
-1. **不侵入宿主全局布局**：所有客户端能力严格走官方 `slots` / `deliverables` 体系，不注入全局覆盖型 CSS 或强行修改消息树 DOM。
-2. **进程安全优先**：沿用 `idleShutdownMs: 0` 默认策略与“只管理自己拉起的进程”原则，绝不按端口盲杀外部 ComfyUI。
-3. **上下文预算可控**：新增工具、枚举与 Skill 指令均需按组件按需加载、精简输出，避免挤占主对话上下文。
-4. **宿主隔离优先（防腐层原则）**：面对 DSH 高频迭代与破坏性更新，所有宿主 API 调用必须收拢进独立适配层，禁止业务组件与入口直接硬编码宿主接口细节。
+1. **不做手动调参/生图表单**：把繁琐的工作流选型与参数调节交给模型对话，需要纯手动操作时直接回 ComfyUI 原生界面（原 `input.dock` 表单已永久取消）。
+2. **不越界提供生图技法/多人分区方案**：本插件的职责是**让模型更准确、可靠地调用 ComfyUI**，而非替代模型或用户做生图指导；不同出图模型对多人/分区控制的实现机制差异极大且无统一标准，插件不内置强绑定特定模型的多人分区工作流或生图教程。
+3. **不侵入宿主全局布局**：所有客户端能力严格走官方 `slots` / `deliverables` 体系，不注入全局覆盖型 CSS 或篡改消息树 DOM。
+4. **本地零破坏双模式兼容**：`LocalDriver` 为默认模式，保留现有零依赖、零额外服务开箱体验；`RemoteDriver` 仅在用户显式配置 `endpoint` + `apiKey` 时启用。
+5. **进程安全优先**：本地模式沿用 `idleShutdownMs: 0` 与“只管理自己拉起的进程”；远程托管由独立可选 `comfy-supervisor` 显式开启。
+6. **宿主隔离与显式报错优先（防腐层原则）**：所有 DSH API 经由双向适配层中转；**依赖的宿主接口发生破坏性变更时必须抛出结构化 `HostContractError`，严禁静默吞错**。
+7. **上下文预算与素材写入安全**：契约、枚举与文档均按需分层暴露；模型写素材库严格限定在用户本地可写目录，执行白名单 ID/槽位、magic bytes/大小校验、授权根校验与原子写盘。
 
 ---
 
 ## 三、分阶段产品规划
 
-### 前置基建（v0.9 前置）：抽离 DSH 双向适配层
+### 已完成阶段回顾（v0.9 前置 + v0.9.0）
 
-- **背景与必要性**：目前 `shared/host` 已建立底层约束，但 `src/entries/*.ts`（7 个入口）、`src/shared/run/notify.ts`、`src/client/index.tsx` 与 `src/client/conversation.ts` 仍分散直接调用 `ctx.get`、`ctx.effect`、`tools.register`、`slots.register`、`betterSidebar` 等宿主 API。v0.9 引入新槽位后，宿主耦合面会成倍放大。
-- **架构调整方案**：
-  - **服务端适配层（收拢至 `src/shared/host/` 或 `src/adapters/dsh-server/`）**：统一封装 `registerTool`（含 schema 兼容与 `deliverables/presented` 钩子）、`mountRoutes`、`registerPrompt/Skill`、`notifySession`、`probeWorkspace` 与生命周期 `onDispose`；将可选服务（如 `sessionProjections`、`systemPrompt`）的局部 `inject` 与降级逻辑集中在一处，`src/entries/*.ts` 退化为纯声明式装配。
-  - **客户端适配层（`src/client/host/` 或 `src/adapters/dsh-client/`）**：统一封装 `mountMainPanel`、`mountSidebarTab`、`mountToolView`、`mountComposerSlot`、`mountInputDock`、`navigateToConversation`、`pasteToConversation`、`getLocale`，屏蔽 DSH 槽位名、props 结构与 `betterSidebar` 探测细节，使业务 UI 组件与宿主完全解耦。
-  - **静态架构门禁**：在 `tests/arch.mjs` 新增规则，禁止 `src/components/*` 与 `src/entries/*` 直接调用 `ctx.get` / `ctx.slots` / `ctx.effect` 或硬编码 DSH 槽位字符串，强制全部宿主交互经由适配层中转。
-
-### 第一阶段：v0.9.0 —— 对话流原生体验与冷启动破冰（近期高优）
-
-#### 需求 1.1：对话流原生工具卡片（`tool.call.toolview`）
-
-- **DSH 原生图片能力边界调研结论**：
-  - DSH 内置的 `ReadImageRow`（`tool.call.toolview`，`key: 'read_image'`）在 `imageCardModel` 中硬编码校验 `call?.name === 'read_image'`，且为**纯结算态（Result-side only）、默认折叠**，不支持进度条、潜空间实时预览、视频/音频及“再跑一次/涂蒙版”等交互，第三方工具无法直接复用。
-  - 但其声明的公共子槽位 `tool.call.images`（带会话授权 `loadImage` 加载器）以及 `deliverables/presented` 交付物事件机制可按需复用。
-- **目标问题**：模型调用 `comfyui_run` / `comfyui_run_batch` / `comfyui_rerun` 时，聊天流里只有文本折叠块，等待期无实时反馈、成图后缺少快捷操作。
-- **方案设计**：
-  - 通过客户端适配层在 `tool.call.toolview` 为核心出图工具注册专属卡片（必要时声明 `children: { 'tool.call.images': ... }` 复用宿主画廊能力）。
-  - **运行态**：打通工具侧 `/ws` `progressStream`，卡片内实时展示排队位次、采样进度条，并支持渲染 ComfyUI `/ws` 推送的**潜空间实时预览帧（Latent Preview）**。
-  - **完成态**：原地切换为成图缩略图/视频播放器，展示关键参数（工作流名、seed、耗时），提供 **「再跑一次」「涂蒙版重绘」「在相册中定位」** 快捷按钮。
-  - **异常态**：输出结构化错误摘要与诊断按钮，避免静默失败。
-- **交付物打通**：在 `tools/result` 阶段通过服务端适配层补齐 `deliverables/presented` 事件登记。
-
-#### 需求 1.2：输入栏快捷入口（`composer.tools` + `input.dock`）
-
-- **目标问题**：用户每次查 ComfyUI 状态或想按固定模板生图，都必须切去侧栏面板。
-- **方案设计**：
-  - **`conversation.composer.tools` 状态点**：发送按钮旁增加极简状态指示点（在线/运行中/队列数），悬停/点击可查看状态、切换 `async/sync`、一键拉起 ComfyUI 或跳转工作台。
-  - **`input.dock` 快捷生图器**（参考 `dsh-plugin-structured-prompt`）：弹出轻量表单，选择已启用工作流与预设，填写核心变量与参考图后，一键发进对话执行。
-
-#### 需求 1.3：`Doctor` 一键环境自检与开箱模板引导
-
-- **目标问题**：新用户装完插件后常因环境路径、端口、缺工作流而卡在第一步。
-- **方案设计**：
-  - 在工作流面板与工具层提供 `Doctor` 诊断（检测本地 ComfyUI 安装、端口连通性、可用显存、工作流目录与写入权限、核心节点就绪度），给出可执行修复建议。
-  - 内置基础场景引导模板（文生图、图生图、局部重绘、高清放大、去背景），支持探测本机已有底模一键生成可用模板。
+- **v0.9 前置（已完成）**：服务端/客户端 DSH 双向适配层、`tests/arch.mjs` 与 ESLint AST 宿主边界门禁、产物级适配单测。
+- **v0.9.0（已发布）**：`tool.call.toolview` 出图卡片与 `/ws` 潜空间预览、`conversation.input.left` 迷你状态点、`deliverables/presented`、`Doctor` 自检与引导模板、统一素材中心（外观图鉴 v81.0 + 个人素材库 + `comfyui_material`）。
 
 ---
 
-### 第二阶段：v1.0.0 —— 智能闭环、模型自解释与批量挑图（中期核心）
+### 阶段 A：v0.10.0（插件侧核心收口与底座升级）
 
-#### 需求 2.1：模型元数据自动补全与合法枚举约束
+#### 需求 A1：真机高痛点边界收口（P0，优先止血）
 
-- **目标问题**：`loras.json` 需手工维护；模型调参时容易因幻觉填错底模/LoRA/采样器名称。
-- **方案设计**：
-  - **哈希元数据抓取**：按本地模型/LoRA 文件 SHA256 哈希查询 Civitai / HuggingFace 元数据并本地缓存，自动补全**底模归属（SDXL / Flux / Qwen-Image / Wan）、触发词、推荐权重、预览封面**；工作流面板新增轻量“本机模型与 LoRA”只读抽屉。
-  - **`/object_info` 动态枚举注入**：在 `comfyui_workflow` / `comfyui_run` 检视阶段向模型提供本机真实存在的模型、采样器、调度器合法值，降低无效提交。
+直接回应一线使用反馈中的全部高频坑：
 
-#### 需求 2.2：工作流“体检 → 补齐 → 冒烟测试 → 自愈”闭环
+1. **`outputPath` 相对路径强约束与产物/sidecar 落盘闭环**
+   - 统一封装 `resolveOutputDir(outputPath, sessionDir, fallbackDir)`：
+     - 传入相对路径时，**优先按当前会话项目根（`sessionDir`）解析**；若无会话项目根则**直接校验拒绝并给出可执行报错**（彻底杜绝相对路径静默落到 DSH profile `cwd` 再复制产生的双份资产）。
+   - 对“路径类工作流 / 自定义输出节点”导致产物留在 ComfyUI `output` 目录的情况，统一通过 `/history` + `/view` 拉取落盘至目标目录并补齐完整 sidecar（避免半成品与手动搬运）。
+2. **资产库多根治理：自动根可排除 + 内容去重**
+   - 在 `src/shared/authz/roots.ts` 与配置项中新增 `excludeRoots`（支持按路径/glob 排除 profile `cwd`、QQ 等目录）及 `autoRoots` 精细开关（允许关闭自动纳入 `cwd` 或非当前工作区）。
+   - 在资产扫描/索引层增加**去重策略**：同文件多路径命中按规范路径折叠；可选按快速文件指纹/SHA-256 去重（标注重复来源而非列表刷屏）。
+3. **`Doctor` 与 `audit` 误报清零**
+   - `inferModels` / `missingModels` 显式识别并跳过 `{{...}}` 变量占位符（如 `{{unet_name}}`、`{{lora_name}}`），不再误报缺模型。
+   - `Doctor` 的 `models` 检项同时探测 `CheckpointLoaderSimple.ckpt_name` 与 `UNETLoader` / `DiffusionModelLoader` 等 `diffusion_models`，正确识别 Anima / Flux / MOSS / Qwen 等 UNET 生态底模。
+4. **LoRA / 节点枚举实时化（彻底免改 schema / 免重启）**
+   - 为 `/object_info` 客户端补齐短 TTL 缓存 + 显式/报错触发热刷新（提交遇未知 LoRA/模型报错时自动刷新一次 `/object_info` 重检），让模型与工具实时感知刚放入目录的新 LoRA，无需重启插件或手工改 `.schema.json`。
+5. **启动撞端口自动换端口拉起与纳管**
+   - 拉起本机 ComfyUI 前先区分“目标端口已有运行中的 ComfyUI 实例（校验 `/system_stats` 特征）”与“端口被其他非 ComfyUI 进程占用”：
+     - 已有 ComfyUI 实例 → 沿用现有逻辑标记为 `external` 接入，不重复拉起；
+     - 撞端口且无运行中的 ComfyUI 实例（仅限回环地址 `127.0.0.1` / `localhost`）→ 自动探测并顺延选取可用空闲端口（如 `8189..8208`），以新 `--port` 拉起并纳管（`managed: true`）；
+     - 同步将 `ComfyClient`、`/ws` 进度订阅、`Doctor` 与状态面板的 `baseUrl` 改为动态读取当前活跃端口，并在状态详情中明示“原端口被占用，已切至 `<port>` 纳管”。
+6. **文档与 Skill 分层减负**
+   - 文档与 Skill 分层重构：首页置顶 **「3 分钟高频速查（`run / batch / rerun / workflow / assets`）」**，5 万字细节下沉至按需查阅的专题文档，降低新老用户发现成本。
 
-- **目标问题**：网上导入的工作流常缺节点或运行时 OOM，目前仅停留在报错提示。
-- **方案设计**：
-  - **依赖补齐引导**：结合 ComfyUI-Manager 节点注册表映射，在 `audit` 时直接给出缺失节点对应的包名/仓库与安装指引。
-  - **低分辨率 Dry-Run（冒烟测试）**：支持 1~2 步小图快速试跑验证管线连通性。
-  - **异常自检与降级重试**：识别纯黑/全噪点异常图或 OOM 报错，提供策略开关（自动降一档分辨率/切轻量化工作流重试）。
+#### 需求 A2：防腐层显式报错机制（`HostContractError`）
 
-#### 需求 2.3：高频编辑闭环与 `Grid` 网格挑图流
+- 引入统一结构化错误 `HostContractError`（携带 `surface`、`capability`、`feature`、`expected`、`actual`）。
+- 严格区分**“可选插件未安装”**（允许静默缺席）与**“服务存在但接口发生破坏性变更”**（必选核心依赖 Fail-Fast 抛错；可选依赖破坏性变更隔离捕获并强制上报）。
+- 汇总至 `rt.hostContractErrors` 并接入 `GET /doctor` 与面板顶部告警，单测环境改用显式注入标记而非放松生产判空。
 
-- **目标问题**：批量出图（`comfyui_run_batch` / `grid`）后缺乏高效筛选与局部迭代工具。
-- **方案设计**：
-  - **X/Y Grid 网格对比视图**：针对 `grid` 批次产物，在相册/灯箱内提供横纵轴参数矩阵对比。
-  - **挑图工作流**：相册新增星标（收藏/淘汰）标记与按星级批量清理/导出。
-  - **局部重绘坐标闭环**：基于现有 `MaskEditor`，支持重绘产物按原图位置叠回预览对比，确认后再入库。
-  - **提示词配方与跨会话记忆**（参考 `dsh-plugin-memory-ledger`）：支持将“角色图 + LoRA 组合 + 画风/光影前缀 + 目标工作流”保存为轻量配方，并建立跨会话 FTS5 索引供模型在新对话中检索复用。
+#### 需求 A3：工作流 IO 反推引擎 v2
+
+- **输出反向可达性裁剪 + UI 噪声过滤**：只对从输出节点反向可达的活跃子图反推旋钮，剔除僵尸节点与 `control_after_generate` / `upload` 等无效键。
+- **新生态图回溯**：扩展采样器/导引器锚点至 `CFGGuider`、`BasicGuider`、`FluxGuidance`、视频采样/编码节点；放开空默认串限制、防环并放宽回溯深度至 8–10 层；补齐视频/新架构高频旋钮优先级（`length`、`fps`、`shift`、`guidance`）。
+- **一对多联动绑定（`bind: string | string[]`）**：修复同名同值第二节点静默丢弃 Bug，抽离共用 `matchesBind` 适配 `variables.ts` / `overrides.ts` / `workflow-edit.ts` / `workflow-inspect.ts`，实现双路宽高、同值 `seed`、SDXL `text_g/text_l` 同步更新。
+- **下游消费角色反推**：沿输出下探 1–2 跳（`VAEEncode`/`Inpaint`/`ControlNet`/`IPAdapter`/`Redux`/`Upscale`），语义写入 `label`/`hint`（并在 `workflow-inspect` 透出 `hint`/`step`），克制改稳定 `name`，直接提升 `comfyui_compose` 自动配槽命中率。
+- **`/object_info` 纯同步渐进增强**：保持 `buildSurface` 离线同步，新增 `enrichSurfaceWithObjectInfo(surface, objectInfo)` 自动补齐 `COMBO → enum/options`（超长列表截断）、`min/max/step`、`tooltip → hint` 与真实 `output_node: true`。
+- **模型侧固化 `<id>.schema.json` + 老模板兼容**：`comfyui_workflow_edit` 支持受控写 `.schema.json`（绑 `workflowHash` 防漂移）；`surface.ts` 合并人工声明支持“先按 `name`、找不到按 `bind` 兜底”，保护既有 `presets` 与 `rerun`。
+
+#### 需求 A4：向模型暴露素材库契约与模型侧上传 / 导入能力
+
+- **契约按需暴露**：在 `comfyui_material` 增加契约查询模式（如 `action: 'schema'`），按需返回 `cwb-material-pack/v1` 字段规范、多槽位/`crop`/组合卡结构、ZIP 布局与最小样例。
+- **模型侧受控写入与包导入**：复用 `PersonalMaterialsStore`（安全白名单、16 MB + magic bytes、`canReadAsset`、原子写盘），开放单条/批量创建更新、相册原图归档、`cwb-material-pack/v1` 目录/ZIP 导入（`merge`/`rename`）及外挂自定义 Pack 目录挂载，外部文本标注数据来源安全提示。
+
+#### 需求 A5：`WorkbenchDriver` 双模式驱动抽象（为独立后端铺路）
+
+- 在插件内部抽象统一边界 **`WorkbenchDriver`**，覆盖 5 组核心能力：`workflows`、`runs`（含进度与潜空间预览流）、`assets`（含上传/检索/回收站/导出）、`materials & tags`、`nodes & health`。
+- **`LocalDriver`**：将现有本地文件系统、本地扫描索引、本地 ComfyUI Client 与 `Supervisor` 无损收口为默认实现，保持既有 5 面板与 14 工具行为 100% 兼容。
+- **`RemoteDriver`**：基于 `mode: 'remote'` + `endpoint` + `apiKey` 对接 `comfyui-workbench-server`：
+  - 参考图/蒙版走对象存储预签名直传；
+  - 工作流/任务/资产/素材/标签走标准 REST API；
+  - 进度、潜空间预览与节点终端日志走 SSE。
 
 ---
 
-### 第三阶段：v1.x —— 混合算力路由与生态协同（远期扩展）
+### 阶段 B：独立后端仓库 `comfyui-workbench-server`（与 v0.10.x 双轨并行）
 
-#### 需求 3.1：多后端 Profile 与智能路由
+定位：完全脱离 DSH / Cordis 依赖的标准化后端服务，解决 **Windows DSH + WSL2 / 远程 Linux GPU ComfyUI** 跨环境解耦与一键部署，后期可薄封装 MCP 或对接任意 Harness。
 
-- **方案设计**：将单一 `baseUrl` 升级为多后端 Profile（支持本地 `127.0.0.1:8188`、局域网算力机、远程/云端 ComfyUI + 鉴权头），支持按工作流标签或底模类型自动路由（例如日常出图走本机，Wan 视频大模型走远端高显存节点）。
+#### 技术栈
+- **服务框架**：NestJS（TypeScript）+ Zod / `class-validator` + Pino（结构化日志 + `traceId`）
+- **数据库**：PostgreSQL + Prisma（或 Drizzle）
+- **队列与缓存**：Redis + BullMQ（显存/并发控制、Pub/Sub 实时推流、滑动窗口限流、热点缓存）
+- **对象存储**：MinIO（S3 兼容，SHA-256 秒传去重、预签名直传/直读、异步 WebP 缩略图）
+- **网关与部署**：Nginx 单端口聚合（默认 `:8090`，`/v1/*` API + SSE 关闭缓冲透传 + `/storage/*` 代理 MinIO）+ Docker Compose 双 Profile（默认连宿主机/WSL2 `:8188`；可选 `--profile comfy-gpu` 拉起云端 NVIDIA ComfyUI 容器）+ `setup.sh` 一键引导脚本（生成 `.env`、跑迁移、打印可直接粘贴回插件的配置片段）。
 
-#### 需求 3.2：ComfyUI 原生 Lazy Execution / Switch 节点识别
+#### 6 大领域模块与核心数据模型
+1. **`auth`**：`users` / `api_keys`（`cw_live_*` 仅存 Hash、Scope、吊销），预留 JWT Access+Refresh 与 RBAC，Redis 滑动窗口限流。
+2. **`workflows`**：`workflows` / `workflow_presets`，接管 `.meta.json` / `.schema.json` 与 `io_schema(JSONB)`，用 **`version` + `content_hash` 数据库乐观锁**替代本地 `expectHash`（冲突返回 `409 Conflict`）。
+3. **`runs`**：`run_batches` / `runs`，BullMQ 按节点并发度控流、`Idempotency-Key` 幂等、严格状态机 `QUEUED → DISPATCHED → RUNNING → SUCCEEDED / FAILED / CANCELED`、入参快照落库替代 sidecar；Worker 消费 ComfyUI WS → Redis Pub/Sub → NestJS SSE。
+4. **`assets` & `materials`**：`assets` / `asset_tags`（MinIO `object_key` / `thumb_key` / `sha256`、软删 `deleted_at` + Cron 清理、复合索引 `(owner_id, deleted_at, is_nsfw, workflow_id, created_at DESC)`）；`materials` / `danbooru_tags`（PostgreSQL `pg_trgm` GIN 索引 + Redis 缓存）。
+5. **`nodes` + 可选 `comfy-supervisor`**：`compute_nodes` 维护 `/system_stats` 心跳、VRAM 水位与模型/节点快照；宿主机侧可选跑轻量 `comfy-supervisor` 承接远程启停、空闲释放显存与实时日志流。
+6. **`ops`**：`/v1/health/live` & `/v1/health/ready`、优雅停机（`SIGTERM` 停止领新任务，等待当前产物落盘完成）。
 
-- **方案设计**：增强 `surface` 解析能力，识别工作流内的条件开关与懒执行分支，将其映射为布尔/模式输入槽位，实现“单份工作流按需开启高清放大/修脸/ControlNet”。
-
-#### 需求 3.3：DSH 生态显存协同（与本地模型 Provider 联动）
-
-- **方案设计**：在 DSH 宿主内探索与本地推理插件（如 Strata）的状态协同——触发高显存任务前检测可用 VRAM，必要时提示或协调释放本地 LLM 显存占用，任务完成后恢复。
+#### 独立后端里程碑
+- **M1（底座与契约）**：冻结 `WorkbenchDriver` 抽象与 OpenAPI/SSE 契约；搭建 `comfyui-workbench-server` 仓库骨架、DB Schema、Docker Compose + Nginx 单端口代理与 `setup.sh`。
+- **M2（核心执行闭环）**：跑通 `auth` + `workflows`（乐观锁）+ `runs`（BullMQ + 幂等 + ComfyUI 执行器 + MinIO 落盘 + SSE 进度/预览）+ 插件侧 `RemoteDriver`，完成 **Windows DSH → WSL2 后端 → WSL2 ComfyUI** 真机出图闭环。
+- **M3（迁移工具、托管与完善）**：提供本地旧 `.meta.json` / 资产 / 素材与标签库导入 PG+MinIO 的 CLI；补齐可选 `comfy-supervisor`（远程启停/空闲休眠/日志）与并发压测调优。
 
 ---
 
-## 四、里程碑与验证标准
+### 阶段 C：v0.10.x / v0.11.x 体验深化与远期扩展
 
-| 阶段 | 核心交付物 | 关键验收指标 |
-| --- | --- | --- |
-| **v0.9 前置** | 服务端/客户端 DSH 双向适配层、`tests/arch.mjs` 宿主隔离门禁 | 业务组件与 `entries/*` 零直接宿主耦合；模拟 DSH 接口变更仅需修改适配层 |
-| **v0.9.0** | `toolView` 卡片（含潜空间预览）、`composer.tools` 状态点、`input.dock` 表单、`Doctor` 自检、基础引导模板 | 对话内出图全流程无需切出聊天页即可看进度与成图；新装环境可通过 `Doctor` 定位 100% 常见配置问题 |
-| **v1.0.0** | 哈希元数据自动缓存、`/object_info` 枚举约束、`Dry-Run` 冒烟、Grid 对比与星标筛选、配方记忆 | 模型填错参数名导致的 ComfyUI 报错显著下降；`grid` 批量出图支持矩阵对比与一键清理淘汰图 |
-| **v1.x** | 多后端 Profile 路由、Lazy 分支槽位识别、显存协同 | 支持同一工作台内无缝切换本地与远程 ComfyUI 执行不同工作流 |
+1. **模型元数据自动补全**：按本地/远端模型 SHA256 哈希按需抓取 Civitai / HF 元数据缓存，工作流面板提供只读“本机模型与 LoRA”抽屉。
+2. **工作流“补齐引导 → 低分辨率 Dry-Run → OOM 异常降级”闭环**：结合 ComfyUI-Manager 注册表给出缺节点包名与安装指引，支持 1–2 步冒烟测试与纯黑图/OOM 自动降参重试。
+3. **批量挑图与局部重绘体验**：X/Y Grid 网格对比视图、星标（收藏/淘汰）挑图与批量清理、基于 `MaskEditor` 的原图坐标叠回预览对比、跨会话创作配方记忆。
+4. **托管 ComfyUI 云服务商适配（面向低配机 / 无自建云 GPU 用户）**：
+   - **原生 API 协议兼容（优先）**：为 `ComfyClient` 补齐可选 `apiPrefix`（`"/api"`）、鉴权头（`X-API-Key` / `Bearer`）、`ws` Token 参数、`/view` 302 重定向（跨域剥离鉴权头）与 `/history_v2` / `/api/jobs` 兜底，一键兼容 **Comfy Cloud 官方云** 与带鉴权代理的远程云 GPU 镜像（仙宫云 / AutoDL 等）。
+   - **节点覆写型云托管驱动（基于 `WorkbenchDriver`）**：面向国内主流无卡托管平台（以 **RunningHub** 为代表），新增可选云端 Provider 驱动，将现有 `IOSlot.bind` 直接映射为 `nodeInfoList: [{ nodeId, fieldName, fieldValue }]` 提交运行（保留模型对话调参体验，结构编辑等不支持能力自动置灰）。
+5. **远期扩展（v0.11.x / v0.x）**：ComfyUI 原生 Lazy Execution / Switch 条件槽位识别、`VarType` 扩展 `video`/`audio` 输入、多计算节点按工作流标签/底模自动路由，以及与 DSH 本地推理插件（如 Strata）的显存协同。
+
+---
+
+## 四、总览里程碑与验收标准
+
+| 阶段 | 状态 | 核心交付物 | 关键验收指标 |
+| --- | --- | --- | --- |
+| **v0.9 前置** | ✅ 已完成 | 服务端/客户端 DSH 双向适配层、`tests/arch.mjs` 与 ESLint 门禁 | 业务组件与 `entries/*` 零直接宿主耦合 |
+| **v0.9.0** | ✅ 已发布 | `tool.call.toolview` 卡片+潜空间预览、迷你状态点、`deliverables/presented`、`Doctor`、统一素材中心 | 对话内可看进度/预览与成图；5 页签统一素材中心跑通 |
+| **v0.10.0（插件侧）** | 🎯 近期高优 | **P0 边界收口**（`outputPath` / `excludeRoots`+去重 / `Doctor`+`audit` 误报清零 / LoRA 枚举热刷新 / 撞端口自动换口纳管 / 速查文档减负）、防腐层 `HostContractError`、**IO 反推引擎 v2**、素材契约暴露+模型上传、`WorkbenchDriver`（`LocalDriver` + `RemoteDriver` 接口） | 相对 `outputPath` 不再落到 profile 根；UNET/占位符零误报；新放 LoRA 免重启免改 schema 可用；撞非 ComfyUI 端口可自动换端口拉起并全链路联动；宿主破坏性更新有精准报错；Flux/多图/僵尸节点反推准确且兼容老预设 |
+| **Server M1–M3（独立后端）** | 🎯 双轨并进 | `comfyui-workbench-server`（NestJS + PG + Redis/BullMQ + MinIO + Nginx 单端口 Docker Compose + `setup.sh`）、`RemoteDriver` 联调、迁移 CLI、`comfy-supervisor` | Windows DSH 通过单端口直连 WSL2/远程 GPU 后端完成出图、SSE 预览与 MinIO 资产读写；本地模式零回归 |
+| **v0.10.x / v0.11.x** | 📋 后续演进 | 哈希元数据抽屉、`Dry-Run` 与异常降级、X/Y Grid 对比与星标挑图、托管 ComfyUI 云服务商适配（Comfy Cloud 原生协议 + RunningHub 节点覆写驱动）、Lazy 分支与 `video/audio` 输入、多节点路由与显存协同 | 批量抽卡挑图闭环成型；低配无卡机型可直接接入云端托管 ComfyUI；支持多算力节点自动路由 |
 
 ---
 
 ## 五、风险与应对
 
-1. **DSH 宿主版本差异风险**：客户端新槽位（`toolView`、`input.dock`、`composer.tools`）与 `deliverables` 需采用局部 `ctx.inject` + 存在性探测与降级兜底，确保老版本宿主不阻塞插件加载。
-2. **外部元数据抓取网络稳定性**：Civitai/HF 查询必须设为纯异步按需触发且带本地缓存与超时控制，离线环境下不影响核心工作流执行。
-3. **上下文膨胀风险**：枚举注入与配方检索必须做 Top-K 截断与按需展开，保持工具 schema 紧凑。
+1. **双模式维护成本与行为漂移风险**：严格以 `WorkbenchDriver` + OpenAPI 契约为唯一边界，共用同一套契约级测试集同时跑 `LocalDriver` 与 `RemoteDriver`，防止双端出现两套状态机语义。
+2. **DSH 宿主高频破坏性更新风险**：通过 `HostContractError` 严格区分“可选服务未安装”与“接口契约破坏”，确保破坏性更新秒级定位；独立后端本身零依赖 DSH/Cordis，天然免疫宿主变动。
+3. **IO 反推演进对既有预设与历史重跑的兼容风险**：语义优先写入 `label`/`hint`、克制改稳定 `name`，`.schema.json` 支持按 `bind` 兜底对齐；`/object_info` 增强保持纯同步后处理。
+4. **跨系统文件传输与预签名地址可达性**：Nginx 单端口代理 `/storage/*` 至 MinIO，预签名 URL 统一签发为外部可达网关地址（而非容器内部 `minio:9000`），规避 Windows ↔ WSL2 / 局域网跨域与多端口放行问题。
+5. **模型侧写素材库安全与上下文膨胀**：素材写入复用白名单、magic bytes、16 MB 与授权根校验；契约说明、枚举与速查文档均按需分层返回，控制上下文预算。
