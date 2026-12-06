@@ -16,6 +16,7 @@
  * 这样"临时调参"对普通槽位与内部参数都能生效。
  */
 
+import { matchesBind } from '../workflow/variables.js'
 import type { WorkflowIOSurface } from '../workflow/types.js'
 
 /**
@@ -66,7 +67,7 @@ export function applyOverrides(
   let internal = 0
   let viaVars = 0
   for (const patch of patches) {
-    const slot = surface.inputs.find(candidate => candidate.bind === `${patch.nodeId}.inputs.${patch.input}`)
+    const slot = surface.inputs.find(candidate => matchesBind(candidate.bind, `${patch.nodeId}.inputs.${patch.input}`))
     if (slot !== undefined) {
       merged[slot.name] = patch.value
       viaVars += 1

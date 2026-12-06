@@ -10,7 +10,7 @@ export type { UiConversion } from './from-ui.js'
 export type { WorkflowFormat } from './detect.js'
 export { inferSurface } from './infer.js'
 export type { Inferred } from './infer.js'
-export { buildSurface, hashWorkflow } from './surface.js'
+export { buildSurface, enrichSurfaceWithObjectInfo, hashWorkflow } from './surface.js'
 export {
   importWorkflowFile,
   importWorkflowValue,
@@ -30,7 +30,7 @@ export {
   writeWorkflow,
 } from './store.js'
 export type { WorkflowEntry } from './store.js'
-export { applyVariables, VariableError } from './variables.js'
+export { applyVariables, bindTargetsOf, matchesBind, VariableError } from './variables.js'
 export type { AppliedVariables, VariableErrorCode } from './variables.js'
 export type {
   ApiNode,

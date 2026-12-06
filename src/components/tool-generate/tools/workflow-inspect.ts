@@ -1,5 +1,5 @@
 import { availableModels, missingModels, suggestModels } from '../../../shared/comfy/index.js'
-import { readEntry } from '../../../shared/workflow/index.js'
+import { enrichSurfaceWithObjectInfo, matchesBind, readEntry } from '../../../shared/workflow/index.js'
 import type { ApiNode, IOSlot, ModelRef, WorkflowIOSurface } from '../../../shared/workflow/types.js'
 import { asString } from '../../../shared/tools/types.js'
 import type { ToolDeps } from '../../../shared/tools/types.js'
@@ -10,7 +10,7 @@ const SECRET_KEY = /(api_?key|token|secret|passw(or)?d|credential|auth)/i
 /** 值看起来像敏感信息（键名命中，或槽位被标 secret）。 */
 function isSecret(key: string, slots: readonly IOSlot[], bindOf: string): boolean {
   if (SECRET_KEY.test(key)) return true
-  return slots.some(slot => slot.secret === true && slot.bind === bindOf)
+  return slots.some(slot => slot.secret === true && matchesBind(slot.bind, bindOf))
 }
 
 /** 展示用值：secret 打码，其它原样（数组即连线，标出上游）。 */
@@ -67,6 +67,8 @@ function surfaceView(surface: WorkflowIOSurface, missing: string[]): Record<stri
       ...(slot.options === undefined ? {} : { options: slot.options }),
       ...(slot.min === undefined ? {} : { min: slot.min }),
       ...(slot.max === undefined ? {} : { max: slot.max }),
+      ...(slot.step === undefined ? {} : { step: slot.step }),
+      ...(slot.hint === undefined ? {} : { hint: slot.hint }),
       group: slot.group,
       ...(slot.secret === true ? { secret: true } : {}),
     })),
@@ -104,6 +106,7 @@ export async function inspectWorkflow(deps: ToolDeps, args: Record<string, unkno
   }
 
   // 预检：拿不到节点清单时降级成"不预检"，不要因此看不到 IO 面。
+  let surface = entry.surface
   let missing: string[] = []
   let absentModels: string[] = []
   let modelHint = ''
@@ -112,11 +115,12 @@ export async function inspectWorkflow(deps: ToolDeps, args: Record<string, unkno
     const checkWith = (info: Awaited<ReturnType<ToolDeps['client']['objectInfo']>>): void => {
       const known = new Set(Object.keys(info))
       if (known.size === 0) return
+      surface = enrichSurfaceWithObjectInfo(entry.surface, info, entry.workflow)
       missing = [...new Set(Object.values(entry.workflow).map(node => String(node.class_type ?? '')).filter(name => name !== '' && !known.has(name)))]
       const available = availableModels(info)
-      absentModels = missingModels(entry.surface.models, available)
+      absentModels = missingModels(surface.models, available)
       if (absentModels.length > 0) {
-        const primary = entry.surface.models.find(model => model.primary === true) ?? entry.surface.models[0]
+        const primary = surface.models.find(model => model.primary === true) ?? surface.models[0]
         modelHint = `本机没有：${absentModels.join('、')}。可用的替代：${suggestModels(available, primary?.kind ?? 'checkpoint').join('、') || '（一个都没有）'}`
       } else {
         modelHint = ''
@@ -135,7 +139,10 @@ export async function inspectWorkflow(deps: ToolDeps, args: Record<string, unkno
   return {
     ok: true,
     mode: 'inspect',
-    ...surfaceView(entry.surface, missing),
+    ...surfaceView(surface, missing),
+    ...(entry.schema?.workflowHash !== undefined && entry.schema.workflowHash !== surface.workflowHash
+      ? { schemaStale: true }
+      : {}),
     ...(absentModels.length === 0 ? {} : { missingModels: absentModels, modelHint }),
     nodes: nodeList(entry.workflow),
     hint: '要看某个节点的具体参数，用同一个工具加 nodeId。',

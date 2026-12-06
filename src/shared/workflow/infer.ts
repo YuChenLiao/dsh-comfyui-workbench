@@ -9,12 +9,16 @@ export interface Inferred {
   notes: string[]
 }
 
-/** 内部参数：这些是"模板的实现细节"，不是用户该调的旋钮。 */
+/** 内部参数：这些是"模板的实现细节"或 ComfyUI UI 导出残留噪声键，不是用户该调的旋钮。 */
 const INTERNAL_INPUT: RegExp[] = [
   /^(ckpt_name|unet_name|model_name|lora_name|vae_name|control_net_name|clip_name|style_model_name)$/i,
   /^(vae|clip|batch_size|filename_prefix|sampler_state|widgets_values|noise_seed_offset)$/i,
-  /^(save_prefix|save_to_comfyui|output_dir)$/i,
+  /^(save_prefix|save_to_comfyui|output_dir|control_after_generate|upload)$/i,
 ]
+
+const MAX_TRACE_DEPTH = 9
+const TEXT_INPUT_KEY = /^(text|prompt|text_g|text_l|positive|negative|caption|string|clip_l|t5xxl)$/i
+const NON_TEXT_BRANCH_KEY = /^(model|clip|vae|latent|latent_image|sigmas|noise|guider|samples|images|pixels|mask)$/i
 
 /** ComfyUI 的连线：`[nodeId, outputIndex]`。 */
 function isLink(value: unknown): value is [string | number, number] {
@@ -44,31 +48,69 @@ function titleOf(node: ApiNode): string {
 }
 
 /**
- * 沿一条连线找到真正持有文本的节点。
- *
- * 采样器的 positive/negative 可能直连 CLIPTextEncode，也可能经过
- * ConditioningCombine 之类的中间节点，所以最多下钻 3 层。
+ * 沿一条连线找到真正持有文本的节点（允许空字符串默认值、防环、最多下钻 10 层）。
  */
 function traceText(
   byId: Map<string, ApiNode>,
   link: unknown,
   depth = 0,
-): { nodeId: string; key: string } | undefined {
-  if (depth > 3 || !isLink(link)) return undefined
-  const node = byId.get(String(link[0]))
-  if (node === undefined) return undefined
+  visited: Set<string> = new Set(),
+): Array<{ nodeId: string; key: string }> {
+  if (depth > MAX_TRACE_DEPTH || !isLink(link)) return []
+  const nodeId = String(link[0])
+  if (visited.has(nodeId)) return []
+  visited.add(nodeId)
+
+  const node = byId.get(nodeId)
+  if (node === undefined) return []
+  const classType = typeof node.class_type === 'string' ? node.class_type : ''
+  // ConditioningZeroOut 清零条件权重，不是透传提示词文本
+  if (/ConditioningZeroOut/i.test(classType)) return []
+
+  const direct: Array<{ nodeId: string; key: string }> = []
   for (const [key, value] of Object.entries(node.inputs)) {
-    if (typeof value === 'string' && value.trim() !== '' && /^(text|prompt|text_g|text_l|positive)$/i.test(key)) {
-      return { nodeId: String(link[0]), key }
+    if (typeof value === 'string' && TEXT_INPUT_KEY.test(key)) {
+      direct.push({ nodeId, key })
     }
   }
-  for (const value of Object.values(node.inputs)) {
-    if (isLink(value)) {
-      const found = traceText(byId, value, depth + 1)
-      if (found !== undefined) return found
+  if (direct.length > 0) return direct
+
+  for (const [key, value] of Object.entries(node.inputs)) {
+    if (!isLink(value) || NON_TEXT_BRANCH_KEY.test(key)) continue
+    const found = traceText(byId, value, depth + 1, visited)
+    if (found.length > 0) return found
+  }
+  return []
+}
+
+function collectPromptBindings(
+  nodes: Array<[string, ApiNode]>,
+  byId: Map<string, ApiNode>,
+): { positive: Set<string>; negative: Set<string> } {
+  const positive = new Set<string>()
+  const negative = new Set<string>()
+
+  for (const [, node] of nodes) {
+    const classType = typeof node.class_type === 'string' ? node.class_type : ''
+    if (!/(sampler|guider|fluxguidance)/i.test(classType)) continue
+
+    const posLink = node.inputs.positive ?? (
+      /(basicguider|fluxguidance)/i.test(classType) ? node.inputs.conditioning : undefined
+    )
+    if (posLink !== undefined) {
+      for (const hit of traceText(byId, posLink)) {
+        positive.add(`${hit.nodeId}.inputs.${hit.key}`)
+      }
+    }
+    if (node.inputs.negative !== undefined) {
+      for (const hit of traceText(byId, node.inputs.negative)) {
+        const key = `${hit.nodeId}.inputs.${hit.key}`
+        if (!positive.has(key)) negative.add(key)
+      }
     }
   }
-  return undefined
+
+  return { positive, negative }
 }
 
 /** 输入名看起来是图像/遮罩，或值本身就是图片路径。 */
@@ -172,8 +214,8 @@ function inferOutputs(nodes: Array<[string, ApiNode]>, notes: string[]): OutputS
 
   for (const [id, node] of terminals) {
     const classType = typeof node.class_type === 'string' ? node.class_type : ''
-    // 明显的非输出末端（比如只喂给别处的编码器）跳过。
-    if (/loader|encode|sampler|conditioning|lora|vae|clip/i.test(classType) && !/save|preview/i.test(classType)) continue
+    // 明显的非输出末端（比如只喂给别处的编码器）跳过，但保留带 save/preview/combine/output 的节点（如 VHS_VideoCombine）。
+    if (/loader|encode|sampler|conditioning|lora|vae|clip/i.test(classType) && !/save|preview|combine|output/i.test(classType)) continue
     outputs.push({ nodeId: id, key: 'images', kind: outputKindOf(classType), count: 'dynamic', label: titleOf(node) })
   }
 
@@ -188,35 +230,161 @@ function inferOutputs(nodes: Array<[string, ApiNode]>, notes: string[]): OutputS
   return outputs
 }
 
+/** 从输出节点反向可达性裁剪，跳过完全不连向输出的僵尸/孤立节点。 */
+function activeNodesFromOutputs(
+  nodes: Array<[string, ApiNode]>,
+  byId: Map<string, ApiNode>,
+  outputs: readonly OutputSlot[],
+  notes: string[],
+): Array<[string, ApiNode]> {
+  if (outputs.length === 0) return nodes
+  const visited = new Set<string>()
+  const queue = outputs.map(out => out.nodeId)
+  while (queue.length > 0) {
+    const id = queue.shift()!
+    if (visited.has(id)) continue
+    const node = byId.get(id)
+    if (node === undefined) continue
+    visited.add(id)
+    for (const value of Object.values(node.inputs)) {
+      if (isLink(value)) {
+        const srcId = String(value[0])
+        if (!visited.has(srcId)) queue.push(srcId)
+      }
+    }
+  }
+  const active = nodes.filter(([id]) => visited.has(id))
+  const dropped = nodes.length - active.length
+  if (dropped > 0) {
+    notes.push(`已忽略 ${dropped} 个未连向输出的孤立节点（僵尸节点）。`)
+  }
+  return active
+}
+
+function hasCustomTitle(node: ApiNode): boolean {
+  const title = node._meta !== undefined && node._meta !== null ? node._meta.title : undefined
+  if (typeof title !== 'string') return false
+  const trimmed = title.trim()
+  if (trimmed === '') return false
+  const classType = typeof node.class_type === 'string' ? node.class_type.trim() : ''
+  if (trimmed.toLowerCase() === classType.toLowerCase()) return false
+  if (/^(load\s*image(\s*mask)?|load\s*video)$/i.test(trimmed)) return false
+  return true
+}
+
+function buildConsumersMap(
+  nodes: Array<[string, ApiNode]>,
+): Map<string, Array<{ id: string; node: ApiNode; inputKey: string }>> {
+  const map = new Map<string, Array<{ id: string; node: ApiNode; inputKey: string }>>()
+  for (const [id, node] of nodes) {
+    for (const [inputKey, value] of Object.entries(node.inputs)) {
+      if (!isLink(value)) continue
+      const srcId = String(value[0])
+      const list = map.get(srcId)
+      if (list === undefined) map.set(srcId, [{ id, node, inputKey }])
+      else list.push({ id, node, inputKey })
+    }
+  }
+  return map
+}
+
+/** 沿输出下探 1–2 跳，按真实下游消费节点识别图像/蒙版槽位语义角色。 */
+function inferDownstreamRole(
+  startNodeId: string,
+  slotType: VarType,
+  consumersOf: Map<string, Array<{ id: string; node: ApiNode; inputKey: string }>>,
+): { label: string; hint: string } | undefined {
+  if (slotType !== 'image' && slotType !== 'mask') return undefined
+  const visited = new Set<string>([startNodeId])
+  const queue: Array<{ id: string; depth: number; viaInput: string; node?: ApiNode }> = []
+  for (const edge of consumersOf.get(startNodeId) ?? []) {
+    queue.push({ id: edge.id, depth: 1, viaInput: edge.inputKey, node: edge.node })
+  }
+
+  let foundVaeEncode = false
+  let foundUpscale = false
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!
+    if (visited.has(cur.id)) continue
+    visited.add(cur.id)
+    const node = cur.node
+    if (node === undefined) continue
+    const ct = typeof node.class_type === 'string' ? node.class_type : ''
+
+    if (slotType === 'mask' || /SetLatentNoiseMask/i.test(ct) || (/Inpaint/i.test(ct) && /mask/i.test(cur.viaInput))) {
+      return { label: '重绘蒙版', hint: '下游节点使用该蒙版指定局部重绘区域（Inpaint）' }
+    }
+    if (/VAEEncodeForInpaint|InpaintModelConditioning/i.test(ct)) {
+      return { label: '底图（重绘原图）', hint: '下游用于局部重绘原图（Inpaint）' }
+    }
+    if (/Openpose|DWPreprocessor|DWPose|Pose/i.test(ct)) {
+      return { label: '姿势参考（ControlNet）', hint: '下游经姿态预处理器送入 ControlNet' }
+    }
+    if (/ControlNet/i.test(ct)) {
+      return { label: '控制图参考（ControlNet）', hint: '下游用于 ControlNet 结构/线稿控制' }
+    }
+    if (/IPAdapter/i.test(ct)) {
+      return { label: '画风/参考图（IP-Adapter）', hint: '下游用于 IP-Adapter 风格或主体参考' }
+    }
+    if (/Redux|StyleModel/i.test(ct)) {
+      return { label: '风格参考（Redux）', hint: '下游用于 StyleModel / Redux 风格迁移' }
+    }
+    if (/Upscale|ImageScale/i.test(ct)) foundUpscale = true
+    if (/VAEEncode/i.test(ct)) foundVaeEncode = true
+
+    if (cur.depth < 2) {
+      for (const next of consumersOf.get(cur.id) ?? []) {
+        if (!visited.has(next.id)) {
+          queue.push({ id: next.id, depth: 2, viaInput: next.inputKey, node: next.node })
+        }
+      }
+    }
+  }
+
+  if (foundVaeEncode) {
+    return { label: '参考底图（图生图）', hint: '下游经 VAEEncode 编码后进入采样（图生图底图）' }
+  }
+  if (foundUpscale) {
+    return { label: '待放大底图（Upscale）', hint: '下游用于图像超分 / 放大' }
+  }
+  return undefined
+}
+
+function appendBind(slot: IOSlot, nextBind: string): void {
+  if (slot.bind === undefined) {
+    slot.bind = nextBind
+    return
+  }
+  if (Array.isArray(slot.bind)) {
+    if (!slot.bind.includes(nextBind)) slot.bind.push(nextBind)
+    return
+  }
+  if (slot.bind !== nextBind) slot.bind = [slot.bind, nextBind]
+}
+
 /**
  * 从 API 格式工作流推断 IO 面。
- *
- * 规则（对应设计 §3.8）：
- *   - 连线不是旋钮 → 跳过
- *   - 内部参数（模型名、vae、batch_size、filename_prefix）→ 跳过
- *   - 正负提示词按采样器连线回溯命名，比 input 键名（text）可读得多
- *   - basic 只收提示词与图像输入，其余进 advanced
  *
  * @param workflow - API 格式工作流。
  * @param extraInternal - 额外视为内部参数的 input 名（来自 schema）。
  */
 export function inferSurface(workflow: ApiWorkflow, extraInternal: readonly string[] = []): Inferred {
-  const nodes = nodesOf(workflow)
+  const allNodes = nodesOf(workflow)
   const notes: string[] = []
+  const allById = new Map(allNodes.map(([id, node]) => [id, node]))
+  const outputs = inferOutputs(allNodes, notes)
+  const nodes = activeNodesFromOutputs(allNodes, allById, outputs, notes)
   const byId = new Map(nodes.map(([id, node]) => [id, node]))
 
-  const sampler = nodes.find(([, node]) =>
-    /sampler/i.test(String(node.class_type)) &&
-    node.inputs.positive !== undefined &&
-    node.inputs.negative !== undefined,
-  )
-  const positive = sampler === undefined ? undefined : traceText(byId, sampler[1].inputs.positive)
-  const negative = sampler === undefined ? undefined : traceText(byId, sampler[1].inputs.negative)
+  const prompts = collectPromptBindings(nodes, byId)
+  const consumersOf = buildConsumersMap(nodes)
 
   const slots: IOSlot[] = []
   const taken = new Map<string, IOSlot>()
 
   for (const [id, node] of nodes) {
+    const customTitle = hasCustomTitle(node)
     for (const [key, value] of Object.entries(node.inputs)) {
       if (isLink(value)) continue
       if (INTERNAL_INPUT.some(pattern => pattern.test(key))) continue
@@ -224,31 +392,39 @@ export function inferSurface(workflow: ApiWorkflow, extraInternal: readonly stri
       const type = typeOf(key, value)
       if (type === undefined) continue
 
+      const bindPath = `${id}.inputs.${key}`
       // 语义命名：正负提示词优先，其次 input 键名。
       let name = key
-      if (positive !== undefined && positive.nodeId === id && positive.key === key) name = 'prompt'
-      else if (negative !== undefined && negative.nodeId === id && negative.key === key) name = 'negative_prompt'
+      if (prompts.positive.has(bindPath)) name = 'prompt'
+      else if (prompts.negative.has(bindPath)) name = 'negative_prompt'
 
       const existing = taken.get(name)
       if (existing !== undefined) {
-        if (existing.type === type && existing.default === (value as string | number | boolean)) continue
-        // 同名不同值：加节点后缀，别让两个参数共用一个名字。
-        const renamed = `${name}_${id}`
+        if (existing.type === type && existing.default === (value as string | number | boolean)) {
+          appendBind(existing, bindPath)
+          continue
+        }
+        // 同名不同值：若同一节点已占该名（如 SDXL text_g/text_l 取值不同），保留 input 键后缀区分
+        const firstExistingBind = Array.isArray(existing.bind) ? existing.bind[0] : existing.bind
+        const sameNode = firstExistingBind?.startsWith(`${id}.inputs.`) === true
+        let renamed = sameNode ? `${name}_${key}` : `${name}_${id}`
+        if (taken.has(renamed)) renamed = `${name}_${id}_${key}`
         notes.push(`参数 ${name} 在节点 ${id} 上另有取值，已重命名为 ${renamed}。`)
         name = renamed
       }
 
-      // 只有"必须给一张图却没有"才算必填。其余参数模板里本来就有值（哪怕是空串），
-      // 把空串一律当"缺"会让复杂节点（wildcard 之类）在运行时误报 variable_unbound。
       const empty = value === '' || value === null || value === undefined
       const required = empty && (type === 'image' || type === 'mask')
+      const downstream = inferDownstreamRole(id, type, consumersOf)
+      const label = !customTitle && downstream !== undefined ? downstream.label : titleOf(node)
       const slot: IOSlot = {
         name,
-        bind: `${id}.inputs.${key}`,
-        label: titleOf(node),
+        bind: bindPath,
+        label,
         type,
         required,
         group: classify({ name, type, required }),
+        ...(downstream === undefined ? {} : { hint: downstream.hint }),
         ...(required ? {} : { default: value as string | number | boolean }),
       }
       slots.push(slot)
@@ -281,7 +457,7 @@ export function inferSurface(workflow: ApiWorkflow, extraInternal: readonly stri
   return {
     slots: limitSlots(slots, notes),
     models: inferModels(nodes),
-    outputs: inferOutputs(nodes, notes),
+    outputs,
     notes,
   }
 }
@@ -289,10 +465,10 @@ export function inferSurface(workflow: ApiWorkflow, extraInternal: readonly stri
 /** 单份工作流最多暴露多少个参数。整合包的 PromptAndLoraLoader 能塞出三百个（lora_name_1..49）。 */
 const MAX_EXPOSED_SLOTS = 24
 
-/** 参数名的优先级：提示词 > 常见旋钮 > 采样/模型 > 其余。 */
+/** 参数名的优先级：提示词 > 常见旋钮（含视频与 Flux 高频字段）> 采样/模型 > 其余。 */
 const PRIORITY: RegExp[] = [
-  /^(prompt|negative_prompt|text|text_g|text_l|caption|character|action|wildcard)$/i,
-  /^(seed|noise_seed|steps|cfg|denoise|strength|width|height|batch_size|guidance)$/i,
+  /^(prompt|negative_prompt|text|text_g|text_l|clip_l|t5xxl|caption|character|action|wildcard)$/i,
+  /^(seed|noise_seed|steps|cfg|denoise|strength|width|height|length|num_frames|fps|frame_rate|shift|guidance|batch_size)$/i,
   /^(sampler_name|scheduler|checkpoint|model|lora_name)$/i,
 ]
 

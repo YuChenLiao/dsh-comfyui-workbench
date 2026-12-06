@@ -5,8 +5,8 @@ export type VarType = 'string' | 'number' | 'boolean' | 'enum' | 'image' | 'mask
 export interface IOSlot {
   /** 变量名，同时是 `{{name}}` 占位符。 */
   name: string
-  /** `'6.inputs.text'`。有它就按节点路径精确替换；没有则退回全模板文本替换。 */
-  bind?: string
+  /** `'6.inputs.text'` 或一对多联动数组 `['5.inputs.width', '6.inputs.width']`；没有则退回全模板文本替换。 */
+  bind?: string | string[]
   /** 界面上的显示名，默认取节点 title，再退到 `class_type.input`。 */
   label: string
   type: VarType
@@ -33,6 +33,8 @@ export interface OutputSlot {
   /** 运行前是估计，运行后以 /history 实际产物为准。 */
   count: number | 'dynamic'
   label?: string
+  /** 是否经 `/object_info` 确认为真实 `output_node: true`。 */
+  outputNode?: boolean
 }
 
 /** 工作流引用的模型。用户与模型都靠它区分"同名但不同底模"的工作流。 */
@@ -105,6 +107,8 @@ export interface WorkflowMeta {
 
 /** 人工维护的变量声明（`<id>.schema.json`）。只写要覆盖的部分。 */
 export interface WorkflowSchema {
+  /** 生成或校验本 schema 时对应的工作流内容哈希（用于漂移提示）。 */
+  workflowHash?: string
   title?: string
   description?: string
   vars?: Array<Partial<IOSlot> & { name: string }>

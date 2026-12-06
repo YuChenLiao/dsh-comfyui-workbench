@@ -29,6 +29,7 @@ import { acquire, componentStateOf, ensureHttp, mountRoutes, release } from './r
 import type { Runtime } from './runtime.js'
 import { createConfigHandler } from './components/panel-workflow/server/config-api.js'
 export { handleWorkflowImport, handleWorkflowList } from './components/panel-workflow/server/workflows-api.js'
+export { enrichSurfaceWithObjectInfo, matchesBind } from './shared/workflow/index.js'
 export { readPngTextChunksFromBuffer } from './shared/media/png-text.js'
 export { createRunHandler } from './components/panel-workflow/server/run-api.js'
 export { createWorkflowRoutes } from './components/panel-workflow/server/routes.js'

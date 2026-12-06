@@ -49,17 +49,33 @@ function substitute(value: unknown, bag: Record<string, unknown>): unknown {
   return value
 }
 
-/** 按 `'6.inputs.text'` 写入一个值。写入失败（路径不存在）返回 false。 */
-function setByBind(workflow: ApiWorkflow, bind: string, value: unknown): boolean {
-  const parts = bind.split('.')
-  if (parts.length !== 3 || parts[1] !== 'inputs') return false
-  const nodeId = parts[0]
-  const key = parts[2]
-  if (nodeId === undefined || key === undefined) return false
-  const node = workflow[nodeId]
-  if (node === undefined || node.inputs === null || typeof node.inputs !== 'object') return false
-  node.inputs[key] = value
-  return true
+/** 把单 bind 字符串或字符串数组统一展开成路径列表。 */
+export function bindTargetsOf(bind: string | readonly string[] | undefined): string[] {
+  if (bind === undefined) return []
+  return Array.isArray(bind) ? [...bind] : [bind as string]
+}
+
+/** 判断槽位 bind 是否命中指定目标路径（`'6.inputs.text'`）。 */
+export function matchesBind(bind: string | readonly string[] | undefined, target: string): boolean {
+  if (bind === undefined) return false
+  return Array.isArray(bind) ? bind.includes(target) : bind === target
+}
+
+/** 按 `'6.inputs.text'`（或数组路径）写入值。全部路径都不存在返回 false。 */
+function setByBind(workflow: ApiWorkflow, bind: string | readonly string[], value: unknown): boolean {
+  let wrote = false
+  for (const target of bindTargetsOf(bind)) {
+    const parts = target.split('.')
+    if (parts.length !== 3 || parts[1] !== 'inputs') continue
+    const nodeId = parts[0]
+    const key = parts[2]
+    if (nodeId === undefined || key === undefined) continue
+    const node = workflow[nodeId]
+    if (node === undefined || node.inputs === null || typeof node.inputs !== 'object') continue
+    node.inputs[key] = value
+    wrote = true
+  }
+  return wrote
 }
 
 /** 按槽位类型校验并规范化一个值。 */
