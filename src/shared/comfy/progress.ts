@@ -114,7 +114,7 @@ function pickPreviewTarget(conn: SharedWsConnection): Set<ProgressSubscriber> | 
  * @returns 取消函数（总是可调用，连不上时是空操作）。
  */
 export function watchProgress(
-  baseUrl: string,
+  baseUrl: string | (() => string),
   promptId: string,
   onTick: (tick: ProgressTick) => void,
   options: {
@@ -155,7 +155,8 @@ export function watchProgress(
   }
 
   const clientId = options.clientId ?? `comfyui-workbench-${Math.random().toString(36).slice(2)}`
-  const url = `${baseUrl.replace(/^http/i, 'ws')}/ws?clientId=${encodeURIComponent(clientId)}`
+  const resolvedBaseUrl = (typeof baseUrl === 'function' ? baseUrl() : baseUrl).replace(/\/+$/, '')
+  const url = `${resolvedBaseUrl.replace(/^http/i, 'ws')}/ws?clientId=${encodeURIComponent(clientId)}`
   const hub = getHub()
   const existing = hub.get(url)
 

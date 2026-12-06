@@ -24,6 +24,8 @@ export interface ScanOptions {
    * 猜到每个用户的目录名，而让他去改源码不现实。
    */
   excludeDirs: readonly string[]
+  /** 扫描时排除的绝对路径 / glob（如 profile cwd、QQ 目录）。 */
+  excludeRoots?: readonly string[] | undefined
 }
 
 /** 一次根目录扫描的结果。 */

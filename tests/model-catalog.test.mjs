@@ -9,11 +9,15 @@
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { listenSafe } from './helpers.mjs'
 
-import { catalogModels, readTriggers, workflowTool } from '../lib/index.js'
+import { auditWorkflows, catalogModels, ComfyClient, readTriggers, workflowTool } from '../lib/index.js'
+import { runWorkflow } from '../lib/run.js'
+import { buildSurface } from '../lib/workflow.js'
 
 /** 一份最小 `/object_info`：每个 loader 只给一个 COMBO 字段。 */
 function objectInfo() {
@@ -186,6 +190,133 @@ test('models 参数给错值要报错，不能静默降级成列工作流', asyn
     const plain = await tool.execute({})
     assert.equal(plain.mode === 'models', false)
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('objectInfo 短 TTL 缓存 + 显式 refresh + 缺模型/未知 LoRA 自动刷新重检（免改 schema 免重启）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cwb-lora-refresh-'))
+  let hasNewLora = false
+  let objectInfoCalls = 0
+  let promptCalls = 0
+
+  const wf = {
+    1: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'sdxl.safetensors' } },
+    2: { class_type: 'LoraLoader', inputs: { lora_name: 'brand_new_lora.safetensors', model: ['1', 0] } },
+    3: { class_type: 'KSampler', inputs: { seed: 1, model: ['2', 0], latent_image: ['4', 0] } },
+    4: { class_type: 'EmptyLatentImage', inputs: { width: 512, height: 512 } },
+    5: { class_type: 'SaveImage', inputs: { images: ['3', 0] } },
+  }
+  fs.writeFileSync(path.join(dir, 'lora-wf.json'), JSON.stringify(wf))
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    const json = (status, body) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    if (url.pathname === '/object_info') {
+      objectInfoCalls += 1
+      return json(200, {
+        CheckpointLoaderSimple: { input: { required: { ckpt_name: [['sdxl.safetensors']] } } },
+        LoraLoader: {
+          input: {
+            required: {
+              lora_name: [hasNewLora ? ['old.safetensors', 'brand_new_lora.safetensors'] : ['old.safetensors']],
+            },
+          },
+        },
+        KSampler: { input: {} },
+        EmptyLatentImage: { input: {} },
+        SaveImage: { input: {} },
+      })
+    }
+    if (url.pathname === '/prompt') {
+      promptCalls += 1
+      if (promptCalls === 1) {
+        return json(400, {
+          error: { type: 'prompt_outputs_failed_validation' },
+          node_errors: {
+            2: {
+              class_type: 'LoraLoader',
+              errors: [{
+                type: 'value_not_in_list',
+                message: 'Value not in list',
+                extra_info: { input_name: 'lora_name', received_value: 'brand_new_lora.safetensors' },
+              }],
+            },
+          },
+        })
+      }
+      return json(200, { prompt_id: 'p-lora-ok' })
+    }
+    if (url.pathname.startsWith('/history/')) {
+      return json(200, { 'p-lora-ok': { status: { completed: true }, outputs: { 5: { images: [{ filename: 'ok.png', subfolder: '', type: 'output' }] } } } })
+    }
+    if (url.pathname === '/view') {
+      res.writeHead(200, { 'Content-Type': 'image/png' })
+      return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'))
+    }
+    return json(404, {})
+  })
+  const port = await listenSafe(server)
+
+  try {
+    // 1) 短 TTL 缓存生效 + 显式 refresh 绕过缓存
+    const shortClient = new ComfyClient({ baseUrl: `http://127.0.0.1:${port}`, objectInfoTtlMs: 40 })
+    await shortClient.objectInfo()
+    assert.equal(objectInfoCalls, 1)
+    assert.equal(shortClient.lastInfoWasCached, false)
+
+    await shortClient.objectInfo()
+    assert.equal(objectInfoCalls, 1, 'TTL 内应命中缓存')
+    assert.equal(shortClient.lastInfoWasCached, true)
+
+    hasNewLora = true
+    const refreshed = await shortClient.objectInfo(true)
+    assert.equal(objectInfoCalls, 2, '显式 refresh=true 必须穿透缓存')
+    assert.ok(refreshed.LoraLoader.input.required.lora_name[0].includes('brand_new_lora.safetensors'))
+
+    // 2) TTL 过期自动感知新 LoRA
+    hasNewLora = false
+    await shortClient.objectInfo(true)
+    await new Promise(resolve => setTimeout(resolve, 60))
+    hasNewLora = true
+    const afterTtl = await shortClient.objectInfo()
+    assert.ok(afterTtl.LoraLoader.input.required.lora_name[0].includes('brand_new_lora.safetensors'), 'TTL 过期后必须自动拿到最新 LoRA')
+
+    // 3) 缓存里还没有新 LoRA → auditWorkflows 命中缓存缺失时自动 refresh(true) 重检并清零误报
+    hasNewLora = false
+    const auditClient = new ComfyClient({ baseUrl: `http://127.0.0.1:${port}`, objectInfoTtlMs: 60_000 })
+    await auditClient.objectInfo()
+    hasNewLora = true
+    const auditRes = await auditWorkflows({ workflowsDir: dir, client: auditClient })
+    assert.equal(auditRes.ok, true)
+    assert.equal(auditRes.healthy, 1, '命中缓存缺模型后自动刷新重检，必须感知到刚放入的新 LoRA')
+    assert.deepEqual(auditRes.degraded, [])
+
+    // 4) submitWorkflow 遇未知 LoRA（400 value_not_in_list）自动刷新 /object_info 并重提成功
+    hasNewLora = false
+    const submitClient = new ComfyClient({ baseUrl: `http://127.0.0.1:${port}`, objectInfoTtlMs: 60_000 })
+    await submitClient.objectInfo()
+    hasNewLora = true
+    const outDir = path.join(dir, 'out')
+    const surface = buildSurface({ workflowId: 'lora-wf', workflow: wf })
+    const outcome = await runWorkflow({
+      client: submitClient,
+      workflow: wf,
+      slots: surface.inputs,
+      vars: {},
+      outputDir: outDir,
+      timeoutMs: 5_000,
+      pollIntervalMs: 10,
+      workflowId: 'lora-wf',
+      workflowHash: surface.workflowHash,
+    })
+    assert.equal(outcome.ok, true)
+    assert.equal(promptCalls, 2, '遇 value_not_in_list 且刷新后列表已含该 LoRA 时应自动重提一次')
+  } finally {
+    await new Promise(resolve => server.close(resolve))
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })

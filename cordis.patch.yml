@@ -32,6 +32,14 @@
         # 扫描时额外跳过的目录名（与内置跳过名单合并）。工作区里有几百 GB 的
         # 素材/模型目录时填这里，免得每次列图都要走一遍。
         excludeDirs: []
+        # 排除的自动根/目录（支持路径前缀、glob 如 "**/QQ/**" 或目录名如 "QQ"），
+        # 用于排除 DSH profile cwd、QQ 等无关目录。
+        excludeRoots: []
+        # 自动纳入的根开关（默认全开；按需关闭不需要的自动根）。
+        autoRoots:
+          cwd: true
+          workspaces: true
+          comfyOutput: true
         # 是否进入 .开头的目录。
         includeHidden: false
 

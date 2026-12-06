@@ -23,6 +23,10 @@ export interface Settings {
   cacheMs: number
   /** 扫描时额外跳过的目录名（与内置 SKIP_DIRS 合并）。 */
   excludeDirs: string[]
+  /** 排除的根目录/路径或 glob（如 DSH profile cwd、QQ 等目录）。 */
+  excludeRoots: string[]
+  /** 自动纳入的根开关（默认全开；可单独关闭 cwd / workspaces / comfyOutput）。 */
+  autoRoots: { cwd: boolean; workspaces: boolean; comfyOutput: boolean }
   /** 是否进入 `.` 开头的目录。 */
   includeHidden: boolean
 
@@ -166,6 +170,9 @@ export function resolveSettings(input: unknown, env: NodeJS.ProcessEnv = process
     return out
   }
 
+  const rawAuto = raw.autoRoots !== null && typeof raw.autoRoots === 'object' && !Array.isArray(raw.autoRoots)
+    ? (raw.autoRoots as Record<string, unknown>)
+    : {}
   const outputDir = raw.outputDir
   return {
     roots: listOf(raw.roots),
@@ -173,6 +180,12 @@ export function resolveSettings(input: unknown, env: NodeJS.ProcessEnv = process
     maxItems: int(raw.maxItems, 4000, 50, 20000),
     cacheMs: int(raw.cacheMs, DEFAULT_CACHE_MS, 0, 60000),
     excludeDirs: listOf(raw.excludeDirs),
+    excludeRoots: listOf(raw.excludeRoots),
+    autoRoots: {
+      cwd: rawAuto.cwd !== false,
+      workspaces: rawAuto.workspaces !== false,
+      comfyOutput: rawAuto.comfyOutput !== false,
+    },
     includeHidden: raw.includeHidden === true,
 
     baseUrl: str(pick('baseUrl'), DEFAULT_BASE_URL).replace(/\/+$/, ''),

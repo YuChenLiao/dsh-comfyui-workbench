@@ -39,8 +39,8 @@ export interface DoctorReport {
 
 /** 自检需要的外部能力（全部注入，`shared/comfy` 不认识组件层）。 */
 export interface DoctorDeps {
-  /** ComfyUI 地址（只用于展示）。 */
-  baseUrl: string
+  /** ComfyUI 地址（只用于展示；支持动态读取换端口后的地址）。 */
+  baseUrl: string | (() => string)
   /** 拉系统信息；失败即视为服务不可用。 */
   systemStats: () => Promise<unknown>
   /** 拉节点定义；用它列出本机模型。 */
@@ -73,6 +73,36 @@ export function enumOf(objectInfo: unknown, className: string, input: string): s
   return []
 }
 
+/** 从 `/object_info` 里采集 `diffusion_models` 底模（UNETLoader / DiffusionModelLoader 等）。 */
+export function diffusionModelsOf(objectInfo: unknown): string[] {
+  if (objectInfo === null || typeof objectInfo !== 'object') return []
+  const found = new Set<string>()
+  for (const name of enumOf(objectInfo, 'UNETLoader', 'unet_name')) found.add(name)
+  for (const name of enumOf(objectInfo, 'DiffusionModelLoader', 'model_name')) found.add(name)
+  for (const name of enumOf(objectInfo, 'DiffusionModelLoader', 'unet_name')) found.add(name)
+
+  for (const [className, rawNode] of Object.entries(objectInfo as Record<string, unknown>)) {
+    if (!/(unet|diffusion)/i.test(className)) continue
+    if (rawNode === null || typeof rawNode !== 'object') continue
+    const inputs = (rawNode as { input?: unknown }).input
+    if (inputs === null || typeof inputs !== 'object') continue
+    const bag = inputs as Record<string, unknown>
+    for (const group of ['required', 'optional']) {
+      const section = bag[group]
+      if (section === null || typeof section !== 'object') continue
+      for (const [field, spec] of Object.entries(section as Record<string, unknown>)) {
+        if (!/(unet|diffusion|model|gguf).*name$/i.test(field)) continue
+        if (/^(config_name|weight_dtype)$/i.test(field)) continue
+        if (!Array.isArray(spec) || !Array.isArray(spec[0])) continue
+        for (const item of spec[0]) {
+          if (typeof item === 'string' && item.trim() !== '') found.add(item)
+        }
+      }
+    }
+  }
+  return [...found]
+}
+
 /** 从系统信息里读显存摘要（取第一块卡）。 */
 export function gpuSummary(raw: unknown): { name: string; vramGb: number } | undefined {
   if (raw === null || typeof raw !== 'object') return undefined
@@ -95,6 +125,7 @@ export function gpuSummary(raw: unknown): { name: string; vramGb: number } | und
  */
 export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
   const items: DoctorItem[] = []
+  const baseUrl = typeof deps.baseUrl === 'function' ? deps.baseUrl() : deps.baseUrl
 
   // 1. 服务是否在线
   let raw: unknown = null
@@ -106,16 +137,16 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
     serviceOk = false
   }
   items.push(serviceOk
-    ? { id: 'service', title: 'ComfyUI 服务', level: 'ok', detail: `已连上 ${deps.baseUrl}` }
+    ? { id: 'service', title: 'ComfyUI 服务', level: 'ok', detail: `已连上 ${baseUrl}` }
     : {
       id: 'service',
       title: 'ComfyUI 服务',
       level: 'fail',
-      detail: `连不上 ${deps.baseUrl}`,
+      detail: `连不上 ${baseUrl}`,
       fix: '确认 ComfyUI 已启动（或工作台配置里 autoStart / startCommand 正确），再点「启动 ComfyUI」。',
     })
 
-  // 2. 本机模型
+  // 2. 本机模型（同时覆盖 checkpoints 与 UNET / diffusion_models）
   let objectInfo: unknown = null
   try {
     objectInfo = await deps.objectInfo()
@@ -123,14 +154,20 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
     objectInfo = null
   }
   const checkpoints = enumOf(objectInfo, 'CheckpointLoaderSimple', 'ckpt_name')
-  items.push(checkpoints.length > 0
-    ? { id: 'models', title: '可用模型', level: 'ok', detail: `检测到 ${checkpoints.length} 个 checkpoint` }
+  const diffusionModels = diffusionModelsOf(objectInfo)
+  const modelDetail = checkpoints.length > 0 && diffusionModels.length > 0
+    ? `检测到 ${checkpoints.length} 个 checkpoint、${diffusionModels.length} 个 diffusion_models`
+    : checkpoints.length > 0
+      ? `检测到 ${checkpoints.length} 个 checkpoint`
+      : `检测到 ${diffusionModels.length} 个 diffusion_models（UNET/Diffusion）`
+  items.push(checkpoints.length > 0 || diffusionModels.length > 0
+    ? { id: 'models', title: '可用模型', level: 'ok', detail: modelDetail }
     : {
       id: 'models',
       title: '可用模型',
       level: objectInfo === null ? 'warn' : 'fail',
-      detail: objectInfo === null ? '拿不到节点定义，无法确认模型' : '一个 checkpoint 都没检测到',
-      fix: '把 .safetensors / .ckpt 放进 ComfyUI 的 models/checkpoints，然后重跑自检。',
+      detail: objectInfo === null ? '拿不到节点定义，无法确认模型' : '一个可用底模（checkpoint / diffusion_models）都没检测到',
+      fix: '把 .safetensors / .ckpt / .gguf 放进 ComfyUI 的 models/checkpoints 或 models/diffusion_models，然后重跑自检。',
     })
 
   // 3. 工作流库

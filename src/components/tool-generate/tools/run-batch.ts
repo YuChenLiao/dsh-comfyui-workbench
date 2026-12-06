@@ -19,6 +19,7 @@ import { codeOf, finalStateOf } from '../../../shared/run/policy.js'
 import { asString, resolveWait, waitSchema } from '../../../shared/tools/types.js'
 import type { ToolDeps } from '../../../shared/tools/types.js'
 import type { ToolSpec } from '../../../shared/tools/types.js'
+import { resolveOutputDir } from '../../../shared/host/paths.js'
 import { deliverSessionNotice } from '../../../shared/host/session.js'
 import type { NotifyTarget } from '../../../shared/host/session.js'
 import { watchRun } from '../../../shared/run/notify.js'
@@ -221,7 +222,11 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
         const entry = raw[index]
         const item = (entry ?? {}) as RunItem
         try {
-          const outputDir = asString(item.outputPath).trim() !== '' ? asString(item.outputPath).trim() : sessionDir
+          const outputDir = resolveOutputDir(
+            asString(item.outputPath),
+            deps.resolveSessionDirFor?.(exec?.agent),
+            sessionDir,
+          )
           try {
             deps.assertWritable(outputDir, exec?.agent)
           } catch (error) {

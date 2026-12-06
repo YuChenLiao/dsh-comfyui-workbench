@@ -330,6 +330,18 @@ export function watchRun(options: {
             : ''
           lines.push(`- ${artifact.path}${size} · ${Math.round(artifact.bytes / 1024)} KB`)
         }
+        if (outcome.notes.length > 0) {
+          lines.push('', ...outcome.notes)
+          for (const note of outcome.notes) {
+            if (note.includes('取不回') || note.includes('sidecar')) {
+              try {
+                options.logger?.warn?.(`[notify] ${promptId} ${note}`)
+              } catch {
+                // 日志失败不影响通知投递
+              }
+            }
+          }
+        }
         settled = true
         options.registry?.update(promptId, {
           state: 'done',
@@ -547,6 +559,15 @@ export function sweepRun(options: {
             submittedAt: startedAt,
           }
           const outcome = await collectArtifacts(client, promptId, state.entry, context)
+          for (const note of outcome.notes) {
+            if (note.includes('取不回') || note.includes('sidecar')) {
+              try {
+                options.logger?.warn?.(`[sweep] ${promptId} ${note}`)
+              } catch {
+                // 日志失败不影响状态收敛
+              }
+            }
+          }
           // 收敛前再确认一次：并发 tick 可能已经写过终态了
           if (settled) return
           // 登记放在收敛守卫之后：两个 tick 同时走到这里时，只有真的负责收敛的那个登记，

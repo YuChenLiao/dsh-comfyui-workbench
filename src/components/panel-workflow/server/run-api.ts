@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import type { ComfyClient } from '../../../shared/comfy/index.js'
 import type { Settings } from '../../../shared/host/config.js'
+import { resolveOutputDir } from '../../../shared/host/paths.js'
 import { effectiveProgressStream } from '../../../shared/host/toggles.js'
 import type { Toggles } from '../../../shared/host/toggles.js'
 import type { LoggerLike } from '../../../shared/host/types.js'
@@ -166,6 +167,8 @@ export function createRunHandler(deps: {
   assertWritable: (dir: string) => void
   /** 默认产物目录（配置没写 outputDir 时用它）。 */
   defaultOutputDir: string
+  /** 当前项目根目录（相对 outputPath 必须基于它解析，缺失则拒绝）。 */
+  sessionDir?: () => string | undefined
   /** 运行注册表；给了就让后台 sweep 把状态写进去。 */
   runs?: {
     update: (promptId: string, patch: object) => void
@@ -196,22 +199,30 @@ export function createRunHandler(deps: {
       return
     }
 
-    const outputPathOf = (): string =>
-      typeof body.outputPath === 'string' && body.outputPath.trim() !== ''
-        ? body.outputPath.trim()
-        : (deps.settings.outputDir ?? deps.defaultOutputDir)
+    const resolveRequestedOutput = (): string => resolveOutputDir(
+      typeof body.outputPath === 'string' ? body.outputPath : undefined,
+      deps.sessionDir?.(),
+      deps.settings.outputDir ?? deps.defaultOutputDir,
+    )
 
     // 续查：UI 提交后按 promptId 轮询，避免一个请求挂几分钟。
     const resumeId = typeof body.promptId === 'string' ? body.promptId.trim() : ''
     if (resumeId !== '') {
+      let resumeDir: string
       try {
-        deps.assertWritable(outputPathOf())
+        resumeDir = resolveRequestedOutput()
+      } catch (error) {
+        sendJson(res, 400, { ok: false, error: 'invalid-output-path', message: error instanceof Error ? error.message : String(error) })
+        return
+      }
+      try {
+        deps.assertWritable(resumeDir)
       } catch (error) {
         sendJson(res, 400, { ok: false, error: 'forbidden-output', message: error instanceof Error ? error.message : String(error) })
         return
       }
       try {
-        const outcome = await resumeRun(deps.client, resumeId, { outputDir: outputPathOf() })
+        const outcome = await resumeRun(deps.client, resumeId, { outputDir: resumeDir })
         if ('pending' in outcome) {
           sendJson(res, 200, { ok: true, pending: true, promptId: resumeId })
           return
@@ -265,9 +276,17 @@ export function createRunHandler(deps: {
     // /run 允许调用方指定输出目录（越权会被下面的 assertWritable 拦下）。
     // 注意别写成固定的 settings.outputDir —— 那样传进来的 outputPath 会被静默忽略，
     // 越权校验永远通过，测试会真的去连 ComfyUI 跑一遍。
-    const outputPath = typeof body.outputPath === 'string' && body.outputPath.trim() !== ''
-      ? body.outputPath.trim()
-      : (deps.settings.outputDir ?? deps.defaultOutputDir)
+    let outputPath: string
+    try {
+      outputPath = resolveRequestedOutput()
+    } catch (error) {
+      sendJson(res, 400, {
+        ok: false,
+        error: 'invalid-output-path',
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return
+    }
     const timeoutMs = typeof body.timeoutMs === 'number' && Number.isFinite(body.timeoutMs)
       ? Math.min(3_600_000, Math.max(1_000, Math.round(body.timeoutMs)))
       : deps.settings.timeoutMs

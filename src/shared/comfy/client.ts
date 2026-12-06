@@ -7,12 +7,14 @@ import type { FileRef, HistoryEntry, ObjectInfo } from './types.js'
 
 /** 客户端配置。 */
 export interface ComfyClientOptions {
-  /** 形如 `http://127.0.0.1:8188`（不带尾斜杠）。 */
-  baseUrl: string
+  /** 形如 `http://127.0.0.1:8188`（不带尾斜杠），或动态读取活跃地址的回调。 */
+  baseUrl: string | (() => string)
   /** 透传请求头：反代鉴权、Cookie 之类。插件不内置任何默认值。 */
   headers?: Record<string, string>
   /** 单次 HTTP 上限（毫秒）。长任务不靠它兜，靠轮询超时。 */
   requestTimeoutMs?: number
+  /** `/object_info` 缓存 TTL（毫秒，默认 30 秒；传 0 关闭缓存）。 */
+  objectInfoTtlMs?: number
   /**
    * 请求前的"确保服务可用"钩子（服务托管用）。
    * 返回 false 表示拉不起来，直接归成 comfy_unreachable。
@@ -22,6 +24,8 @@ export interface ComfyClientOptions {
 
 /** 默认单请求超时：`/object_info` 可能几 MB，给足但不无限等。 */
 const DEFAULT_REQUEST_TIMEOUT = 120_000
+/** `/object_info` 默认缓存 TTL：兼顾性能与新放入 LoRA/模型的热感知。 */
+const DEFAULT_OBJECT_INFO_TTL_MS = 30_000
 
 /**
  * ComfyUI 的 HTTP 客户端。
@@ -31,13 +35,13 @@ const DEFAULT_REQUEST_TIMEOUT = 120_000
  * `/history/{id}`、`/view`、`/interrupt`。
  */
 export class ComfyClient {
-  readonly baseUrl: string
+  private readonly resolveBaseUrl: () => string
   private readonly headers: Record<string, string>
   private readonly requestTimeoutMs: number
+  private readonly objectInfoTtlMs: number
   private readonly ensure: (() => Promise<boolean>) | undefined
-  /** `/object_info` 缓存：响应可能好几 MB，同一进程不必反复拉。 */
-  /** `/queue` 的短缓存：同一 tick 里多条任务共用一次查询。 */
-  private queueCache: { at: number; value: { running: string[]; pending: string[] } } | undefined
+  /** `/queue` 的短缓存：同一 tick 里多条任务共用一次查询（按 baseUrl 隔离）。 */
+  private queueCache: { at: number; baseUrl: string; value: { running: string[]; pending: string[] } } | undefined
   /**
    * 正在飞的那次 `/queue` 请求。
    *
@@ -45,7 +49,11 @@ export class ComfyClient {
    * 看到的是同一个空缓存，于是同时发 20 个请求。共享 in-flight promise 才是真去重。
    */
   private queueInflight: Promise<{ running: string[]; pending: string[] }> | undefined
-  private infoCache: ObjectInfo | null = null
+  /** `/object_info` 短 TTL 缓存（按 baseUrl 隔离）。 */
+  private infoCache: { at: number; baseUrl: string; value: ObjectInfo } | undefined
+  private infoInflight: { baseUrl: string; promise: Promise<ObjectInfo> } | undefined
+  /** 最近一次 `objectInfo()` 调用是否命中缓存（供上层遇未知模型/节点时自动刷新重检）。 */
+  lastInfoWasCached = false
   /**
    * 提交时带的 client_id（ComfyUI 用它区分来源），也是订阅 `/ws` 进度时必须复用的那个。
    *
@@ -63,10 +71,23 @@ export class ComfyClient {
   readonly clientId = crypto.randomUUID()
 
   constructor(options: ComfyClientOptions) {
-    this.baseUrl = options.baseUrl.replace(/\/+$/, '')
+    const raw = options.baseUrl
+    this.resolveBaseUrl = typeof raw === 'function' ? raw : () => raw
     this.headers = options.headers ?? {}
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT
+    this.objectInfoTtlMs = Math.max(0, options.objectInfoTtlMs ?? DEFAULT_OBJECT_INFO_TTL_MS)
     this.ensure = options.ensure
+  }
+
+  /** 当前活跃的 ComfyUI 根地址（换端口后实时跟随 supervisor 状态）。 */
+  get baseUrl(): string {
+    return this.resolveBaseUrl().replace(/\/+$/, '')
+  }
+
+  /** 清空 `/object_info` 缓存。 */
+  invalidateObjectInfo(): void {
+    this.infoCache = undefined
+    this.lastInfoWasCached = false
   }
 
   /** 发一个请求；网络层失败统一归成 comfy_unreachable。 */
@@ -121,14 +142,43 @@ export class ComfyClient {
     refresh = false,
     options?: { timeoutMs?: number; skipEnsure?: boolean },
   ): Promise<ObjectInfo> {
-    if (!refresh && this.infoCache !== null) return this.infoCache
-    const res = await this.request('/object_info', { method: 'GET' }, options?.timeoutMs, options?.skipEnsure === true)
-    if (res.status === 401 || res.status === 403) throw authFailed(this.baseUrl, res.status)
-    if (!res.ok) throw comfyUnreachable(this.baseUrl, new Error(`/object_info 返回 ${res.status}`))
-    const parsed: unknown = await res.json()
-    const info = parsed !== null && typeof parsed === 'object' ? (parsed as ObjectInfo) : {}
-    this.infoCache = info
-    return info
+    const currentBaseUrl = this.baseUrl
+    const now = Date.now()
+    if (
+      !refresh
+      && this.objectInfoTtlMs > 0
+      && this.infoCache !== undefined
+      && this.infoCache.baseUrl === currentBaseUrl
+      && now - this.infoCache.at < this.objectInfoTtlMs
+    ) {
+      this.lastInfoWasCached = true
+      return this.infoCache.value
+    }
+    if (!refresh && this.infoInflight !== undefined && this.infoInflight.baseUrl === currentBaseUrl) {
+      const value = await this.infoInflight.promise
+      this.lastInfoWasCached = false
+      return value
+    }
+
+    const fetchTask = (async (): Promise<ObjectInfo> => {
+      const res = await this.request('/object_info', { method: 'GET' }, options?.timeoutMs, options?.skipEnsure === true)
+      if (res.status === 401 || res.status === 403) throw authFailed(this.baseUrl, res.status)
+      if (!res.ok) throw comfyUnreachable(this.baseUrl, new Error(`/object_info 返回 ${res.status}`))
+      const parsed: unknown = await res.json()
+      const info = parsed !== null && typeof parsed === 'object' ? (parsed as ObjectInfo) : {}
+      const activeUrl = this.baseUrl
+      this.infoCache = { at: Date.now(), baseUrl: activeUrl, value: info }
+      this.lastInfoWasCached = false
+      return info
+    })()
+
+    const inflightRecord = { baseUrl: currentBaseUrl, promise: fetchTask }
+    if (!refresh) this.infoInflight = inflightRecord
+    try {
+      return await fetchTask
+    } finally {
+      if (this.infoInflight === inflightRecord) this.infoInflight = undefined
+    }
   }
 
   /**
@@ -145,13 +195,18 @@ export class ComfyClient {
     // 批量提交时 20 条任务各自轮询，如果不缓存，同一秒会打出 20 次 /queue。
     // 这个数据本来就滞后于真实队列，1 秒的陈旧度不影响判定。
     const now = Date.now()
-    if (this.queueCache !== undefined && now - this.queueCache.at < 1_000) return this.queueCache.value
+    const currentBaseUrl = this.baseUrl
+    if (
+      this.queueCache !== undefined
+      && this.queueCache.baseUrl === currentBaseUrl
+      && now - this.queueCache.at < 1_000
+    ) return this.queueCache.value
     // **single-flight**：缓存只在结果回来之后才写，所以 20 个并发调用在"冷启动那
     // 一瞬间"会全部穿透 —— 它们看到的是同一个空缓存。共享同一个 in-flight promise
     // 才能真的只打一次。
     if (this.queueInflight !== undefined) return this.queueInflight
     const inflight = this.fetchQueue().then(value => {
-      this.queueCache = { at: Date.now(), value }
+      this.queueCache = { at: Date.now(), baseUrl: this.baseUrl, value }
       this.queueInflight = undefined
       return value
     }).catch(error => {

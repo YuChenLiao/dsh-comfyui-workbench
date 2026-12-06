@@ -1,9 +1,53 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+
 import type { ListItem } from '../scan/index.js'
 
 /** 合并后仍在列表项上的附加信息。 */
 export interface DedupedItem extends ListItem {
   duplicateCount?: number
   duplicates?: string[]
+}
+
+/** 去重附加选项。 */
+export interface DedupeOptions {
+  /** 是否开启按文件内容（仅对相同 size 文件算 SHA-256）去重。 */
+  contentDedupe?: boolean | undefined
+  /** 可选自定义内容指纹函数（测试可注入）。 */
+  digestOf?: ((item: ListItem) => string | undefined) | undefined
+}
+
+const SHA_CACHE_LIMIT = 4000
+const shaCache = new Map<string, { size: number; mtime: number; digest: string }>()
+
+/** 计算文件 SHA-256（带 mtime + size 内存缓存，分块读取防大视频内存峰值）。 */
+export function contentSha256Of(filePath: string, size: number, mtime: number): string | undefined {
+  const cached = shaCache.get(filePath)
+  if (cached !== undefined && cached.size === size && cached.mtime === mtime) return cached.digest
+  let fd: number | undefined
+  try {
+    fd = fs.openSync(filePath, 'r')
+    const hash = crypto.createHash('sha256')
+    const buf = Buffer.allocUnsafe(64 * 1024)
+    for (;;) {
+      const read = fs.readSync(fd, buf, 0, buf.length, null)
+      if (read <= 0) break
+      hash.update(read === buf.length ? buf : buf.subarray(0, read))
+    }
+    const digest = hash.digest('hex')
+    if (shaCache.size >= SHA_CACHE_LIMIT) {
+      const oldest = shaCache.keys().next().value
+      if (oldest !== undefined) shaCache.delete(oldest)
+    }
+    shaCache.set(filePath, { size, mtime, digest })
+    return digest
+  } catch {
+    return undefined
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd) } catch { /* ignore */ }
+    }
+  }
 }
 
 /**
@@ -49,7 +93,7 @@ function promptIdOf(item: ListItem): string | undefined {
  *
  * 谁当主项：sidecar 优先（元数据更完整）→ 路径更短（更靠近输出根）→ 修改时间更新。
  */
-function mergeGroup(members: ListItem[]): DedupedItem {
+function mergeGroup(members: Array<ListItem | DedupedItem>): DedupedItem {
   const sorted = members.slice().sort((a, b) => {
     const bySource = (a.metaSource === 'sidecar' ? 0 : 1) - (b.metaSource === 'sidecar' ? 0 : 1)
     if (bySource !== 0) return bySource
@@ -57,11 +101,32 @@ function mergeGroup(members: ListItem[]): DedupedItem {
     if (byDepth !== 0) return byDepth
     return b.mtime - a.mtime
   })
-  const first = sorted[0] as ListItem
+  const first = sorted[0] as DedupedItem
   const primary: DedupedItem = { ...first }
-  if (sorted.length > 1) {
-    primary.duplicateCount = sorted.length
-    primary.duplicates = sorted.slice(1, 21).map(other => other.path)
+  const totalCount = sorted.reduce((sum, item) => sum + (typeof item.duplicateCount === 'number' && item.duplicateCount > 1 ? item.duplicateCount : 1), 0)
+  const dupPaths: string[] = []
+  const seenDup = new Set<string>([first.path])
+  const pushDup = (p: string): void => {
+    if (seenDup.has(p) || dupPaths.length >= 20) return
+    seenDup.add(p)
+    dupPaths.push(p)
+  }
+  if (Array.isArray(first.duplicates)) {
+    for (const extra of first.duplicates) {
+      if (typeof extra === 'string') pushDup(extra)
+    }
+  }
+  for (const other of sorted.slice(1)) {
+    pushDup(other.path)
+    if (Array.isArray(other.duplicates)) {
+      for (const extra of other.duplicates) {
+        if (typeof extra === 'string') pushDup(extra)
+      }
+    }
+  }
+  if (totalCount > 1) {
+    primary.duplicateCount = totalCount
+    primary.duplicates = dupPaths
   }
   return primary
 }
@@ -84,7 +149,7 @@ function mergeGroup(members: ListItem[]): DedupedItem {
  *
  * @param items - 已过滤的列表项（保持原有顺序）。
  */
-export function dedupeItems(items: ListItem[]): DedupedItem[] {
+export function dedupeItems(items: ListItem[], options: DedupeOptions = {}): DedupedItem[] {
   interface Bucket { key: string; members: ListItem[] }
   const buckets = new Map<string, Bucket>()
   const order: Array<{ kind: 'single'; item: ListItem } | { kind: 'bucket'; bucket: Bucket }> = []
@@ -147,5 +212,38 @@ export function dedupeItems(items: ListItem[]): DedupedItem[] {
       result.push(mergeGroup(byPid.get(pid) ?? [member]))
     }
   }
-  return result
+  if (options.contentDedupe !== true || result.length <= 1) return result
+
+  // 第二阶段：可选的内容指纹 / SHA-256 去重（先按 size 分桶，只对 size 相同的候选算哈希）
+  const sizeCounts = new Map<number, number>()
+  for (const item of result) {
+    if (item.size > 0) sizeCounts.set(item.size, (sizeCounts.get(item.size) ?? 0) + 1)
+  }
+  const digestOf = options.digestOf ?? ((item: ListItem): string | undefined => contentSha256Of(item.path, item.size, item.mtime))
+  const byDigest = new Map<string, DedupedItem[]>()
+  const itemDigest = new Map<DedupedItem, string>()
+  for (const item of result) {
+    if (item.size <= 0 || (sizeCounts.get(item.size) ?? 0) < 2) continue
+    const digest = digestOf(item)
+    if (digest === undefined || digest === '') continue
+    const key = `${item.kind ?? 'image'}|${item.size}|${digest}`
+    itemDigest.set(item, key)
+    const group = byDigest.get(key) ?? []
+    group.push(item)
+    byDigest.set(key, group)
+  }
+
+  const finalOut: DedupedItem[] = []
+  const emittedDigest = new Set<string>()
+  for (const item of result) {
+    const key = itemDigest.get(item)
+    if (key === undefined) {
+      finalOut.push(item)
+      continue
+    }
+    if (emittedDigest.has(key)) continue
+    emittedDigest.add(key)
+    finalOut.push(mergeGroup(byDigest.get(key) ?? [item]))
+  }
+  return finalOut
 }

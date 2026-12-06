@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { hasPreset, normalizedPresets } from '../../../shared/workflow/index.js'
+import { resolveOutputDir } from '../../../shared/host/paths.js'
 import { applyOverrides, codeOrDefault, finalStateOf, overrideNotes, recallRun, recordArtifacts, resumeRun, submitWorkflow, sweepRun, waitForRun, watchRun } from '../../../shared/run/index.js'
 import type { NotifyTarget } from '../../../shared/run/index.js'
 import type { PendingRun, RunOutcome } from '../../../shared/run/index.js'
@@ -203,10 +204,20 @@ export function runTool(deps: ToolDeps): ToolSpec {
       // 续查：上一次调用超时返回 pending 后，用 promptId 回来问结果。
       const resumeId = asString(args.promptId).trim()
       if (resumeId !== '') {
+        let resumeOutputDir: string
         try {
           // 续查也要用会话级目录，否则用户手动带 promptId 回来问结果时，产物会落到
           // 启动期那个（多工作区下不相关的）目录里。
-          const resumeOutputDir = deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir
+          const fallbackDir = deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir
+          resumeOutputDir = resolveOutputDir(
+            asString(args.outputPath),
+            deps.resolveSessionDirFor?.(exec?.agent),
+            fallbackDir,
+          )
+        } catch (error) {
+          return { ok: false, code: 'invalid_output_path', message: error instanceof Error ? error.message : String(error) }
+        }
+        try {
           const outcome = await resumeRun(deps.client, resumeId, { outputDir: resumeOutputDir })
           // 续查成功也要收敛注册表 —— 否则"wait 遇 5xx 写 unknown、用户照提示续查、
           // 真拿到产物，记录还是 unknown"这种自相矛盾就永远在。这正是 P1 要消灭的东西。
@@ -256,9 +267,17 @@ export function runTool(deps: ToolDeps): ToolSpec {
 
       const loaded = loadWorkflow(deps, args)
 
-      const outputDir = asString(args.outputPath).trim() !== ''
-        ? asString(args.outputPath).trim()
-        : (deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir)
+      const fallbackDir = deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir
+      let outputDir: string
+      try {
+        outputDir = resolveOutputDir(
+          asString(args.outputPath),
+          deps.resolveSessionDirFor?.(exec?.agent),
+          fallbackDir,
+        )
+      } catch (error) {
+        return { ok: false, code: 'invalid_output_path', message: error instanceof Error ? error.message : String(error) }
+      }
       // `wait` 一参两用：布尔表示等不等，数字表示"等，但最多这么久"。规则见 parseWait。
       const { shouldWait, waitMs } = resolveWait(deps, args.wait)
 

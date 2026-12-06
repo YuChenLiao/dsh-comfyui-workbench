@@ -108,16 +108,25 @@ export async function inspectWorkflow(deps: ToolDeps, args: Record<string, unkno
   let absentModels: string[] = []
   let modelHint = ''
   try {
-    const info = await deps.client.objectInfo()
-    const known = new Set(Object.keys(info))
-    if (known.size > 0) {
+    const explicitRefresh = args.refresh === true
+    const checkWith = (info: Awaited<ReturnType<ToolDeps['client']['objectInfo']>>): void => {
+      const known = new Set(Object.keys(info))
+      if (known.size === 0) return
       missing = [...new Set(Object.values(entry.workflow).map(node => String(node.class_type ?? '')).filter(name => name !== '' && !known.has(name)))]
       const available = availableModels(info)
       absentModels = missingModels(entry.surface.models, available)
       if (absentModels.length > 0) {
         const primary = entry.surface.models.find(model => model.primary === true) ?? entry.surface.models[0]
         modelHint = `本机没有：${absentModels.join('、')}。可用的替代：${suggestModels(available, primary?.kind ?? 'checkpoint').join('、') || '（一个都没有）'}`
+      } else {
+        modelHint = ''
       }
+    }
+    const info = await deps.client.objectInfo(explicitRefresh)
+    checkWith(info)
+    if (!explicitRefresh && deps.client.lastInfoWasCached !== false && (missing.length > 0 || absentModels.length > 0)) {
+      const fresh = await deps.client.objectInfo(true)
+      checkWith(fresh)
     }
   } catch (error) {
     deps.logger?.warn?.(`[${workflowId}] 预检跳过：${error instanceof Error ? error.message : String(error)}`)

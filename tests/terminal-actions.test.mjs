@@ -116,7 +116,7 @@ test('supervisor：外部实例关掉后能自己回到 unknown，且区分 aliv
   const original = globalThis.fetch
   let alive = true
   globalThis.fetch = async () => (alive
-    ? { ok: true, json: async () => ({}) }
+    ? { ok: true, json: async () => ({ system: {} }) }
     : Promise.reject(new Error('ECONNREFUSED')))
   try {
     const sup = new ComfySupervisor({ baseUrl: 'http://127.0.0.1:9', readyTimeoutMs: 100 })
@@ -187,7 +187,7 @@ test('supervisor：starting 期间被 stop() 取消，不能被 start() 轮询�
       if (probeCalls === 1) return Promise.reject(new Error('ECONNREFUSED'))
       // start() 内部的 probe：返回成功前先模拟用户点了 stop()
       sup.stop()
-      return { ok: true, json: async () => ({}) }
+      return { ok: true, json: async () => ({ system: {} }) }
     }
     try {
       sup = new ComfySupervisor({
@@ -225,7 +225,7 @@ test('supervisor：starting 期间被 stop() 取消，不能被 start() 轮询�
       // 第 3 次：第二次 ensureReady 进 start() 前的探活（失败，触发拉起 child2）
       if (probeIndex === 3) return Promise.reject(new Error('ECONNREFUSED'))
       // 第 4 次：child2 的 probe（成功就绪）
-      return { ok: true, json: async () => ({}) }
+      return { ok: true, json: async () => ({ system: {} }) }
     }
     try {
       sup = new ComfySupervisor({

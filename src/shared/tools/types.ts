@@ -137,6 +137,8 @@ export interface ToolDeps {
   outputDir: string
   /** 按会话解析产物目录（多工作区）；拿不到会话信息就回退 outputDir。 */
   resolveOutputDirFor?: (agent: unknown) => string
+  /** 按会话解析项目根目录（相对 outputPath 必须基于它解析，缺失则拒绝）。 */
+  resolveSessionDirFor?: (agent: unknown) => string | undefined
   timeoutMs: number
   pollIntervalMs: number
   /**

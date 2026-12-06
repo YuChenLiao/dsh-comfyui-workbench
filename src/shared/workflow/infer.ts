@@ -99,6 +99,7 @@ const MODEL_RULES: Array<{ pattern: RegExp; fields: string[]; kind: ModelRef['ki
 ]
 
 const MODEL_EXT = /\.(safetensors|ckpt|pt|pth|gguf|bin)$/i
+const TEMPLATE_PLACEHOLDER = /\{\{[^{}]+\}\}/
 
 /** 提取工作流引用的模型。 */
 function inferModels(nodes: Array<[string, ApiNode]>): ModelRef[] {
@@ -108,7 +109,7 @@ function inferModels(nodes: Array<[string, ApiNode]>): ModelRef[] {
     const rule = MODEL_RULES.find(entry => entry.pattern.test(classType))
     for (const key of rule?.fields ?? []) {
       const value = node.inputs[key]
-      if (typeof value === 'string' && value !== '') {
+      if (typeof value === 'string' && value !== '' && !TEMPLATE_PLACEHOLDER.test(value)) {
         found.push({ name: value, kind: rule?.kind ?? 'other', nodeId: id })
         break
       }
@@ -116,7 +117,12 @@ function inferModels(nodes: Array<[string, ApiNode]>): ModelRef[] {
     if (rule !== undefined) continue
     // 兜底：字段名像模型、值也像模型文件。
     for (const [key, value] of Object.entries(node.inputs)) {
-      if (/(ckpt|checkpoint|unet|model|lora|vae).*name$/i.test(key) && typeof value === 'string' && MODEL_EXT.test(value)) {
+      if (
+        /(ckpt|checkpoint|unet|model|lora|vae).*name$/i.test(key)
+        && typeof value === 'string'
+        && !TEMPLATE_PLACEHOLDER.test(value)
+        && MODEL_EXT.test(value)
+      ) {
         found.push({ name: value, kind: 'other', nodeId: id })
         break
       }

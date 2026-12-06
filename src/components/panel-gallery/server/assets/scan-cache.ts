@@ -19,6 +19,7 @@ export interface ScanSettings {
   includeHidden: boolean
   cacheMs: number
   excludeDirs: readonly string[]
+  excludeRoots?: readonly string[] | undefined
 }
 
 /**
@@ -34,7 +35,8 @@ export interface ScanSettings {
 export function scanRoot(root: string, settings: ScanSettings, force: boolean): ScanResult {
   // 不能用逗号拼：目录名本身可以带逗号，['a,b'] 与 ['a','b'] 会撞成同一个键。
   const excludeKey = JSON.stringify([...(settings.excludeDirs ?? [])].sort())
-  const key = `${root}|${settings.maxDepth}|${settings.maxItems}|${settings.includeHidden}|${excludeKey}`
+  const excludeRootsKey = JSON.stringify([...(settings.excludeRoots ?? [])].sort())
+  const key = `${root}|${settings.maxDepth}|${settings.maxItems}|${settings.includeHidden}|${excludeKey}|${excludeRootsKey}`
 
   if (!force && settings.cacheMs > 0) {
     const hit = scanCache.get(key)

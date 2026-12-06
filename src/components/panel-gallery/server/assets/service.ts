@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import { MEDIA_EXTS, mediaKindOf, toListItem } from '../scan/index.js'
 import type { ImageRecord, ListItem } from '../scan/index.js'
-import { foldPathCase } from '../../../../shared/host/paths.js'
+import { canonical, foldPathCase } from '../../../../shared/host/paths.js'
 
 import { isAuthorized } from './authorize.js'
 import { dedupeItems } from './dedupe.js'
@@ -27,6 +27,8 @@ export interface ItemQuery {
   refresh: boolean
   /** 是否合并同图副本。 */
   dedupe: boolean
+  /** 是否追加基于文件 SHA-256 的内容去重（同字节文件折叠为主条目）。 */
+  contentDedupe?: boolean
   offset: number
   limit: number
   /** 按工作流 id 精确过滤（来源卡片的 sidecar）。 */
@@ -98,12 +100,17 @@ export function queryItems(
   // 各扫一遍就会把同一张图收两遍，再经同图合并变成莫名其妙的"副本 2"。
   const seenPaths = new Set<string>()
   for (const root of targets) {
+    const canonRoot = canonical(root.path)
     const scanned = scanRoot(root.path, settings, query.refresh)
     // 只有「影响本次结果」的截断才算数：默认只看生成图，普通图片被截断不该报提示。
     truncated = truncated || scanned.truncated
     for (const file of scanned.files) {
-      // 与授权校验 / 根去重共用同一套折叠规则，别再各写一份。
-      const key = foldPathCase(file.path)
+      // 与授权校验 / 根去重共用同一套折叠规则 + 规范根映射，折叠 junction/符号链接重复条目。
+      const rel = path.relative(root.path, file.path)
+      const canonPath = !rel.startsWith('..') && !path.isAbsolute(rel)
+        ? path.join(canonRoot, rel)
+        : canonical(file.path)
+      const key = foldPathCase(canonPath)
       if (seenPaths.has(key)) continue
       seenPaths.add(key)
       merged.push({ file, label: root.label })
@@ -137,7 +144,9 @@ export function queryItems(
     items.push(item)
   }
 
-  const visible = query.dedupe ? dedupeItems(items) : items
+  const visible = query.dedupe
+    ? dedupeItems(items, { contentDedupe: query.contentDedupe === true })
+    : items
   return {
     total: visible.length,
     merged: query.dedupe,

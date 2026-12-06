@@ -57,6 +57,8 @@ export interface WorkflowRouteDeps {
   settings: Settings
   assertWritable: (dir: string) => void
   defaultOutputDir: string
+  /** 当前项目根目录（用于 UI /run 解析相对 outputPath，缺失时拒绝相对路径）。 */
+  sessionDir?: () => string | undefined
   /**
    * 运行注册表。
    *
@@ -139,7 +141,7 @@ export interface WorkflowRoutes {
  * 关掉这个组件时，`/run`、`/workflows` 这些路径整体消失，相册不受影响。
  */
 export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
-  const { client, supervisor, workflowDir, settings, assertWritable, defaultOutputDir, runs, logger, toggles, getExporter, index } = deps
+  const { client, supervisor, workflowDir, settings, assertWritable, defaultOutputDir, sessionDir, runs, logger, toggles, getExporter, index } = deps
 
 
   return {
@@ -189,9 +191,10 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
       '/workflows': async (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
         if (req.method === 'GET' || req.method === 'HEAD') {
           // 缺模型标注限制 2 秒且不触发拉起：它不能拖慢列表。
+          const refresh = url.searchParams.get('refresh') === '1'
           let available: Set<string> | null = null
           try {
-            available = availableModels(await client.objectInfo(false, { timeoutMs: 2_000, skipEnsure: true }))
+            available = availableModels(await client.objectInfo(refresh, { timeoutMs: 2_000, skipEnsure: true }))
           } catch {
             available = null
           }
@@ -260,10 +263,11 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
       },
       // 环境自检：把"点了没反应"的四种原因一次性列清。
       // 只读 + `skipEnsure`：它不该顺手把服务拉起来（那会掩盖"服务没起"这个结论）。
-      '/doctor': async (_url: URL, res: ServerResponse) => {
+      '/doctor': async (url: URL, res: ServerResponse) => {
+        const refresh = url.searchParams.get('refresh') !== '0'
         let objectInfo: unknown = null
         try {
-          objectInfo = await client.objectInfo(false, { timeoutMs: 2_000, skipEnsure: true })
+          objectInfo = await client.objectInfo(refresh, { timeoutMs: 2_000, skipEnsure: true })
         } catch {
           objectInfo = null
         }
@@ -276,7 +280,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           workflowCount = 0
         }
         const report = await runDoctor({
-          baseUrl: settings.baseUrl,
+          baseUrl: () => supervisor.status().baseUrl,
           systemStats: () => client.systemStats({ timeoutMs: 2_000, skipEnsure: true }),
           objectInfo: async () => objectInfo,
           workflowCount: () => workflowCount,
@@ -312,6 +316,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
       },
       '/run': createRunHandler({
         client, workflowDir, settings, assertWritable, defaultOutputDir, runs,
+        ...(sessionDir === undefined ? {} : { sessionDir }),
         ...(logger === undefined ? {} : { logger }),
         ...(toggles === undefined ? {} : { toggles }),
         ...(index === undefined ? {} : { index }),
@@ -379,16 +384,20 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
       //
       // objectInfo 显式给 skipEnsure：体检是面板上的一个按钮，服务没起时应当
       // 立刻回"无法体检"，而不是把请求挂到冷启动结束（最多 readyTimeout）。
-      '/workflows/audit': async (_url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
+      '/workflows/audit': async (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '体检只接受 GET。' })
           return
         }
+        const refresh = url.searchParams.get('refresh') === '1'
         try {
           sendJson(res, 200, await auditWorkflows({
             workflowsDir: workflowDir,
-            client: { objectInfo: () => client.objectInfo(false, { timeoutMs: 5_000, skipEnsure: true }) },
-          }))
+            client: {
+              objectInfo: (force = false) => client.objectInfo(force || refresh, { timeoutMs: 5_000, skipEnsure: true }),
+              lastInfoWasCached: client.lastInfoWasCached,
+            },
+          }, { refresh }))
         } catch (error) {
           sendJson(res, 200, { ok: false, error: error instanceof Error ? error.message : String(error) })
         }
@@ -397,9 +406,10 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
     list: async (url, res) => {
       // 拿不到 object_info（ComfyUI 离线）就不标缺失，避免把"离线"说成"缺模型"；
       // 同时限制 2 秒、不触发自动拉起 —— 缺模型标注不能拖慢列表。
+      const refresh = url.searchParams.get('refresh') === '1'
       let available: Set<string> | null = null
       try {
-        available = availableModels(await client.objectInfo(false, { timeoutMs: 2_000, skipEnsure: true }))
+        available = availableModels(await client.objectInfo(refresh, { timeoutMs: 2_000, skipEnsure: true }))
       } catch {
         available = null
       }

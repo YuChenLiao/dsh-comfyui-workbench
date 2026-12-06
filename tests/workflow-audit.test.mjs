@@ -10,7 +10,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 
-import { auditWorkflows } from '../lib/index.js'
+import { auditWorkflows, missingModels } from '../lib/index.js'
+import { buildSurface } from '../lib/workflow.js'
 
 /** 节点全在的模板（模型也在）。 */
 const HEALTHY = {
@@ -149,4 +150,43 @@ test('体检：停用的模板不算健康（comfyui_run 会直接拒它）', as
   assert.equal(result.disabledCount, 1)
   assert.match(result.disabledHint, /未计入/)
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('变量占位符（{{unet_name}} / {{lora_name}}）不误报缺模型', async () => {
+  const wf = {
+    1: { class_type: 'UNETLoader', inputs: { unet_name: '{{unet_name}}' } },
+    2: { class_type: 'LoraLoader', inputs: { lora_name: '{{lora_name}}', model: ['1', 0] } },
+    3: { class_type: 'KSampler', inputs: { seed: 1, model: ['2', 0], latent_image: ['5', 0] } },
+    5: { class_type: 'EmptyLatentImage', inputs: { width: 512, height: 512 } },
+    7: { class_type: 'SaveImage', inputs: { images: ['3', 0] } },
+  }
+  const surface = buildSurface({ workflowId: 'tmpl', workflow: wf })
+  assert.deepEqual(surface.models, [], 'inferModels 必须跳过 {{...}} 占位符')
+  assert.deepEqual(
+    missingModels([{ name: '{{unet_name}}', kind: 'diffusion', nodeId: '1' }], new Set(['flux.safetensors'])),
+    [],
+    'missingModels 也必须显式跳过 {{...}} 占位符（含 schema 手工声明场景）',
+  )
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-var-model-'))
+  try {
+    fs.writeFileSync(path.join(dir, 'tmpl.json'), JSON.stringify(wf))
+    const result = await auditWorkflows({
+      workflowsDir: dir,
+      client: {
+        objectInfo: async () => ({
+          UNETLoader: { input: { required: { unet_name: [['flux.safetensors']] } } },
+          LoraLoader: { input: { required: { lora_name: [['style.safetensors']] } } },
+          KSampler: { input: {} },
+          EmptyLatentImage: { input: {} },
+          SaveImage: { input: {} },
+        }),
+      },
+    })
+    assert.equal(result.ok, true)
+    assert.equal(result.healthy, 1)
+    assert.deepEqual(result.degraded, [])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })

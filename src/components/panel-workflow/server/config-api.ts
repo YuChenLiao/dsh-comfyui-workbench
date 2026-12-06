@@ -18,6 +18,7 @@ export interface ToggleAccess {
  */
 export function createConfigHandler(deps: {
   settings: Settings
+  getBaseUrl?: () => string
   outputDir: string
   workflowsDir: string
   /** 产物目录是怎么定下来的：配置 / 工作区 / 数据目录。 */
@@ -51,7 +52,7 @@ export function createConfigHandler(deps: {
   const snapshot = (): Record<string, unknown> => {
     const diagnostics = deps.getDiagnostics?.() ?? {}
     return {
-      baseUrl: deps.settings.baseUrl,
+      baseUrl: deps.getBaseUrl?.() ?? deps.settings.baseUrl,
       outputDir: deps.outputDir,
       outputSource: deps.outputSource ?? 'config',
       workflowsDir: deps.workflowsDir,

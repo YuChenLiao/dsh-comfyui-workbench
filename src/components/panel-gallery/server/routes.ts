@@ -6,7 +6,7 @@ import type { Settings } from '../../../shared/host/config.js'
 import type { AssetIndex, AssetStatus } from './store/index.js'
 import { rebuildFromSidecars } from './store/index.js'
 import type { HostContext } from '../../../shared/host/types.js'
-import { foldPathCase } from '../../../shared/host/paths.js'
+import { foldPathCase, isExcludedPath } from '../../../shared/host/paths.js'
 import { isAuthorized } from './assets/authorize.js'
 import { rootsOf } from './assets/roots.js'
 import { clearScanCache } from './assets/scan-cache.js'
@@ -50,6 +50,7 @@ export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Rout
     const merged = [...base]
     for (const dir of extras) {
       if (dir === '') continue
+      if (isExcludedPath(dir, settings.excludeRoots)) continue
       const key = foldPathCase(dir)
       if (seen.has(key)) continue
       seen.add(key)
@@ -75,6 +76,7 @@ export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Rout
       all: url.searchParams.get('all') === '1',
       refresh: url.searchParams.get('refresh') === '1',
       dedupe: url.searchParams.get('dedupe') !== '0',
+      contentDedupe: url.searchParams.get('contentDedupe') === '1' || url.searchParams.get('dedupe') === 'content',
       offset: Math.max(0, Number.parseInt(url.searchParams.get('offset') ?? '0', 10) || 0),
       limit: Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get('limit') ?? '60', 10) || 60)),
       // 结构化筛选（与 `q` 互补）：只要这一类，而不是模糊搜。
@@ -383,6 +385,7 @@ export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Rout
       maxItems: settings.maxItems,
       includeHidden: settings.includeHidden,
       excludeDirs: settings.excludeDirs,
+      excludeRoots: settings.excludeRoots,
     })
     index.rewrite(records)
     sendJson(res, 200, { ok: true, rebuilt: records.length, roots: list.length })

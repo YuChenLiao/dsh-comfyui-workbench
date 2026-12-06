@@ -10,6 +10,7 @@ import { isFatalRunError, isRetryable, TRANSIENT_LIMIT } from './policy.js'
 import type { ComfyClient, HistoryEntry } from '../comfy/index.js'
 import {
   asRunError,
+  availableModels,
   executionFailed,
   materializeImages,
   nodeMissing,
@@ -219,6 +220,72 @@ function intermediateSaves(workflow?: ApiWorkflow | undefined): Set<string> {
   return out
 }
 
+function normalizeFileRef(
+  raw: { filename?: unknown; subfolder?: unknown; type?: unknown; fullpath?: unknown; path?: unknown; file?: unknown },
+): { filename: string; subfolder: string; type: string } | undefined {
+  let filename = typeof raw.filename === 'string' ? raw.filename.trim() : ''
+  let subfolder = typeof raw.subfolder === 'string' ? raw.subfolder.trim() : ''
+  const type = typeof raw.type === 'string' && raw.type !== '' ? raw.type : 'output'
+
+  if (filename === '') {
+    const fallback = typeof raw.fullpath === 'string'
+      ? raw.fullpath.trim()
+      : typeof raw.path === 'string'
+        ? raw.path.trim()
+        : typeof raw.file === 'string'
+          ? raw.file.trim()
+          : ''
+    if (fallback === '') return undefined
+    filename = fallback
+  }
+
+  // 路径类/自定义输出节点常把子目录拼进 filename（如 `sub/dir/out.png`）而把 subfolder 留空；
+  // ComfyUI 的 /view 禁止 filename 带路径分隔符，这里拆回 subfolder + basename。
+  if (subfolder === '' && /[\\/]/.test(filename) && !path.isAbsolute(filename) && !filename.startsWith('/')) {
+    const normalized = filename.replace(/\\/g, '/')
+    const lastSlash = normalized.lastIndexOf('/')
+    if (lastSlash > 0 && lastSlash < normalized.length - 1) {
+      subfolder = normalized.slice(0, lastSlash)
+      filename = normalized.slice(lastSlash + 1)
+    }
+  }
+
+  return { filename, subfolder, type }
+}
+
+function collectRefsFromBag(
+  value: unknown,
+  nodeId: string,
+  kind: 'save' | 'preview' | 'intermediate',
+  found: Array<{ filename: string; subfolder: string; type: string; nodeId: string; kind: 'save' | 'preview' | 'intermediate' }>,
+  depth = 0,
+): void {
+  if (depth > 4 || value === null || value === undefined) return
+  if (Array.isArray(value)) {
+    for (const item of value) collectRefsFromBag(item, nodeId, kind, found, depth + 1)
+    return
+  }
+  if (typeof value !== 'object') return
+  const bag = value as Record<string, unknown>
+  const direct = normalizeFileRef(bag as {
+    filename?: unknown
+    subfolder?: unknown
+    type?: unknown
+    fullpath?: unknown
+    path?: unknown
+    file?: unknown
+  })
+  if (direct !== undefined) {
+    found.push({ ...direct, nodeId, kind })
+    return
+  }
+  for (const nested of Object.values(bag)) {
+    if (nested !== null && typeof nested === 'object') {
+      collectRefsFromBag(nested, nodeId, kind, found, depth + 1)
+    }
+  }
+}
+
 /** history.outputs → 文件引用。按节点类型标出存盘/预览/中间产物，遍历所有键。 */
 export function fileRefsOf(
   outputs: Record<string, Record<string, unknown>> | undefined,
@@ -233,19 +300,7 @@ export function fileRefsOf(
     const kind = intermediate.has(nodeId) ? 'intermediate' : outputKindOf(classType)
     if (bag === null || typeof bag !== 'object') continue
     for (const value of Object.values(bag)) {
-      const list = Array.isArray(value) ? value : [value]
-      for (const item of list) {
-        if (item === null || typeof item !== 'object') continue
-        const ref = item as { filename?: unknown; subfolder?: unknown; type?: unknown }
-        if (typeof ref.filename !== 'string' || ref.filename === '') continue
-        found.push({
-          filename: ref.filename,
-          subfolder: typeof ref.subfolder === 'string' ? ref.subfolder : '',
-          type: typeof ref.type === 'string' ? ref.type : 'output',
-          nodeId,
-          kind,
-        })
-      }
+      collectRefsFromBag(value, nodeId, kind, found)
     }
   }
   return found
@@ -340,6 +395,40 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+/** 从 `submit_rejected` 的 detail 里提取因模型/LoRA 不在枚举列表中被拒的值。 */
+function extractRejectedModelValues(error: unknown): Array<{ field: string; value: string }> {
+  const bag = error !== null && typeof error === 'object'
+    ? (error as { code?: unknown; detail?: unknown })
+    : null
+  if (bag?.code !== 'submit_rejected') return []
+  const detail = bag.detail
+  if (detail === null || typeof detail !== 'object') return []
+  const nodeErrors = (detail as { node_errors?: unknown }).node_errors
+  if (nodeErrors === null || typeof nodeErrors !== 'object') return []
+  const out: Array<{ field: string; value: string }> = []
+  for (const nodeBag of Object.values(nodeErrors as Record<string, unknown>)) {
+    if (nodeBag === null || typeof nodeBag !== 'object') continue
+    const errors = (nodeBag as { errors?: unknown }).errors
+    if (!Array.isArray(errors)) continue
+    for (const item of errors) {
+      if (item === null || typeof item !== 'object') continue
+      const row = item as { type?: unknown; message?: unknown; details?: unknown; extra_info?: unknown }
+      const text = `${String(row.type ?? '')} ${String(row.message ?? '')} ${String(row.details ?? '')}`
+      if (!/value_not_in_list|not in list/i.test(text)) continue
+      const extra = row.extra_info !== null && typeof row.extra_info === 'object'
+        ? (row.extra_info as { input_name?: unknown; received_value?: unknown })
+        : undefined
+      const field = typeof extra?.input_name === 'string' ? extra.input_name : ''
+      const value = typeof extra?.received_value === 'string' ? extra.received_value : ''
+      if (value === '') continue
+      if (/(ckpt|checkpoint|unet|diffusion|gguf|model|lora|vae).*name$/i.test(field) || /\.(safetensors|ckpt|pt|pth|gguf|bin)$/i.test(value)) {
+        out.push({ field, value })
+      }
+    }
+  }
+  return out
+}
+
 /**
  * 提交一次工作流：变量应用 → 预检 → 送图 → 提交。
  *
@@ -364,10 +453,17 @@ export async function submitWorkflow(
   }
 
   options.onStage?.('preflight')
-  const info = await client.objectInfo()
-  const known = new Set(Object.keys(info))
+  let info = await client.objectInfo()
+  let known = new Set(Object.keys(info))
   if (known.size > 0) {
-    const missing = requiredNodes(applied.workflow).filter(name => !known.has(name))
+    let missing = requiredNodes(applied.workflow).filter(name => !known.has(name))
+    if (missing.length > 0 && client.lastInfoWasCached === true) {
+      info = await client.objectInfo(true)
+      known = new Set(Object.keys(info))
+      if (known.size > 0) {
+        missing = requiredNodes(applied.workflow).filter(name => !known.has(name))
+      }
+    }
     if (missing.length > 0) throw nodeMissing(missing)
   } else {
     notes.push('/object_info 为空，跳过节点预检（可能是刚启动的 ComfyUI）。')
@@ -384,7 +480,38 @@ export async function submitWorkflow(
     }
   }
 
-  const submitted = await client.queuePrompt(applied.workflow)
+  let submitted: { promptId: string; warnings: string[] }
+  try {
+    submitted = await client.queuePrompt(applied.workflow)
+  } catch (error) {
+    const rejectedModels = extractRejectedModelValues(error)
+    if (rejectedModels.length > 0) {
+      let freshAvailable: Set<string> | undefined
+      try {
+        const freshInfo = await client.objectInfo(true)
+        freshAvailable = availableModels(freshInfo)
+      } catch {
+        freshAvailable = undefined
+      }
+      if (freshAvailable !== undefined && rejectedModels.every(item => freshAvailable.has(item.value))) {
+        submitted = await client.queuePrompt(applied.workflow)
+      } else {
+        if (freshAvailable !== undefined && error !== null && typeof error === 'object') {
+          const bag = error as { message?: unknown; hint?: unknown; detail?: unknown }
+          const sample = [...freshAvailable].slice(0, 5)
+          const extraHint = sample.length > 0
+            ? `已自动刷新 /object_info；当前可用模型示例：${sample.join('、')}。可用 comfyui_workflow { models: true, refresh: true } 查看完整列表。`
+            : '已自动刷新 /object_info；请确认模型文件已放进 ComfyUI 对应目录。'
+          const baseHint = typeof bag.hint === 'string' ? bag.hint : ''
+          const msg = error instanceof Error ? error.message : String(bag.message ?? error)
+          throw new RunError('submit_rejected', msg, `${baseHint} ${extraHint}`.trim(), bag.detail)
+        }
+        throw error
+      }
+    } else {
+      throw error
+    }
+  }
   const promptId = submitted.promptId
   // 200 响应里可能带 node_errors：提交被接受、但某些输出链不会产出文件。
   // 当场说出来，别让用户等十几秒从「没有产物」倒推。
@@ -560,7 +687,13 @@ async function collectArtifactsOnce(
   }
 
   if (artifacts.length === 0) {
-    throw outputUnreadable(refs[0]?.filename ?? '', new Error(`全部 ${refs.length} 个产物都取不回：${unreadable.join('；')}`))
+    throw outputUnreadable(
+      refs[0]?.filename ?? '',
+      new Error(
+        `全部 ${refs.length} 个 /history 输出都无法通过 /view 拉回目标目录 ${context.outputDir}：${unreadable.join('；')}。`
+        + '若工作流使用了自定义路径或自定义输出节点将文件写到了 ComfyUI output 目录之外，请检查实际落盘路径或改用标准 SaveImage。',
+      ),
+    )
   }
 
   const durationMs = Date.now() - context.submittedAt
@@ -584,9 +717,13 @@ async function collectArtifactsOnce(
       // 否则「重建索引」等于把用户打的标签全丢了。
       ...(context.tags === undefined ? {} : { tags: context.tags }),
       vars: context.effective,
-      prompt: typeof context.effective.prompt === 'string' ? context.effective.prompt : undefined,
+      prompt: typeof context.effective.prompt === 'string'
+        ? context.effective.prompt
+        : (typeof context.effective.text === 'string' ? context.effective.text : undefined),
       negativePrompt: typeof context.effective.negative_prompt === 'string' ? context.effective.negative_prompt : undefined,
-      seed: typeof context.effective.seed === 'number' ? context.effective.seed : undefined,
+      seed: typeof context.effective.seed === 'number'
+        ? context.effective.seed
+        : (typeof context.effective.noise_seed === 'number' ? context.effective.noise_seed : undefined),
       width: primary.width,
       height: primary.height,
       durationMs,
@@ -595,7 +732,8 @@ async function collectArtifactsOnce(
     }
     try {
       fs.writeFileSync(metadataPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
-    } catch {
+    } catch (error) {
+      notes.push(`警告：产物已落盘到 ${primary.path}，但写入 sidecar（${metadataPath}）失败：${error instanceof Error ? error.message : String(error)}`)
       metadataPath = undefined
     }
   }
@@ -613,7 +751,9 @@ async function collectArtifactsOnce(
         ? [`已跳过 ${skippedPreview} 张预览图：它们来自 PreviewImage 之类的节点，是 ComfyUI 的临时输出，不是产物。`]
         : []),
       ...notes,
-      ...(unreadable.length > 0 ? [`有 ${unreadable.length} 个产物取不回，已跳过：${unreadable.join('；')}`] : []),
+      ...(unreadable.length > 0
+        ? [`警告：有 ${unreadable.length} 个 /history 产物通过 /view 取不回（已跳过）：${unreadable.join('；')}。若工作流使用了自定义路径或自定义输出节点写到 ComfyUI output 目录之外，请检查实际落盘目录。`]
+        : []),
     ],
     ...(metadataPath === undefined ? {} : { metadataPath }),
   }

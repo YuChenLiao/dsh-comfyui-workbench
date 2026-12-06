@@ -32,52 +32,17 @@ interface AuditRow {
  */
 export interface AuditDeps {
   workflowsDir: string
-  client: { objectInfo: () => Promise<ObjectInfo> }
+  client: {
+    objectInfo: (refresh?: boolean) => Promise<ObjectInfo>
+    lastInfoWasCached?: boolean
+  }
 }
 
-/**
- * 扫全部模板，按节点与模型是否还在分档。
- *
- * @param deps - 依赖（工作流目录 + 能拿 object_info 的客户端）。
- * @returns 分好档的结果；拿不到节点清单时 `ok: false`，**不假装健康**。
- */
-export async function auditWorkflows(deps: AuditDeps): Promise<Record<string, unknown>> {
-  const { entries, broken } = listEntries(deps.workflowsDir)
-
-  let info: ObjectInfo
-  try {
-    info = await deps.client.objectInfo()
-  } catch (error) {
-    // 体检的全部结论都依赖节点清单。拿不到就明说，别让它看起来"全部健康"。
-    return {
-      ok: false,
-      mode: 'audit',
-      error: `查不到 ComfyUI 的节点清单，无法体检：${error instanceof Error ? error.message : String(error)}`,
-      hint: '服务没起来或连不上。插件通常会自动拉起，等一会儿再试；也可以先用 comfyui_workflow 看模板本身。',
-    }
-  }
-
+function evaluateAudit(
+  entries: ReturnType<typeof listEntries>['entries'],
+  info: ObjectInfo,
+): { dead: AuditRow[]; degraded: AuditRow[]; healthy: number; disabled: string[] } {
   const known = new Set(Object.keys(info))
-  if (known.size === 0) {
-    return {
-      ok: false,
-      mode: 'audit',
-      error: 'ComfyUI 返回的节点清单是空的，无法判断哪些节点还在。',
-      hint: '这通常说明服务正在启动或装的环境不完整，稍后再试。',
-    }
-  }
-
-  // 空库（或整个目录都是坏文件）时，"0 套全部可用"是假话 —— 那等于告诉模型"可以开跑了"
-  if (entries.length === 0) {
-    return {
-      ok: false,
-      mode: 'audit',
-      error: '工作流目录里没有可用的模板，没有东西可以体检。',
-      ...(broken.length > 0 ? { skippedFiles: broken } : {}),
-      hint: '先导入一份 API 格式工作流（ComfyUI 里 Export (API)），或用面板启用一个。',
-    }
-  }
-
   const available = availableModels(info)
   const dead: AuditRow[] = []
   const degraded: AuditRow[] = []
@@ -114,6 +79,74 @@ export async function auditWorkflows(deps: AuditDeps): Promise<Record<string, un
     healthy += 1
   }
 
+  return { dead, degraded, healthy, disabled }
+}
+
+/**
+ * 扫全部模板，按节点与模型是否还在分档。
+ *
+ * @param deps - 依赖（工作流目录 + 能拿 object_info 的客户端）。
+ * @param options - 可选显式刷新 `/object_info` 缓存。
+ * @returns 分好档的结果；拿不到节点清单时 `ok: false`，**不假装健康**。
+ */
+export async function auditWorkflows(
+  deps: AuditDeps,
+  options: { refresh?: boolean } = {},
+): Promise<Record<string, unknown>> {
+  const { entries, broken } = listEntries(deps.workflowsDir)
+  const explicitRefresh = options.refresh === true
+
+  let info: ObjectInfo
+  try {
+    info = await deps.client.objectInfo(explicitRefresh)
+  } catch (error) {
+    // 体检的全部结论都依赖节点清单。拿不到就明说，别让它看起来"全部健康"。
+    return {
+      ok: false,
+      mode: 'audit',
+      error: `查不到 ComfyUI 的节点清单，无法体检：${error instanceof Error ? error.message : String(error)}`,
+      hint: '服务没起来或连不上。插件通常会自动拉起，等一会儿再试；也可以先用 comfyui_workflow 看模板本身。',
+    }
+  }
+
+  if (Object.keys(info).length === 0) {
+    return {
+      ok: false,
+      mode: 'audit',
+      error: 'ComfyUI 返回的节点清单是空的，无法判断哪些节点还在。',
+      hint: '这通常说明服务正在启动或装的环境不完整，稍后再试。',
+    }
+  }
+
+  // 空库（或整个目录都是坏文件）时，"0 套全部可用"是假话 —— 那等于告诉模型"可以开跑了"
+  if (entries.length === 0) {
+    return {
+      ok: false,
+      mode: 'audit',
+      error: '工作流目录里没有可用的模板，没有东西可以体检。',
+      ...(broken.length > 0 ? { skippedFiles: broken } : {}),
+      hint: '先导入一份 API 格式工作流（ComfyUI 里 Export (API)），或用面板启用一个。',
+    }
+  }
+
+  let report = evaluateAudit(entries, info)
+  // 若命中了缓存且存在缺节点/缺模型告警，自动强刷一次 `/object_info` 重检（感知新放入的 LoRA/模型）。
+  if (
+    !explicitRefresh
+    && deps.client.lastInfoWasCached !== false
+    && (report.dead.length > 0 || report.degraded.length > 0)
+  ) {
+    try {
+      const fresh = await deps.client.objectInfo(true)
+      if (Object.keys(fresh).length > 0) {
+        report = evaluateAudit(entries, fresh)
+      }
+    } catch {
+      // 刷新失败沿用初次体检结果
+    }
+  }
+
+  const { dead, degraded, healthy, disabled } = report
   const total = entries.length
   return {
     ok: true,

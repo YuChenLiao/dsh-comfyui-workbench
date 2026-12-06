@@ -13,6 +13,7 @@ import { after, test } from 'node:test'
 const {
   runDoctor,
   bootstrapWorkflows,
+  diffusionModelsOf,
   txt2imgWorkflow,
   img2imgWorkflow,
   inpaintWorkflow,
@@ -177,4 +178,23 @@ test('三种模板的图结构与关键参数', () => {
   assert.equal(inpaint['13'].class_type, 'SetLatentNoiseMask')
   assert.deepEqual(inpaint['3'].inputs.latent_image, ['13', 0], '局部重绘的 latent 要过噪声蒙版')
   assert.equal(inpaint['3'].inputs.denoise, 0.85)
+})
+
+test('runDoctor：只有 UNETLoader / DiffusionModelLoader（Flux / Anima / MOSS / Qwen）时也判定可用', async () => {
+  const unetInfo = {
+    UNETLoader: { input: { required: { unet_name: [['flux1-dev.safetensors', 'anima-base.safetensors']], weight_dtype: [['fp8_e4m3fn']] } } },
+    DiffusionModelLoader: { input: { required: { model_name: [['qwen-image.safetensors']] } } },
+  }
+  assert.deepEqual(diffusionModelsOf(unetInfo), ['flux1-dev.safetensors', 'anima-base.safetensors', 'qwen-image.safetensors'])
+
+  const report = await runDoctor(healthyDeps({
+    baseUrl: () => 'http://127.0.0.1:8190',
+    objectInfo: async () => unetInfo,
+  }))
+  assert.equal(report.ok, true)
+  const service = report.items.find(item => item.id === 'service')
+  assert.match(service.detail, /8190/, 'baseUrl 回调要动态生效')
+  const models = report.items.find(item => item.id === 'models')
+  assert.equal(models.level, 'ok')
+  assert.match(models.detail, /3 个 diffusion_models/)
 })

@@ -70,12 +70,16 @@ export function workflowTool(deps: ToolDeps): ToolSpec {
           description: '盘点本机模型：传 true 列全部（checkpoint / lora / vae / controlnet / upscaler），'
             + '或传类别名只看一类（如 "lora"）。LoRA 的触发词从插件数据目录的 loras.json 读。',
         },
+        refresh: {
+          type: 'boolean',
+          description: '强制刷新 /object_info 节点与模型清单缓存（刚放入新 LoRA / 模型后可直接设 true）。',
+        },
       },
     },
     output: jsonOutput(),
     async execute(args) {
       // 体检优先：它和 workflowId 同时给时以体检为准（体检扫的是全库，workflowId 无意义）
-      if (wantsAudit(args.audit)) return auditWorkflows(deps)
+      if (wantsAudit(args.audit)) return auditWorkflows(deps, { refresh: args.refresh === true })
       // 模型盘点同理：它问的不是哪套模板
       if (wantsModels(args.models)) return listModels(deps, args)
       // 给了 models 但值不认识：**必须报错**，不能静默降级成列工作流 ——

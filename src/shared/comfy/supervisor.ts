@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 
 import { homeDir } from '../host/paths.js'
@@ -52,6 +53,15 @@ export interface ServiceStatus {
   detail?: string
 }
 
+/** 校验 `/system_stats` 响应特征，避免把监听同端口的其他 HTTP 200 服务误认成 ComfyUI。 */
+export function isComfySystemStats(body: unknown): boolean {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return false
+  const bag = body as { system?: unknown; devices?: unknown }
+  const hasSystem = bag.system !== null && typeof bag.system === 'object' && !Array.isArray(bag.system)
+  const hasDevices = Array.isArray(bag.devices)
+  return hasSystem || hasDevices
+}
+
 /** 一次轻量探测的结果（支持外部取消信号，避免 stop() 后还要干等超时）。 */
 async function probe(baseUrl: string, timeoutMs = 3_000, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted === true) return false
@@ -61,13 +71,115 @@ async function probe(baseUrl: string, timeoutMs = 3_000, signal?: AbortSignal): 
   signal?.addEventListener('abort', onAbort, { once: true })
   try {
     const res = await fetch(`${baseUrl}/system_stats`, { signal: controller.signal })
-    return res.ok
+    if (!res.ok) return false
+    const body: unknown = await res.json()
+    return isComfySystemStats(body)
   } catch {
     return false
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', onAbort)
   }
+}
+
+/** 改写或安全追加 `--port <port>`，兼容内置启动参数与自定义 `startCommand`。 */
+export function rewritePortArgs(argv: readonly string[], port: number): string[] {
+  const out = [...argv]
+  const portStr = String(port)
+  let replaced = false
+  for (let i = 0; i < out.length; i += 1) {
+    const token = out[i] as string
+    if (token === '--port') {
+      if (i + 1 < out.length) {
+        out[i + 1] = portStr
+        i += 1
+      } else {
+        out.push(portStr)
+      }
+      replaced = true
+      continue
+    }
+    if (token.startsWith('--port=')) {
+      out[i] = `--port=${portStr}`
+      replaced = true
+    }
+  }
+  if (!replaced) out.push('--port', portStr)
+  return out
+}
+
+function parseLoopbackUrl(baseUrl: string): { hostname: string; bindHost: string; port: number } | undefined {
+  let url: URL
+  try {
+    url = new URL(baseUrl)
+  } catch {
+    return undefined
+  }
+  const rawHost = url.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (rawHost !== '127.0.0.1' && rawHost !== 'localhost' && rawHost !== '::1') return undefined
+  const port = url.port !== '' ? Number.parseInt(url.port, 10) : 8188
+  if (!Number.isFinite(port) || port <= 0 || port > 65535) return undefined
+  return {
+    hostname: rawHost,
+    bindHost: rawHost === '::1' ? '::1' : '127.0.0.1',
+    port,
+  }
+}
+
+function canBindAddress(port: number, host: string): Promise<boolean> {
+  return new Promise(resolve => {
+    const srv = net.createServer()
+    srv.unref()
+    srv.once('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'EADDRINUSE' || error.code === 'EACCES') resolve(false)
+      else resolve(true)
+    })
+    srv.once('listening', () => {
+      srv.close(() => resolve(true))
+    })
+    srv.listen(port, host)
+  })
+}
+
+async function isPortFree(port: number, hostname: string): Promise<boolean> {
+  if (hostname === '::1') return await canBindAddress(port, '::1')
+  if (hostname === '127.0.0.1') return await canBindAddress(port, '127.0.0.1')
+  const v4 = await canBindAddress(port, '127.0.0.1')
+  if (!v4) return false
+  return await canBindAddress(port, '::1')
+}
+
+async function pickAvailablePort(
+  preferredPort: number,
+  hostname: string,
+  bindHost: string,
+): Promise<{ port: number; switched: boolean } | undefined> {
+  if (await isPortFree(preferredPort, hostname)) {
+    return { port: preferredPort, switched: false }
+  }
+  const upper = Math.min(65535, preferredPort + 20)
+  for (let p = preferredPort + 1; p <= upper; p += 1) {
+    if (await isPortFree(p, hostname)) {
+      return { port: p, switched: true }
+    }
+  }
+  const ephemeral = await new Promise<number | undefined>(resolve => {
+    const srv = net.createServer()
+    srv.unref()
+    srv.once('error', () => resolve(undefined))
+    srv.listen(0, bindHost, () => {
+      const addr = srv.address()
+      const p = addr !== null && typeof addr === 'object' ? addr.port : 0
+      srv.close(() => resolve(p > 0 ? p : undefined))
+    })
+  })
+  return ephemeral === undefined ? undefined : { port: ephemeral, switched: true }
+}
+
+function withPortUrl(baseUrl: string, port: number): string {
+  const u = new URL(baseUrl)
+  u.port = String(port)
+  return u.toString().replace(/\/+$/, '')
 }
 
 /** 可被 AbortSignal 立刻唤醒的延时，避免取消启动后 sleep 残留 1 秒。 */
@@ -237,6 +349,7 @@ function interpreterOf(dir: string): string {
  */
 export class ComfySupervisor {
   private readonly options: SupervisorOptions
+  private activeBaseUrl: string
   private state: ServiceState = 'unknown'
   private child: ChildProcess | null = null
   private installDir: string | undefined
@@ -251,6 +364,11 @@ export class ComfySupervisor {
 
   constructor(options: SupervisorOptions) {
     this.options = options
+    this.activeBaseUrl = options.baseUrl.replace(/\/+$/, '')
+  }
+
+  private get preferredBaseUrl(): string {
+    return this.options.baseUrl.replace(/\/+$/, '')
   }
 
   /** 当前状态快照。 */
@@ -281,7 +399,7 @@ export class ComfySupervisor {
   status(): ServiceStatus {
     return {
       state: this.state,
-      baseUrl: this.options.baseUrl,
+      baseUrl: this.activeBaseUrl,
       managed: this.child !== null,
       ...(this.child?.pid === undefined ? {} : { pid: this.child.pid }),
       ...(this.installDir === undefined ? {} : { installDir: this.installDir }),
@@ -296,8 +414,11 @@ export class ComfySupervisor {
    */
   async ensureReady(): Promise<boolean> {
     this.lastUsedAt = Date.now()
+    if (this.child === null && this.state !== 'starting') {
+      this.activeBaseUrl = this.preferredBaseUrl
+    }
 
-    if (await probe(this.options.baseUrl)) {
+    if (await probe(this.activeBaseUrl)) {
       if (this.state !== 'starting' && this.state !== 'ready') {
         const next = this.child === null ? 'external' : 'ready'
         if (next !== this.state) {
@@ -315,7 +436,7 @@ export class ComfySupervisor {
 
     if (!this.options.autoDetect && this.options.startCommand === undefined) {
       this.state = 'failed'
-      this.detail = `连不上 ${this.options.baseUrl}，且未开启自动探测。`
+      this.detail = `连不上 ${this.activeBaseUrl}，且未开启自动探测。`
       return false
     }
 
@@ -359,7 +480,7 @@ export class ComfySupervisor {
   private async runRecheck(timeoutMs: number): Promise<RecheckExternalResult> {
     // 不是外部实例（自己拉起的 / 已经失败 / 未知）就没有可复查的东西。
     if (this.state !== 'external' || this.child !== null) return 'not-external'
-    const alive = await probe(this.options.baseUrl, timeoutMs)
+    const alive = await probe(this.activeBaseUrl, timeoutMs)
     if (alive) return 'alive'
     // 探测期间可能已经被 ensureReady 重新拉起或换成了别的状态，别覆盖新状态。
     if (this.state === 'external' && this.child === null) {
@@ -374,11 +495,13 @@ export class ComfySupervisor {
   private async start(signal: AbortSignal): Promise<boolean> {
     if (!this.options.autoStart && this.options.startCommand === undefined) {
       this.state = 'failed'
-      this.detail = `连不上 ${this.options.baseUrl}，且 autoStart 已关闭。`
+      this.activeBaseUrl = this.preferredBaseUrl
+      this.detail = `连不上 ${this.preferredBaseUrl}，且 autoStart 已关闭。`
       return false
     }
 
     this.state = 'starting'
+    this.activeBaseUrl = this.preferredBaseUrl
     const install = this.options.startCommand === undefined ? detectInstallation() : undefined
     if (this.options.startCommand === undefined && install === undefined) {
       this.state = 'failed'
@@ -387,7 +510,35 @@ export class ComfySupervisor {
     }
     if (install !== undefined) this.installDir = install
 
-    const argv = this.options.startCommand ?? [interpreterOf(install as string), 'main.py', '--port', portOf(this.options.baseUrl)]
+    let targetUrl = this.preferredBaseUrl
+    let targetPort = Number.parseInt(portOf(targetUrl), 10)
+    let switchedFrom: number | undefined
+
+    const loopback = parseLoopbackUrl(this.preferredBaseUrl)
+    if (loopback !== undefined) {
+      const picked = await pickAvailablePort(loopback.port, loopback.hostname, loopback.bindHost)
+      if (signal.aborted) {
+        this.activeBaseUrl = this.preferredBaseUrl
+        return false
+      }
+      if (picked === undefined) {
+        this.state = 'failed'
+        this.activeBaseUrl = this.preferredBaseUrl
+        this.detail = `目标端口 ${loopback.port} 被其他程序占用，且未能找到可用空闲端口。`
+        return false
+      }
+      if (picked.switched) {
+        switchedFrom = loopback.port
+        targetPort = picked.port
+        targetUrl = withPortUrl(this.preferredBaseUrl, targetPort)
+      }
+    }
+
+    this.activeBaseUrl = targetUrl
+
+    const argv = this.options.startCommand !== undefined
+      ? (switchedFrom === undefined ? [...this.options.startCommand] : rewritePortArgs(this.options.startCommand, targetPort))
+      : [interpreterOf(install as string), 'main.py', '--port', String(targetPort)]
     const cwd = install ?? undefined
 
     let spawned: ChildProcess
@@ -409,6 +560,7 @@ export class ComfySupervisor {
       child.on('exit', () => {
         if (this.child === child) {
           this.child = null
+          this.activeBaseUrl = this.preferredBaseUrl
           this.clearIdleTimer()
           if (this.state === 'ready') this.state = 'unknown'
           // 进程没了还留着「已拉起：python main.py …」就是在骗人：面板会把这句话
@@ -418,10 +570,13 @@ export class ComfySupervisor {
       })
       spawned = child
       this.child = child
-      this.detail = `已拉起：${argv.join(' ')}`
-      this.options.logger?.info?.(`[comfy] 拉起服务：${argv.join(' ')}（cwd=${cwd ?? '默认'}）`)
+      this.detail = switchedFrom === undefined
+        ? `已拉起：${argv.join(' ')}`
+        : `原端口 ${switchedFrom} 被其他进程占用，已自动换端口至 ${targetUrl} 拉起并纳管：${argv.join(' ')}`
+      this.options.logger?.info?.(`[comfy] 拉起服务：${argv.join(' ')}（url=${targetUrl}，cwd=${cwd ?? '默认'}）`)
     } catch (error) {
       this.state = 'failed'
+      this.activeBaseUrl = this.preferredBaseUrl
       this.detail = `拉起失败：${error instanceof Error ? error.message : String(error)}`
       return false
     }
@@ -434,6 +589,7 @@ export class ComfySupervisor {
       // 若已被用户 stop() 切回 unknown，决不能覆盖成 failed 或把已停进程标成 ready。
       if (this.state === 'starting' && this.child === null) {
         this.state = 'failed'
+        this.activeBaseUrl = this.preferredBaseUrl
         this.detail = '进程已退出（可能缺少依赖或端口被占用）。'
       }
       return true
@@ -442,7 +598,7 @@ export class ComfySupervisor {
     const deadline = Date.now() + this.options.readyTimeoutMs
     while (Date.now() < deadline) {
       if (abortIfGone()) return false
-      const ready = await probe(this.options.baseUrl, 2_000, signal)
+      const ready = await probe(targetUrl, 2_000, signal)
       if (abortIfGone()) return false
       if (ready) {
         this.state = 'ready'
@@ -454,7 +610,8 @@ export class ComfySupervisor {
 
     if (abortIfGone()) return false
     this.state = 'failed'
-    this.detail = `等待 ${Math.round(this.options.readyTimeoutMs / 1000)} 秒仍未就绪。`
+    this.activeBaseUrl = this.preferredBaseUrl
+    this.detail = `等待 ${Math.round(this.options.readyTimeoutMs / 1000)} 秒仍未就绪（${targetUrl}）。`
     return false
   }
 
@@ -512,7 +669,7 @@ export class ComfySupervisor {
     }
     const idled = Date.now() - this.lastUsedAt
     if (!shouldReclaim({ idledMs: idled, idleShutdownMs: this.options.idleShutdownMs, busy: false })) return
-    const busy = await queueBusy(this.options.baseUrl)
+    const busy = await queueBusy(this.activeBaseUrl)
     if (busy) {
       // 有任务在跑/在排队：这不是空闲，杀掉会丢任务。顺延一整轮。
       this.lastUsedAt = Date.now()
@@ -546,6 +703,7 @@ export class ComfySupervisor {
     this.startAbort = null
     this.starting = null
     activeAbort?.abort()
+    this.activeBaseUrl = this.preferredBaseUrl
     const child = this.child
     if (child === null) {
       this.detail = '没有本插件拉起的进程，未停止任何东西。'

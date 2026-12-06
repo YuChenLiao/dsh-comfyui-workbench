@@ -48,6 +48,7 @@ export function apply(ctx: HostContext, config: unknown): void {
     workflowsDir: rt.flowDir,
     outputDir: rt.outputDir,
     resolveOutputDirFor: rt.resolveOutputDirFor,
+    resolveSessionDirFor: rt.resolveSessionDirFor,
     timeoutMs: rt.settings.timeoutMs,
     pollIntervalMs: rt.settings.pollIntervalMs,
     runWait: () => effectiveRunWait(rt.settings, readToggles()),

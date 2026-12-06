@@ -58,6 +58,10 @@ export interface Runtime {
   outputDir: string
   /** 按会话解析产物目录（多工作区）；拿不到会话信息就回退 outputDir。 */
   resolveOutputDirFor: (agent: unknown) => string
+  /** 按会话解析项目根目录（仅当会话属于真实工作区时返回）。 */
+  resolveSessionDirFor: (agent: unknown) => string | undefined
+  /** 部署级项目根目录（排除了 DSH 内部 cwd 后的工作区根，供 UI /run 相对路径解析）。 */
+  projectDir: string | undefined
   /** 会话产物目录（已 canonical），相册的授权根要含它。 */
   sessionOutputDirs: Set<string>
   outputSource: 'config' | 'env' | 'workingDirectory' | 'service' | 'cwd' | 'data'
@@ -249,6 +253,7 @@ function create(ctx: HostContext, config: unknown): Runtime {
   ensureDir(uploadsDir)
 
   const { guess, probe } = probeWorkspace(ctx)
+  const projectDir = guess !== undefined && guess.source !== 'cwd' ? guess.dir : undefined
   const resolved = resolveOutputDir(settings.outputDir, guess, pluginDataDir())
   const outputDir = resolved.dir
   ensureDir(outputDir)
@@ -258,6 +263,8 @@ function create(ctx: HostContext, config: unknown): Runtime {
   // 当前这个会话属于哪个，靠它猜会把产物丢进不相关的工作区。
   // 会话产物目录登记表：相册的授权根也要含它，否则产物落对了却读不出来。
   const sessionOutputDirs = new Set<string>()
+
+  const resolveSessionDirFor = (agent: unknown): string | undefined => sessionWorkspaceDir(ctx, agent)
 
   const resolveOutputDirFor = (agent: unknown): string => {
     if (settings.outputDir !== null) return settings.outputDir
@@ -313,7 +320,7 @@ function create(ctx: HostContext, config: unknown): Runtime {
   }
 
   const client = new ComfyClient({
-    baseUrl: settings.baseUrl,
+    baseUrl: () => supervisor.status().baseUrl,
     headers: settings.headers,
     requestTimeoutMs: settings.timeoutMs,
     ensure: () => supervisor.ensureReady(),
@@ -361,6 +368,8 @@ function create(ctx: HostContext, config: unknown): Runtime {
     flowDir,
     outputDir,
     resolveOutputDirFor,
+    resolveSessionDirFor,
+    projectDir,
     sessionOutputDirs,
     outputSource: resolved.source,
     outputProbe: probe,

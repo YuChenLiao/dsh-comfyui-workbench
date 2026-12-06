@@ -61,6 +61,7 @@ function mountConfig(ctx: HostContext, rt: ReturnType<typeof acquire>): void {
     exact: {
       '/config': createConfigHandler({
         settings: rt.settings,
+        getBaseUrl: () => rt.supervisor.status().baseUrl,
         outputDir: rt.outputDir,
         workflowsDir: rt.flowDir,
         outputSource: rt.outputSource,
@@ -133,6 +134,7 @@ export { createHostToolRegistrar, HOST_ROOT_SYMBOL, mountHostRoutes, onHostDispo
 export { createDeliverablesPresenter, deliverSessionNotice, NOTICE_SOURCE_KIND, noticeMessage } from './shared/host/session.js'
 export { mountWorkbenchSkill, WORKBENCH_SKILL_DESCRIPTION, WORKBENCH_SKILL_NAME } from './shared/host/skill.js'
 export { dedupeItems, looseKey } from './components/panel-gallery/server/assets/dedupe.js'
+export { queryItems } from './components/panel-gallery/server/assets/service.js'
 export { collectImages } from './components/panel-gallery/server/scan/index.js'
 export { scanRoot, clearScanCache } from './components/panel-gallery/server/assets/scan-cache.js'
 export { adviceFor, classifyFailure, modelNameIn } from './shared/comfy/failure-kind.js'
@@ -167,17 +169,19 @@ export type { RunRecord, RunState } from './shared/run/registry.js'
 export { COSTUME_ANIME_ORIGIN, COSTUME_ANIME_PATH, COSTUME_PATH } from './entries/costumes.js'
 export { batchLookup, MAX_BATCH_QUERIES } from './components/tool-danbooru/tools/lookup-batch.js'
 export { isNsfw, nsfwVerdictOf } from './shared/gallery/nsfw.js'
-export { ComfySupervisor } from './shared/comfy/supervisor.js'
+export { ComfySupervisor, isComfySystemStats, rewritePortArgs } from './shared/comfy/supervisor.js'
 export { LogTail, readTail } from './shared/comfy/log-tail.js'
 export { createTerminalRoutes } from './components/panel-terminal/server/routes.js'
-export { bootstrapWorkflows, enumOf, gpuSummary, img2imgWorkflow, inpaintWorkflow, runDoctor, txt2imgWorkflow } from './shared/comfy/doctor.js'
+export { bootstrapWorkflows, diffusionModelsOf, enumOf, gpuSummary, img2imgWorkflow, inpaintWorkflow, runDoctor, txt2imgWorkflow } from './shared/comfy/doctor.js'
+export { availableModels, missingModels, suggestModels } from './shared/comfy/models.js'
 export { runTool } from './components/tool-generate/tools/run.js'
 export { createGalleryRoutes } from './components/panel-gallery/server/routes.js'
 export { probeWorkspace, resolveOutputDir, sessionWorkspaceDir, workspaceDirOf } from './shared/host/workspace.js'
 export { effectiveProgressStream, effectiveRunWait, readToggles, resetToggleCache, togglesPath, writeToggles } from './shared/host/toggles.js'
 export type { TogglePatch, Toggles } from './shared/host/toggles.js'
 export { isAuthorized } from './shared/authz/authorize.js'
-export { foldPathCase } from './shared/host/paths.js'
+export { clearRootsCache, rootsOf } from './shared/authz/roots.js'
+export { foldPathCase, isExcludedPath, resolveOutputDir as resolveOutputPath } from './shared/host/paths.js'
 export {
   bundledDir,
   createTagCache,

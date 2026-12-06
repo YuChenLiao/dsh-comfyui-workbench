@@ -50,9 +50,10 @@ export async function listWorkflows(deps: ToolDeps, args: Record<string, unknown
 
   // 本机有哪些模型：拿不到 object_info（ComfyUI 离线）就跳过这项检查，
   // 而不是把"没联网"报成"缺模型"。
+  const explicitRefresh = args.refresh === true
   let available: Set<string> | null = null
   try {
-    available = availableModels(await deps.client.objectInfo())
+    available = availableModels(await deps.client.objectInfo(explicitRefresh))
   } catch {
     available = null
   }
@@ -61,6 +62,19 @@ export async function listWorkflows(deps: ToolDeps, args: Record<string, unknown
   const showDisabled = args.includeDisabled === true
   const hidden = showDisabled ? 0 : entries.filter(entry => !entry.surface.enabled).length
   const visible = showDisabled ? entries : entries.filter(entry => entry.surface.enabled)
+
+  if (
+    available !== null
+    && !explicitRefresh
+    && deps.client.lastInfoWasCached !== false
+    && visible.some(entry => missingModels(entry.surface.models, available as Set<string>).length > 0)
+  ) {
+    try {
+      available = availableModels(await deps.client.objectInfo(true))
+    } catch {
+      // 刷新失败沿用初版结果
+    }
+  }
 
   const items = visible
     .map(entry => {

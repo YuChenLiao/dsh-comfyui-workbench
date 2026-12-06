@@ -2,7 +2,9 @@ import type { ObjectInfo } from './index.js'
 import type { ModelRef } from '../workflow/types.js'
 
 /** 模型类输入名：只有这些字段的 COMBO 候选才算"可用模型"。 */
-const MODEL_FIELD = /(ckpt|checkpoint|unet|model|lora|vae).*name$/i
+const MODEL_FIELD = /(ckpt|checkpoint|unet|diffusion|gguf|model|lora|vae).*name$/i
+const CONFIG_FIELD = /^(config_name|weight_dtype|upscale_method)$/i
+const TEMPLATE_PLACEHOLDER = /\{\{[^{}]+\}\}/
 
 /**
  * 从 `/object_info` 里收集本机各 loader 节点认可的模型名。
@@ -19,7 +21,7 @@ export function availableModels(info: ObjectInfo): Set<string> {
     for (const bag of bags) {
       if (bag === undefined || bag === null) continue
       for (const [field, decl] of Object.entries(bag)) {
-        if (!MODEL_FIELD.test(field)) continue
+        if (CONFIG_FIELD.test(field) || !MODEL_FIELD.test(field)) continue
         // COMBO 的形状是 [[候选值...], {...}]；单个字符串的是"手填路径"，不算候选。
         if (!Array.isArray(decl) || !Array.isArray(decl[0])) continue
         for (const candidate of decl[0]) {
@@ -43,7 +45,7 @@ export function availableModels(info: ObjectInfo): Set<string> {
 export function missingModels(models: readonly ModelRef[], available: ReadonlySet<string>): string[] {
   const missing: string[] = []
   for (const model of models) {
-    if (model.name === '') continue
+    if (model.name === '' || TEMPLATE_PLACEHOLDER.test(model.name)) continue
     if (available.has(model.name)) continue
     missing.push(model.name)
   }

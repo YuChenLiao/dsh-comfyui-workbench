@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { foldPathCase } from '../../../../shared/host/paths.js'
+import { foldPathCase, isExcludedPath } from '../../../../shared/host/paths.js'
 import { MEDIA_EXTS, SKIP_DIRS } from './constants.js'
 import { hasEmbeddedPromptHint } from './embedded.js'
 import type { ImageRecord, ScanOptions, ScanResult } from './types.js'
@@ -61,6 +61,7 @@ export function collectImages(root: string, options: ScanOptions): ScanResult {
       if (entry.isDirectory()) {
         if (SKIP_DIRS.has(name)) continue
         if (skipDirs.has(foldPathCase(name))) continue
+        if (isExcludedPath(full, options.excludeRoots)) continue
         if (depth + 1 > options.maxDepth) continue
         walk(full, depth + 1)
         continue
