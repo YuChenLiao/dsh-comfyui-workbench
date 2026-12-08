@@ -42,6 +42,11 @@ function isAbortLike(error: unknown): boolean {
   return error.name === 'TimeoutError' || error.name === 'AbortError'
 }
 
+/** 读函数形式避免 TS 在 `await` 之前把 `signal.aborted` 窄化成恒 false。 */
+function isSignalAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true
+}
+
 /**
  * ComfyUI 的 HTTP 客户端。
  *
@@ -120,19 +125,24 @@ export class ComfyClient {
     timeoutMs = this.requestTimeoutMs,
     skipEnsure = false,
     wrapNetworkError?: (error: unknown) => Error,
+    externalSignal?: AbortSignal,
   ): Promise<Response> {
+    if (isSignalAborted(externalSignal)) throw new RunError('cancelled', '已取消。')
     if (this.ensure !== undefined && !skipEnsure) {
       const ready = await this.ensure()
       if (!ready) throw comfyUnreachable(this.baseUrl, new Error('服务未就绪，自动拉起也失败了'))
     }
     const url = `${this.baseUrl}${path}`
+    const timeoutSignal = AbortSignal.timeout(timeoutMs)
+    const signal = externalSignal === undefined ? timeoutSignal : AbortSignal.any([timeoutSignal, externalSignal])
     try {
       return await fetch(url, {
         ...init,
         headers: { ...this.headers, ...(init.headers ?? {}) },
-        signal: AbortSignal.timeout(timeoutMs),
+        signal,
       })
     } catch (error) {
+      if (isSignalAborted(externalSignal)) throw new RunError('cancelled', '已取消。')
       throw wrapNetworkError === undefined ? comfyUnreachable(this.baseUrl, error) : wrapNetworkError(error)
     }
   }
@@ -299,11 +309,18 @@ export class ComfyClient {
   }
 
   /** 查一次 history：没完成时返回 undefined。 */
-  async history(promptId: string): Promise<HistoryEntry | undefined> {
+  async history(promptId: string, options?: { signal?: AbortSignal }): Promise<HistoryEntry | undefined> {
     // `skipEnsure`：这条会被 poll 循环每秒打一次，走 `ensure()` 等于每秒探活一次。
     // 服务是否活着由提交那次判断；轮询期间再探活，只会在 ComfyUI 忙于写盘时
     // 3 秒超时被误判成"连不上"，进而触发 `supervisor.start()` 另起实例、端口漂移。
-    const res = await this.request(`/history/${encodeURIComponent(promptId)}`, { method: 'GET' }, 30_000, true)
+    const res = await this.request(
+      `/history/${encodeURIComponent(promptId)}`,
+      { method: 'GET' },
+      30_000,
+      true,
+      undefined,
+      options?.signal,
+    )
     // 404 表示"这条记录还没有"（任务没跑完时 history 本来就是空的）—— 返回 undefined 让它继续等。
     // 但 5xx / 401 / 403 不是"没完成"，而是查询本身出了问题。原来一律 return undefined，
     // 于是 poller 会永远认为任务在跑：记录停在 queued，activeCount 虚高，而 ComfyUI 那边
@@ -329,11 +346,16 @@ export class ComfyClient {
   /**
    * 取产物字节。
    *
-   * @param options.timeoutMs - 单次下载上限，默认 120 秒。同步等待路径会按剩余
-   *   等待预算收窄它，避免一次慢下载吃掉整个 `wait`。
+   * @param options.timeoutMs - 单次下载上限，默认取 `viewTimeoutMs`（120 秒）。
+   *   同步等待路径传入剩余等待预算时，只收窄不放大（`Math.min(this.viewTimeoutMs, timeoutMs)`）。
+   * @param options.signal - 可选外部取消信号，打断正在等待响应头或读取 body 的下载。
    */
-  async view(ref: FileRef, options: { timeoutMs?: number } = {}): Promise<Buffer> {
-    const timeoutMs = options.timeoutMs ?? this.viewTimeoutMs
+  async view(ref: FileRef, options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Buffer> {
+    // 传入的 timeoutMs 只能收窄、不能放大 `this.viewTimeoutMs` —— 同步等待还剩
+    // 29 分钟时，不能顺手把单次取图预算也拉到 29 分钟。
+    const timeoutMs = options.timeoutMs === undefined
+      ? this.viewTimeoutMs
+      : Math.min(this.viewTimeoutMs, Math.max(1, options.timeoutMs))
     const params = new URLSearchParams({
       filename: ref.filename,
       subfolder: ref.subfolder ?? '',
@@ -351,6 +373,7 @@ export class ComfyClient {
       error => (isAbortLike(error)
         ? outputTimeout(ref.filename, timeoutMs, error)
         : comfyUnreachable(this.baseUrl, error)),
+      options.signal,
     )
     if (!res.ok) {
       throw new RunError('output_unreadable', `取产物失败：HTTP ${res.status}（${ref.filename}）`, '重试一次；持续失败就用 GET /view 手工下载验证。')
@@ -359,6 +382,7 @@ export class ComfyClient {
     try {
       array = await res.arrayBuffer()
     } catch (error) {
+      if (isSignalAborted(options.signal)) throw new RunError('cancelled', '已取消。')
       // 响应头回来了、body 读到一半超时：同样是下载超时，不是服务不可达。
       if (isAbortLike(error)) throw outputTimeout(ref.filename, timeoutMs, error)
       throw outputUnreadable(ref.filename, error)

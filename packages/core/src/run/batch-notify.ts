@@ -45,7 +45,7 @@ export interface ArtifactLine {
  * - **失败也汇总**：不能因为有一条失败就把整批的通知吞掉
  */
 export class BatchCollector {
-  private readonly total: number
+  private total: number
   private readonly deliver: (text: string) => void
   private readonly startedAt: number
   private readonly maxWaitMs: number
@@ -89,6 +89,20 @@ export class BatchCollector {
   /** 已经收到几条。 */
   get received(): number {
     return this.settled.size
+  }
+
+  /**
+   * 批量调用中途被取消时缩减总数：只等已经提交的那几条，别为未提交的空等 30 分钟。
+   * 传 0 或更小表示一条都没提交，直接销毁定时器。
+   */
+  shrinkTotal(actualTotal: number): void {
+    if (this.delivered) return
+    if (actualTotal <= 0) {
+      this.dispose()
+      return
+    }
+    this.total = Math.max(1, actualTotal)
+    if (this.settled.size >= this.total) this.flush('complete')
   }
 
   /**

@@ -372,6 +372,38 @@ export function runTool(deps: ToolDeps): ToolSpec {
         // 这些都不该让覆盖消失 —— 用户改完重跑，还得用它。
         if (pending !== undefined && pending.length > 0) deps.overrides.delete(loaded.workflowId)
 
+        const attachBackground = (deliverNotice: ((text: string) => void) | undefined): void => {
+          if (deliverNotice === undefined) {
+            sweepFallback(deps, submitted.promptId, loaded.workflowId, outputDir, {
+              workflowHash: loaded.surface.workflowHash,
+              ...(tags.length === 0 ? {} : { tags }),
+            })
+            return
+          }
+          watchRun({
+            client: deps.client!,
+            deliverNotice,
+            promptId: submitted.promptId,
+            outputDir,
+            intervalMs: deps.pollIntervalMs,
+            registry: deps.runs,
+            progressStream: deps.progressStream?.() === true,
+            // 异步 / 转后台路径的产物从这里进索引，与同步分支共用同一份登记逻辑。
+            onCollected: collected => {
+              recordArtifacts(collected, {
+                index: deps.index,
+                workflowId: loaded.workflowId,
+                workflowHash: loaded.surface.workflowHash,
+                ...(tags.length === 0 ? {} : { tags }),
+                ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
+              })
+              // `exec` 仍在闭包里，callId 能对上对话里那张卡片。
+              onDeliverables(collected.artifacts.map(artifact => ({ path: artifact.path })))
+            },
+            ...(deps.logger === undefined ? {} : { logger: deps.logger }),
+          })
+        }
+
         // 默认异步：提交完就把控制权交回对话。出图要几分钟，
         // 让工具调用一直挂着会让用户以为连接断了。
         if (!shouldWait) {
@@ -379,40 +411,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
           // 这个会话（与子代理回传同一条通道），用户不用再问一次。
           const deliverNotice = exec?.deliverNotice
           const canNotify = deliverNotice !== undefined
-          // 没有通知通道就没有 watcher —— 那样记录会永远停在 queued。
-          // 这种情况不挂等待者，但要在短延迟后自查一次，把终态收敛掉。
-          if (!canNotify) {
-            sweepFallback(deps, submitted.promptId, loaded.workflowId, outputDir, {
-              workflowHash: loaded.surface.workflowHash,
-              ...(tags.length === 0 ? {} : { tags }),
-            })
-          }
-          if (canNotify) {
-            watchRun({
-              client: deps.client!,
-              deliverNotice,
-              promptId: submitted.promptId,
-              outputDir,
-              intervalMs: deps.pollIntervalMs,
-              registry: deps.runs,
-              progressStream: deps.progressStream?.() === true,
-              // 默认模式（async）的产物就是从这里进索引的：watcher 收完产物回调一次，
-              // 与同步分支共用同一份登记逻辑，字段不会两边漂。
-              onCollected: outcome => {
-                recordArtifacts(outcome, {
-                  index: deps.index,
-                  workflowId: loaded.workflowId,
-                  workflowHash: loaded.surface.workflowHash,
-                  ...(tags.length === 0 ? {} : { tags }),
-                  ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
-                })
-                // 异步路径的产物是几十分钟后由 watcher 收的，交付物也在这里登记：
-                // `exec` 仍在闭包里，callId 能对上对话里那张卡片。
-                onDeliverables(outcome.artifacts.map(artifact => ({ path: artifact.path })))
-              },
-              ...(deps.logger === undefined ? {} : { logger: deps.logger }),
-            })
-          }
+          attachBackground(deliverNotice)
           return {
             ok: true,
             pending: true,
@@ -493,36 +492,16 @@ export function runTool(deps: ToolDeps): ToolSpec {
            */
           if (outcome.aborted === true) {
             const pendingDeliver = exec?.deliverNotice
-            if (pendingDeliver === undefined) {
-              sweepFallback(deps, submitted.promptId, loaded.workflowId, outputDir, {
-                workflowHash: loaded.surface.workflowHash,
-                ...(tags.length === 0 ? {} : { tags }),
-              })
-            } else {
-              watchRun({
-                client: deps.client!,
-                deliverNotice: pendingDeliver,
-                promptId: submitted.promptId,
-                outputDir,
-                intervalMs: deps.pollIntervalMs,
-                registry: deps.runs,
-                progressStream: deps.progressStream?.() === true,
-                onCollected: collected => {
-                  recordArtifacts(collected, {
-                    index: deps.index,
-                    workflowId: loaded.workflowId,
-                    workflowHash: loaded.surface.workflowHash,
-                    ...(tags.length === 0 ? {} : { tags }),
-                    ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
-                  })
-                  onDeliverables(collected.artifacts.map(artifact => ({ path: artifact.path })))
-                },
-                ...(deps.logger === undefined ? {} : { logger: deps.logger }),
-              })
-              pendingDeliver(
-                `这次调用被取消了，但任务仍在 ComfyUI 侧执行（promptId ${submitted.promptId}）。`
-                + '插件已转入后台等图：出图后会自动收进相册，并在对话里通知你。',
-              )
+            attachBackground(pendingDeliver)
+            if (pendingDeliver !== undefined) {
+              try {
+                pendingDeliver(
+                  `这次调用被取消了，但任务仍在 ComfyUI 侧执行（promptId ${submitted.promptId}）。`
+                  + '插件已转入后台等图：出图后会自动收进相册，并在对话里通知你。',
+                )
+              } catch (noticeError) {
+                deps.logger?.warn?.(`[run] 取消通知未送达：${noticeError instanceof Error ? noticeError.message : String(noticeError)}`)
+              }
             }
             return {
               ok: true,
@@ -533,6 +512,17 @@ export function runTool(deps: ToolDeps): ToolSpec {
               message: '这次调用被取消，但任务仍在 ComfyUI 侧执行，已转入后台等图。',
               hint: '出图后会自动收进相册并通知你；也可以随时用 comfyui_run 传 promptId 续查。',
               notes: [...preNotes, ...submitted.notes],
+            }
+          }
+          if (outcome.reason === 'output_timeout') {
+            // 图已经生成，只是同步等待预算内没下载完：保留活跃态并交后台继续下载，
+            // 不能写成 `state: 'unknown'` + "仍未出图"。
+            attachBackground(exec?.deliverNotice)
+            return {
+              ...formatOutcome(outcome, deps),
+              detached: true,
+              message: `图已经生成，等了 ${Math.round(outcome.waitedMs / 1000)} 秒未完成下载，已转入后台继续取回。`,
+              ...((preNotes.length + submitted.notes.length) > 0 ? { notes: [...preNotes, ...submitted.notes] } : {}),
             }
           }
           // wait 超时：不标 failed（任务可能还在 ComfyUI 那边跑），标 unknown。
@@ -615,12 +605,16 @@ function formatOutcome(
   _deps: ToolDeps,
 ): Record<string, unknown> {
   if ('pending' in outcome) {
+    const secs = Math.round(outcome.waitedMs / 1000)
+    const message = outcome.reason === 'output_timeout'
+      ? `图已经生成，等了 ${secs} 秒未完成下载。`
+      : `已提交，等了 ${secs} 秒还在出图。`
     return {
       ok: true,
       pending: true,
       promptId: outcome.promptId,
       waitedMs: outcome.waitedMs,
-      message: `已提交，等了 ${Math.round(outcome.waitedMs / 1000)} 秒还在出图。`,
+      message,
       hint: outcome.hint,
     }
   }

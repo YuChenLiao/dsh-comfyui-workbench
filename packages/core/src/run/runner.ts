@@ -65,6 +65,11 @@ export interface PendingRun {
    */
   aborted?: boolean
   /**
+   * 细分的 pending 原因：`timeout`（还在出图）、`aborted`（调用被取消）、
+   * `output_timeout`（图已经生成，但等待预算内没下载完）。
+   */
+  reason?: 'timeout' | 'aborted' | 'output_timeout'
+  /**
    * 提交阶段就已经知道的备注（含 200 响应里 `node_errors` 翻出来的警告）。
    *
    * "参数被判非法 → 那条链不产出"的典型后果就是一直等到超时，所以 pending
@@ -566,8 +571,14 @@ export async function submitWorkflow(
 }
 
 /** 查一次状态；执行出错时抛 execution_failed。 */
-export async function checkRun(client: ComfyClient, promptId: string): Promise<{ done: boolean; entry?: HistoryEntry }> {
-  const entry = await client.history(promptId)
+export async function checkRun(
+  client: ComfyClient,
+  promptId: string,
+  options?: { signal?: AbortSignal | undefined },
+): Promise<{ done: boolean; entry?: HistoryEntry }> {
+  const entry = options?.signal === undefined
+    ? await client.history(promptId)
+    : await client.history(promptId, { signal: options.signal })
   if (entry === undefined) return { done: false }
   if (entry.status?.status_str === 'error') {
     // 把当时那次运行的宽高带上：OOM 的建议要说"从 1312×1840 降到 704×1024"，
@@ -639,10 +650,20 @@ export async function collectArtifacts(
   promptId: string,
   entry: HistoryEntry,
   context: PendingContext,
-  options: { budgetMs?: number } = {},
+  options: { budgetMs?: number | undefined; signal?: AbortSignal | undefined } = {},
 ): Promise<RunOutcome> {
+  const bounded = options.budgetMs !== undefined || options.signal !== undefined
   const inflight = collecting.get(promptId)
-  if (inflight !== undefined) return inflight
+  if (inflight !== undefined) {
+    return bounded
+      ? waitWithinConstraints(inflight, promptId, options.budgetMs, options.signal)
+      : inflight
+  }
+  // 带预算或取消信号的调用不入共享表：防止 200ms 剩余预算或取消信号污染并发的
+  // 无限期收集（watchRun / sweepRun / resumeRun），把后者一起判成 output_timeout。
+  if (bounded) {
+    return await collectArtifactsOnce(client, promptId, entry, context, options)
+  }
   const task = collectArtifactsOnce(client, promptId, entry, context, options)
   collecting.set(promptId, task)
   try {
@@ -651,6 +672,55 @@ export async function collectArtifacts(
     // 只清自己那一条：并发时后到的调用方进来又会建一条新的
     if (collecting.get(promptId) === task) collecting.delete(promptId)
   }
+}
+
+/** 让带预算/取消约束的调用搭便车等待无界在途收集，超时或取消仅局部退出。 */
+function waitWithinConstraints(
+  inflight: Promise<RunOutcome>,
+  promptId: string,
+  budgetMs: number | undefined,
+  signal: AbortSignal | undefined,
+): Promise<RunOutcome> {
+  if (signal?.aborted === true) return Promise.reject(new RunError('cancelled', '已取消。'))
+  if (budgetMs !== undefined && budgetMs <= 0) {
+    return Promise.reject(outputTimeout(promptId, 0, new Error('本次等待预算内未完成下载')))
+  }
+  return new Promise<RunOutcome>((resolve, reject) => {
+    let settled = false
+    let timer: NodeJS.Timeout | undefined
+    const onAbort = (): void => {
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clearTimeout(timer)
+      reject(new RunError('cancelled', '已取消。'))
+    }
+    if (signal !== undefined) signal.addEventListener('abort', onAbort, { once: true })
+    if (budgetMs !== undefined) {
+      timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+        reject(outputTimeout(promptId, budgetMs, new Error('本次等待预算内未完成下载')))
+      }, budgetMs)
+      timer.unref?.()
+    }
+    inflight.then(
+      outcome => {
+        if (settled) return
+        settled = true
+        if (timer !== undefined) clearTimeout(timer)
+        if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+        resolve(outcome)
+      },
+      error => {
+        if (settled) return
+        settled = true
+        if (timer !== undefined) clearTimeout(timer)
+        if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
 }
 
 /**
@@ -663,7 +733,7 @@ async function collectArtifactsOnce(
   promptId: string,
   entry: HistoryEntry,
   context: PendingContext,
-  options: { budgetMs?: number } = {},
+  options: { budgetMs?: number | undefined; signal?: AbortSignal | undefined } = {},
 ): Promise<RunOutcome> {
   const all = fileRefsOf(entry.outputs, context.workflow)
   const { refs, dropped: droppedIntermediate, skippedPreview } = pickArtifacts(all)
@@ -700,10 +770,14 @@ async function collectArtifactsOnce(
    * 一次慢下载会越过 `deadline` 继续跑，用户看到的就是"等了 10 分钟还在拉图"。
    */
   const budgetDeadline = options.budgetMs === undefined ? undefined : Date.now() + Math.max(0, options.budgetMs)
-  /** 预算耗尽导致的未下载（与"取不回"分开统计，错误文案不一样）。 */
+  /** 预算耗尽导致的未下载（与"无预算但 viewTimeoutMs 超时"分开统计）。 */
   let budgetExhausted = false
+  /** 真实捕获到的 `output_timeout` 异常：保留原始超时时长，不改写成 `0 秒`。 */
+  let lastTimeoutError: unknown
+  const isCancelled = (): boolean => options.signal?.aborted === true
 
   for (const ref of refs) {
+    if (isCancelled()) throw new RunError('cancelled', '已取消。')
     // 同一个 promptId 已经收过就直接复用，别落第二份 —— 详见 `collectedBefore`。
     const reused = collectedBefore(context.outputDir, ref.filename, promptId)
     if (reused !== undefined) {
@@ -718,14 +792,21 @@ async function collectArtifactsOnce(
     }
     let bytes: Buffer
     try {
+      const viewOpts: { timeoutMs?: number; signal?: AbortSignal } = {}
+      if (remaining !== undefined) viewOpts.timeoutMs = remaining
+      if (options.signal !== undefined) viewOpts.signal = options.signal
       bytes = await client.view(
         { filename: ref.filename, subfolder: ref.subfolder, type: ref.type },
-        remaining === undefined ? {} : { timeoutMs: remaining },
+        Object.keys(viewOpts).length === 0 ? {} : viewOpts,
       )
     } catch (error) {
+      if (isCancelled() || codeOf(error) === 'cancelled') throw error
       // 单个文件取不到不该拖垮整次运行：ComfyUI 的 temp 会过期，输出目录也可能被清理。
       // 只要还有别的产物能取到，就照常交付，把失败的那些写进说明。
-      if (codeOf(error) === 'output_timeout') budgetExhausted = true
+      if (codeOf(error) === 'output_timeout') {
+        lastTimeoutError = error
+        if (budgetDeadline !== undefined) budgetExhausted = true
+      }
       unreadable.push(`${ref.filename}（${error instanceof Error ? error.message : String(error)}）`)
       continue
     }
@@ -745,14 +826,17 @@ async function collectArtifactsOnce(
   }
 
   if (artifacts.length === 0) {
-    // 预算是被我们自己掐断的：图已经生成，错误要说成"没时间下"而不是"取不回"。
+    // 预算是被我们自己掐断的（或无预算时单次 view 撞到 viewTimeoutMs）：
+    // 图已经生成，错误要说成"没时间下 / 下载超时"而不是"取不回"。
     if (budgetExhausted) {
+      if (lastTimeoutError !== undefined) throw lastTimeoutError
       throw outputTimeout(
         refs[0]?.filename ?? '',
         options.budgetMs ?? 0,
         new Error(`本次等待预算内未完成下载：${unreadable.join('；')}`),
       )
     }
+    if (lastTimeoutError !== undefined) throw lastTimeoutError
     throw outputUnreadable(
       refs[0]?.filename ?? '',
       new Error(
@@ -860,6 +944,7 @@ export async function waitForRun(
     ok: true,
     pending: true,
     aborted: true,
+    reason: 'aborted',
     promptId,
     waitedMs: Date.now() - startedAt,
     hint: '这次调用已被取消，ComfyUI 侧的任务不会中断。插件已转入后台等图：'
@@ -887,9 +972,10 @@ export async function waitForRun(
     if (cancelled()) return abortedPending()
     let state
     try {
-      state = await checkRun(client, promptId)
+      state = await checkRun(client, promptId, options.signal === undefined ? undefined : { signal: options.signal })
       transientFailures = 0
     } catch (error) {
+      if (cancelled()) return abortedPending()
       if (isFatalRunError(error)) throw error
       transientFailures += 1
       if (transientFailures >= TRANSIENT_LIMIT) throw error
@@ -898,6 +984,7 @@ export async function waitForRun(
         return {
           ok: true,
           pending: true,
+          reason: 'timeout',
           promptId,
           waitedMs: Date.now() - startedAt,
           hint: `连续 ${transientFailures} 次查询失败（${error instanceof Error ? error.message : String(error)}）。任务可能还在跑，用 comfyui_run 传这个 promptId 续查。`,
@@ -916,6 +1003,7 @@ export async function waitForRun(
         return {
           ok: true,
           pending: true,
+          reason: 'output_timeout',
           promptId,
           waitedMs: Date.now() - startedAt,
           hint: '图已经生成，但这次调用的等待预算用完了，产物还没下载。用同一个工具传 promptId 续查即可取回。',
@@ -930,13 +1018,18 @@ export async function waitForRun(
         submittedAt: startedAt,
       }
       try {
-        return await collectArtifacts(client, promptId, state.entry, context, { budgetMs: remaining })
+        return await collectArtifacts(client, promptId, state.entry, context, {
+          budgetMs: remaining,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        })
       } catch (error) {
+        if (cancelled()) return abortedPending()
         // 下载预算耗尽不是"任务失败"，只是这次没取回来：同样转成 pending。
         if (codeOf(error) === 'output_timeout') {
           return {
             ok: true,
             pending: true,
+            reason: 'output_timeout',
             promptId,
             waitedMs: Date.now() - startedAt,
             hint: '图已经生成，但等待预算内没下载完。用同一个工具传 promptId 续查即可取回；'
@@ -957,6 +1050,7 @@ export async function waitForRun(
       return {
         ok: true,
         pending: true,
+        reason: 'timeout',
         promptId,
         waitedMs: Date.now() - startedAt,
         hint: '还在出图。用同一个工具传 promptId 续查；这次调用结束后 ComfyUI 侧不会中断。',

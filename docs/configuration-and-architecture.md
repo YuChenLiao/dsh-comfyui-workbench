@@ -29,6 +29,7 @@
 | `strictVars` | `true` | 未绑定变量是否报错 |
 | `runMode` | `'conversation'` | 面板生成去向：`conversation`（进对话）或 `direct`（UI 直连） |
 | `timeoutMs` / `pollIntervalMs` | `300000` / `1000` | 单次 HTTP 请求超时与 `/history` 轮询间隔 |
+| `viewTimeoutMs` | `120000` | 单次取产物的下载上限（`10s~600s`；同步等待时还会被剩余预算收窄，超时归为 `output_timeout`） |
 | `runWait` / `runWaitMaxMs` | `'async'` / `1800000` | 出图默认异步/同步（可在工作流面板实时切换）与同步上限 |
 | `progressStream` | `true` | 是否启用 `/ws` 实时采样百分比与内存潜空间预览（可用 `COMFYUI_PROGRESS_WS=0` 关闭） |
 | `indexMode` / `betterSidebarTab` | `'auto'` / `'auto'` | 索引模式与 `better-sidebar` 页签接入策略 |

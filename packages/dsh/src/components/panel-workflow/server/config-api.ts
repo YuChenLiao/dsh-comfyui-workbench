@@ -61,6 +61,7 @@ export function createConfigHandler(deps: {
       runMode: deps.settings.runMode,
       returnImages: deps.settings.returnImages,
       timeoutMs: deps.settings.timeoutMs,
+      viewTimeoutMs: deps.settings.viewTimeoutMs,
       // 面板开关：`progressStreamSource` 让界面说清"这是面板改的还是配置来的"
       toggles: togglesView(),
       ...(deps.workspaceProbe === undefined ? {} : { workspaceProbe: deps.workspaceProbe }),

@@ -244,8 +244,14 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
       const waitBudgetMs = Math.min(waitMs * count, 30 * 60_000)
       const submitted: Array<{ promptId: string; seed?: number; artifacts?: string[]; pending?: boolean }> = []
       const failures: Array<{ index: number; error: string; code?: string }> = []
+      let aborted = false
+      let detachedCount = 0
 
       for (let index = 0; index < count; index += 1) {
+        if (exec?.signal?.aborted === true) {
+          aborted = true
+          break
+        }
         // 记这一条当前的 promptId：catch 里要靠它写终态。
         // 不能从 error 上取 —— RunError 只有 code/message，promptId 只被拼进 message 字符串。
         let activePromptId: string | undefined
@@ -294,7 +300,10 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
               signal: exec?.signal,
             })
             if ('pending' in outcome) {
-              deps.runs.update(result.promptId, { state: 'unknown', queuePosition: undefined })
+              const isDetached = outcome.aborted === true || outcome.reason === 'output_timeout'
+              if (!isDetached) {
+                deps.runs.update(result.promptId, { state: 'unknown', queuePosition: undefined })
+              }
               submitted.push({
                 promptId: result.promptId,
                 pending: true,
@@ -326,6 +335,11 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
                   onCollected,
                   ...(deps.logger === undefined ? {} : { logger: deps.logger }),
                 })
+              }
+              if (outcome.aborted === true) {
+                aborted = true
+                detachedCount += 1
+                break
               }
             } else {
               deps.runs.update(result.promptId, {
@@ -398,7 +412,26 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
         }
       }
 
+      if (aborted && canNotify && detachedCount > 0) {
+        try {
+          deliverNotice(
+            `这次重跑调用被取消了，已提交的任务仍在 ComfyUI 侧执行（promptId ${submitted[submitted.length - 1]?.promptId ?? ''}）。`
+            + '出图后会自动收进相册并通知你。',
+          )
+        } catch (error) {
+          deps.logger?.warn?.(`[rerun] 取消通知未送达：${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+
       if (submitted.length === 0) {
+        if (aborted && failures.length === 0) {
+          return {
+            ok: false,
+            code: 'cancelled',
+            error: '调用已取消。',
+            failures,
+          }
+        }
         // 全部失败时保留原始错误码（execution_failed 之类），不要一律盖成 rerun_failed
         const primary = failures.find(item => item.code !== undefined)?.code
         return {

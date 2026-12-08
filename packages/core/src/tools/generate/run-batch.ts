@@ -213,10 +213,16 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
       // 分组键用**声明**（`{id}` / `{path}`）而不是真实 workflowId —— 后者要预读一遍
       // 文件才能拿到，而同一份声明必然指向同一个工作流，够用了。
       const sequence = planOrder(raw, args.workflow)
+      let aborted = false
+      let detachedCount = 0
 
       // 串行提交：ComfyUI 的队列本身是串行执行的，并发 POST 只是把请求压进队列，
       // 但会让"哪一条对应哪个 promptId"更难对账（尤其有失败时）。
       for (const index of sequence) {
+        if (exec?.signal?.aborted === true) {
+          aborted = true
+          break
+        }
         // 记这一条当前的 promptId：catch 里要靠它收敛终态。
         // 不能从 error 上取 —— RunError 只有 code/message。
         let activePromptId: string | undefined
@@ -310,6 +316,7 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
             })
 
             if ('pending' in outcome) {
+              const isDetached = outcome.aborted === true || outcome.reason === 'output_timeout'
               items.push({
                 index,
                 ok: true,
@@ -321,11 +328,19 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
                   : { notes: [...submitted.notes, ...batchNotes] }),
                 ...(canNotify ? {} : { hint: '这条还没出图，且没有会话通道推送结果 —— 稍后用 comfyui_run 传 promptId 查。' }),
               })
-              // 超时不标 failed（可能还在跑），标 unknown —— 否则永远停在 running。
-              deps.runs.update(submitted.promptId, { state: 'unknown', queuePosition: undefined })
+              // 取消或下载超时转后台时**不能**标终态 unknown —— 否则卡片立刻停表、后续收图刷不出来。
+              if (!isDetached) {
+                // 超时不标 failed（可能还在跑），标 unknown —— 否则永远停在 running。
+                deps.runs.update(submitted.promptId, { state: 'unknown', queuePosition: undefined })
+              }
               // 没有会话通道时也要继续盯：unknown 只是"我们不再等"，任务可能还在跑
               if (canNotify) watchOne(deps, deliverNotice, submitted.promptId, outputDir, identity, collector, index)
               else sweepOne(deps, submitted.promptId, outputDir, identity)
+              if (outcome.aborted === true) {
+                aborted = true
+                detachedCount += 1
+                break
+              }
             } else {
               // 与单次运行一样登记资产索引：索引是派生，失败不该让本次算失败。
               // 批量没有 tags 参数，这里不传 —— 与"传空数组"等价，索引里统一是 []。
@@ -396,6 +411,23 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
         }
       }
 
+      if (aborted) {
+        if (collector !== undefined) {
+          if (items.length === 0) collector.dispose()
+          else if (items.length < raw.length) collector.shrinkTotal(items.length)
+        }
+        if (canNotify && detachedCount > 0) {
+          try {
+            deliverNotice(
+              `这次批量调用被取消了，已提交的任务仍在 ComfyUI 侧执行（已转入后台 ${detachedCount} 条）。`
+              + '出图后会自动收进相册，并在完成后汇总通知你。',
+            )
+          } catch (error) {
+            deps.logger?.warn?.(`[run_batch] 取消通知未送达：${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+      }
+
       // 提交顺序被分组重排过，但 results 必须按调用方给的原始下标返回 ——
       // 否则调用方对不上"第 3 条失败了"到底指哪一条。
       items.sort((a, b) => a.index - b.index)
@@ -405,6 +437,7 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
         ok: okCount > 0,
         submitted: okCount,
         failed: items.length - okCount,
+        ...(aborted ? { aborted: true } : {}),
         promptIds: submittedIds,
         results: items,
         ...(canNotify ? {} : { hint: '没有可用的会话通道，出图结果不会主动推回对话 —— 用 comfyui_run 带 promptId 回来查。' }),
