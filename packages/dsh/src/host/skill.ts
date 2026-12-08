@@ -23,9 +23,9 @@ export const WORKBENCH_SKILL_NAME = 'comfyui-workbench'
  * 要覆盖三类触发场景：驱动出图、用素材拼提示词、排查产物/复现问题。
  */
 export const WORKBENCH_SKILL_DESCRIPTION =
-  '这套 ComfyUI 工作台的使用说明：模板 / 变量 / 产物 / 素材四层怎么分工、跑图的标准路径（含预设 preset、参数网格 grid、实时进度与潜空间预览、本机模型盘点与 LoRA 触发词、环境自检 Doctor 与开箱模板）、'
+  '这套 ComfyUI 工作台的使用说明：模板（含 .schema.json） / 变量 / 产物 / 素材四层怎么分工、跑图的标准路径（含 IO 反推 v2、预设 preset、参数网格 grid、实时进度与潜空间预览、取消转后台与 output_timeout 续查、本机模型盘点与 LoRA 触发词、环境自检 Doctor 与开箱模板）、'
   + '以及三种常见误用（为改参数去改写工作流 JSON、把 UI 格式传给 workflow.path、改产物 sidecar）。'
-  + '要驱动 ComfyUI 出图、通过 comfyui_material 检索外观图鉴/个人素材库/组合卡、用角色设定板/姿势/衣装素材或涂蒙版做局部重绘、盘点本机模型、或排查环境/音视频/图片产物与复现问题时加载。'
+  + '要驱动 ComfyUI 出图、固化工作流 .schema.json、通过 comfyui_material 检索外观图鉴/组合卡或向个人素材库写入/导入素材包、用角色设定板/姿势/衣装素材或涂蒙版做局部重绘、盘点本机模型、或排查环境/宿主契约/音视频/图片产物与复现问题时加载。'
 
 /** 宿主 skill 注册面的最小形状（只用到 register）。 */
 interface SkillRegistryLike {

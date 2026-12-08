@@ -6,18 +6,21 @@
 
 A ComfyUI workbench for [DSH](https://github.com/deepseek-ai): **hand your local ComfyUI workflows to the model**, with native in-conversation progress, latent previews, and artifact delivery. The user-facing UI converges into five top-level tabs — **Assets, Workflows, Materials (unifying My Materials, Female Appearance Atlas, Costumes, Poses, and Characters), Tags, and ComfyUI Terminal** — with no parallel generation UI; open ComfyUI directly whenever you want to tweak nodes by hand.
 
-> This plugin is the successor to [`dsh-comfyui-album`](https://github.com/YuChenLiao/dsh-comfyui-album). Uninstall the legacy album plugin to avoid duplicate entries; migration notes are in [docs/configuration-and-architecture.md](docs/configuration-and-architecture.md).
+Starting in `v0.10`, the repository uses a **lightweight Monorepo architecture**: the root publishing shell remains **zero-runtime-dependency** and 100% backwards-compatible, decoupling the pure-Node core `@cwb/core` (`packages/core`) from the DSH host shell `@cwb/dsh` (`packages/dsh`) behind the `WorkbenchDriver` dual-mode boundary and explicit `HostContractError` anti-corruption guards.
+
+> This plugin is the successor to [`dsh-comfyui-album`](https://github.com/YuChenLiao/dsh-comfyui-album). Uninstall the legacy album plugin to avoid duplicate entries; migration notes are in [docs/configuration.md](docs/configuration.md#五配套插件与迁移指南).
 
 ---
 
-## 3-Minute High-Frequency Quickstart (`run / batch / rerun / workflow / assets`)
+## 3-Minute High-Frequency Quickstart (`run / batch / rerun / workflow / materials / assets`)
 
 | Scenario | Primary calls / entry points | Key rules & boundaries |
 | --- | --- | --- |
-| **Pick workflow / Audit / Inventory** (`workflow`) | `comfyui_workflow` · `workflowId` · `audit: true` · `models: true \| 'lora'` · `refresh: true` | `audit` & `Doctor` check both `CheckpointLoaderSimple` and `UNETLoader` / `DiffusionModelLoader` (Flux / Anima / MOSS / Qwen), and ignore `{{...}}` template placeholders. `/object_info` uses a 30 s short TTL + auto-refresh on missing model/LoRA errors — new LoRAs work without editing schemas or restarting |
-| **Single generation** (`run`) | `comfyui_run { workflow: { id }, preset?, vars?, outputPath?, tags?, wait? }` | Prefer template `id` + `vars`. Auto-starts ComfyUI lazily (and automatically picks a free loopback port if a non-ComfyUI process occupies the configured port). Relative `outputPath` is strictly resolved against the active session project root (`sessionDir`) and rejected when absent |
-| **Batch / Grid sweep** (`batch`) | `comfyui_run_batch { workflow: { id }, grid: { cfg: [5, 7], ... } }` or `runs: [...]` | Groups consecutive runs by workflow to avoid reloading base models; up to 20 items per batch with per-item fault isolation and a single summary notification |
-| **Rerun / Variants** (`rerun`) | `comfyui_rerun { from: "<image or sidecar>", vars?, seed?, count? }` | Reads `workflowId` / `vars` / `seed` from the adjacent `<file>.json` sidecar (matching `seed` or `noise_seed`). Path / custom output nodes with `/history` outputs are fetched via `/view` with sidecars completed, or explicitly warned when `/view` cannot retrieve them |
+| **Pick workflow / Audit / Schema** (`workflow`) | `comfyui_workflow` · `workflowId` · `audit: true` · `models: true \| 'lora'` · `comfyui_workflow_edit { schema, expectHash }` | IO Inference v2 prunes dead unreachable nodes, traces `CFGGuider`/`FluxGuidance`/video graphs and 1:N `bind` arrays, and enriches `enum`/`min`/`max`/`step`/`hint` via `/object_info` (30 s TTL + hot-refresh on missing model/LoRA errors). `audit` & `Doctor` check both `CheckpointLoaderSimple` and `UNETLoader`/`DiffusionModelLoader` while skipping `{{...}}` placeholders; supports hash-guarded `.schema.json` persistence |
+| **Single generation** (`run`) | `comfyui_run { workflow: { id }, preset?, vars?, outputPath?, tags?, wait? }` | Prefer template `id` + `vars`. Auto-starts ComfyUI lazily (picks a free loopback port if occupied by a non-ComfyUI process). Relative `outputPath` requires `sessionDir` and rejects when absent. Always emits JSON for `ToolRunCard` live `/ws` progress & latent previews; host `AbortSignal` or sync `output_timeout` detaches into background collection and delivers notice on completion |
+| **Batch / Grid sweep** (`batch`) | `comfyui_run_batch { workflow: { id }, grid: { cfg: [5, 7], ... } }` or `runs: [...]` | Groups consecutive runs by workflow to avoid reloading base models; up to 20 items with fault isolation; abort stops remaining submissions immediately and shrinks batch summary target |
+| **Rerun / Variants** (`rerun`) | `comfyui_rerun { from: "<image or sidecar>", vars?, seed?, count? }` | Reads `workflowId` / `vars` / `seed` from the adjacent `<file>.json` sidecar (matching `seed` or `noise_seed`). Path / custom output nodes with `/history` outputs are fetched via `/view` with sidecars completed; abort halts further submissions |
+| **Search & write materials** (`materials`) | `comfyui_material` · `pack` · `query` · `ref` · `action: 'schema' \| 'create' \| 'update' \| 'upsert_collection' \| 'import_bundle'` | Cross-pack search, 246 Atlas collections, and controlled writes/ZIP imports to Personal Library (enforces ID/slot allowlists, 16 MB + magic bytes, authorized roots, and untrusted-text notices); supports `customMaterialPackDirs` |
 | **Assets & Multi-Root Governance** (`assets`) | Assets panel · `GET /items` · `excludeRoots` / `autoRoots` | Supports images, videos, audio, trash recovery with thumbnails, A/B compare, and mask brush. Configure `excludeRoots` (e.g. DSH profile `cwd`, `**/QQ/**`), `autoRoots` toggles, canonical path folding, and optional `?contentDedupe=1` SHA-256 deduplication |
 
 ---
@@ -32,7 +35,7 @@ dsh plugin --profile desktop add github:YuChenLiao/dsh-comfyui-workbench
 dsh plugin --profile desktop add link:D:/dsh/dsh-comfyui-workbench
 ```
 
-Restart DSH afterwards. `cordis.patch.yml` mounts 13 individually toggleable entries (`core` + 12 components). Key settings (full 25+ field reference in [docs/configuration-and-architecture.md](docs/configuration-and-architecture.md)):
+Restart DSH afterwards. `cordis.patch.yml` mounts 13 individually toggleable entries (`core` + 12 components) and surfaces host breaking changes via `HostContractError` (`GET /doctor` & top workbench banner). Key settings (full 38-field reference in [docs/configuration.md](docs/configuration.md)):
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -40,25 +43,32 @@ Restart DSH afterwards. `cordis.patch.yml` mounts 13 individually toggleable ent
 | `outputDir` | `null` | Falls back to `<session workspace>/comfyui-output`; relative `outputPath` requires `sessionDir` |
 | `excludeRoots` / `autoRoots` | `[]` / all `true` | Exclude `cwd`, `QQ`, etc.; toggle `cwd` / `workspaces` / `comfyOutput` auto-roots |
 | `autoStart` / `idleShutdownMs` | `true` / `0` | Lazy auto-start; `0` disables idle reclaim; external instances are never stopped |
+| `viewTimeoutMs` | `120000` | Per-artifact `/view` download timeout (`10s–600s`; classified as `output_timeout`) |
 | `progressStream` / `runWait` | `true` / `'async'` | `/ws` step progress + in-memory latent previews and default async execution (live-toggleable in Workflow Admin) |
-| `disabledComponents` | `[]` | Disable individual `panel.*` / `tool.*` units (`tool.sync-wait` can only be disabled here) |
+| `mode` | `'local'` | Driver mode (`local` default; `remote` reserved for standalone `comfyui-workbench-server`) |
+| `disabledComponents` | `[]` | Disable individual `panel.*` / `tool.*` units (14 component IDs; `tool.sync-wait` can only be disabled here) |
 
 ---
 
 ## Five Panels & Fourteen Model Tools
 
-- **5 Top-Level Panels**: **Assets** · **Workflows** (with 5-point `Doctor` & one-click bootstrap templates) · **Materials** (Personal Library + Female Appearance Atlas 7,539 entries / 246 collections + Costumes 1,407 + 1,320 + Poses 288 + Characters 20) · **Tags** (Danbooru 99,372 tags) · **ComfyUI Terminal**
+- **5 Top-Level Panels**: **Assets** · **Workflows** (with `Doctor`, host contract banner & one-click bootstrap templates) · **Materials** (Personal Library + Female Appearance Atlas 7,539 entries / 246 collections + Costumes 1,407 + 1,320 + Poses 288 + Characters 20) · **Tags** (Danbooru 99,372 tags) · **ComfyUI Terminal**
 - **14 Model Tools**:
   - Generation & workflow: `comfyui_workflow`, `comfyui_run`, `comfyui_run_batch`, `comfyui_rerun`, `comfyui_runs`, `comfyui_node_search`, `comfyui_compose`, `comfyui_workflow_edit`
   - Materials & tags: `comfyui_material`, `comfyui_character`, `comfyui_costume`, `comfyui_pose`, `danbooru_lookup`, `danbooru_sync`
+  - `@cwb/core` also exposes host-agnostic `createCoreTools(driver, options)` for standalone Node / MCP and future harness adapters.
 
 ---
 
 ## Topic Guides
 
-- **Panels, Materials Hub & Artifacts**: [docs/panels-and-materials.md](docs/panels-and-materials.md) (Chinese topic reference covering Assets, NSFW filter, Workflows, Materials Hub, Danbooru, Terminal, and port fallback)
-- **Configuration, Architecture & Development**: [docs/configuration-and-architecture.md](docs/configuration-and-architecture.md) (full config table, 13 entries, Mermaid architecture & data-flow diagrams, layout, dev/test commands)
-- **Roadmap & Design**: [docs/roadmap-v0.9-v1.x.md](docs/roadmap-v0.9-v1.x.md) · [docs/design.md](docs/design.md) · [CHANGELOG.md](CHANGELOG.md)
+- **[docs/README.md](docs/README.md)**: Documentation index & reading paths (Chinese)
+- **[docs/panels-and-materials.md](docs/panels-and-materials.md)**: Five panels, `cwb-material-pack/v1` open contract & write guardrails, Danbooru, terminal & artifacts (Chinese)
+- **[docs/configuration.md](docs/configuration.md)**: Full 38-field configuration reference, env vars, 13 entries, 14 components & migration (Chinese)
+- **[docs/architecture.md](docs/architecture.md)**: `v0.10` lightweight Monorepo topology, 12-domain DAG, `HostContractError`, `WorkbenchDriver` & standalone `@cwb/core` (Chinese)
+- **[docs/execution-and-workflows.md](docs/execution-and-workflows.md)**: IO Inference v2, live progress, `AbortSignal` handoff & `output_timeout` state machine (Chinese)
+- **[docs/development.md](docs/development.md)**: Directory layout, scripts, ESLint/arch/route gate matrix & engineering rules (Chinese)
+- **[docs/roadmap-v0.9-v1.x.md](docs/roadmap-v0.9-v1.x.md)** · **[CHANGELOG.md](CHANGELOG.md)** · **[Archive](docs/archive/)**
 
 ---
 

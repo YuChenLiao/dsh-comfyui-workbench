@@ -1,3 +1,6 @@
+> [!NOTE]
+> **历史归档文档（v0.1–v0.2 原始设计评审稿）**：本文记录项目早期从 `dsh-comfyui-album` 搬迁演进的设计动机与取舍，不再代表当前代码结构与实现状态。现行 v0.10 轻量化 Monorepo 架构与核心引擎说明请阅读 [../architecture.md](../architecture.md) 与 [../execution-and-workflows.md](../execution-and-workflows.md)。
+
 # dsh-comfyui-workbench 设计方案 v2（评审稿）
 
 **v2 变更**：资产管理不再另起炉灶，直接吸收 `dsh-comfyui-album` 的全部能力（源码整体搬迁），再叠加工作流执行与资产谱系。原 v1 的"与相册划清边界"整章作废。

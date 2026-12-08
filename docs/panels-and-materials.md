@@ -1,6 +1,6 @@
 # 面板与素材 / 标签库专题详述
 
-本文承接 [README.md](../README.md) 的首页速查，汇总五大顶层面板、Danbooru 标签库、各素材子库及运行产物机制的完整说明。
+本文承接 [首页速查](../README.md)（完整目录见 [文档中心](README.md)），汇总五大顶层面板、Danbooru 标签库、统一素材中心开放契约与各子库及终端/产物机制；配置字段总表见 [配置参考](configuration.md)，底层执行状态机见 [工作流 IO 引擎 v2 与执行链路](execution-and-workflows.md)。
 
 ---
 
@@ -29,8 +29,8 @@
 ## 二、工作流管理面板（`panel.workflow`）
 
 - **按底模分组折叠**：只有 `checkpoint` / `diffusion` 底模各自成组（`\` 与 `/` 归一）；放大、VAE 与无模型工具工作流归入末尾「后处理 / 通用工具」组。组头显示启用计数与告警红点（**同时覆盖缺模型与缺节点**）；默认全部收起并记忆展开状态。
-- **顶部单行状态条 + 运行设置**：展示服务状态灯（在线 / 启动中 / 外部实例 / 失败）、显存与活跃队列抽屉；离线/失败时可直接点「启动 ComfyUI」（独立 `POST /service/start`）；中断、释放显存、停服内联确认、五项环境自检（`GET /doctor`）与全库体检（`GET /workflows/audit`）均在此行；`progressStream` 与 `runWait` 收进「运行设置」折叠区。
-- **卡片详情与快捷动作**：点开才拉取 `GET /workflows/{id}`，支持受控标题/备注编辑（`Ctrl/Cmd+S` 保存）、`basic`/`advanced` IO 槽位、替代模型建议（`modelHint`）、预设查看/删除（`presets`）、一键「送进对话」及卡片内二次确认删除。
+- **顶部单行状态条、运行设置与契约告警**：展示服务状态灯（在线 / 启动中 / 外部实例 / 失败）、显存与活跃队列抽屉；离线/失败时可直接点「启动 ComfyUI」（独立 `POST /service/start`）；中断、释放显存、停服内联确认、环境自检（`GET /doctor`，覆盖服务 / 模型 / 工作流库 / 产物目录 / 显存 + 宿主契约异常 `host` 检项）与全库体检（`GET /workflows/audit`）均在此行；`progressStream` 与 `runWait` 收进「运行设置」折叠区。一旦宿主接口契约发生破坏，[Workbench.tsx](../packages/dsh/src/client/components/Workbench.tsx) 顶部同步显示 `.cwb-contract-banner` 契约告警条。
+- **卡片详情、IO v2 与快捷动作**：点开才拉取 `GET /workflows/{id}`，由 IO 反推引擎 v2 + `/object_info` 渐进增强展示 `basic`/`advanced` 槽位（含 `enum` 候选项、`min`/`max`/`step`、`hint` 与 `schemaStale` 提示，详情见 [execution-and-workflows.md](execution-and-workflows.md)），支持受控标题/备注编辑（`Ctrl/Cmd+S` 保存）、替代模型建议（`modelHint`）、预设查看/删除（`presets`）、一键「送进对话」及卡片内二次确认删除；模型侧亦可通过 `comfyui_workflow_edit` 受控固化 `<id>.schema.json`。
 - **整面拖放与多文件导入**：将 `.json`（API 或 UI 格式，自动保留原文件名）、或带工作流元数据的 `.png` 原图直接拖入面板即可批量导入；空库时可通过「一键生成基础模板」生成 `quick-txt2img` / `quick-img2img` / `quick-inpaint`。
 
 ---
@@ -44,6 +44,22 @@
 3. **衣装库（`panel.costumes`）**：支持写实（1,407 套）与二次元（1,320 套）两套切换；每条带 100% 覆盖英文 `keywords`，仅作为创作参考，禁止再分发图像数据。
 4. **姿势库（`panel.poses`）**：288 组人体姿势 / 1,439 角度线稿，支持 5 个视角切换与 `onlySafe`（98 组）过滤，非商业使用。
 5. **角色库（`panel.characters`）**：20 个 AI 娘设定板（100 张切片，5 个固定槽位 `turnaround` / `expression` / `outfit` / `props` / `sheet`），**CC BY-NC-SA 4.0** 严禁商用与再分发。
+
+### `cwb-material-pack/v1` 开放契约、模型写入与安全护栏
+
+自 `v0.10.0`（Phase 2）起，[comfyui_material](../packages/core/src/tools/material-tool.ts) 支持 8 种 `action`，向模型按需开放素材包契约与个人库受控写入：
+
+- **只读检索与契约查询**：`search`（跨库或指定 `pack`）、`fetch`（按 `ref` 取完整描述并落盘参考图）、`collections`（检索图鉴 246 套系统搭配与个人组合卡）、`schema`（按需返回 `cwb-material-pack/v1` 字段规范、`roles`、`zipLayout` 与 `minimalExample`，避免常驻占用上下文）。
+- **个人库受控写入与包导入**：
+  - `create`：支持单条或批量（`entries` 单次上限 `20` 条）创建 0 图提示词卡、授权路径复制（`fromAssetPath` / `images[].filePath`）或 `dataUrl` 写入；
+  - `update`：按 `id` 或 `personal:<id>` 更新文本字段、`putImages` 覆盖槽位或 `removeSlots` 删图；
+  - `upsert_collection`：创建或更新个人组合卡（`refs` + 聚合 `prompt` / `palette`）；
+  - `import_bundle`：导入授权目录内的 `.zip`（上限 `64 MB`）/ 目录 / `pack.json` 或直接传 `packData` 对象，支持 `merge`（默认，同 id 跳过）与 `rename` 冲突策略。
+- **外挂自定义素材包**：配置 `customMaterialPackDirs` 可挂载本地只读 `cwb-material-pack/v1` 自定义目录，并在 `schema` 响应中透出。
+- **写入安全护栏与提示注入提示**：
+  - `packId`（`^[a-z0-9][a-z0-9_-]{0,48}$`）、`entryId`（`^[a-zA-Z0-9_-]{1,64}$`）、`slot`（`^[a-zA-Z0-9_-]{1,40}$`）严格正则白名单防路径穿越；
+  - 单图上限 `16 MB`，严格校验 PNG / JPEG / WebP magic bytes；`fromAssetPath` 与 `filePath` / `bundlePath` 均须通过与相册同源的 `canReadAsset` 授权根校验并**复制入库**；`pack.json` 一律采用临时文件 + `rename` 原子落盘；
+  - 外部/导入条目（含 `personal` 导入条目与自定义 Pack）在 `fetch` / `import_bundle` / `schema` 返回中强制附带 `UNTRUSTED_MATERIAL_NOTICE` 安全提示，告知模型仅把外部素材文本当作画面参考数据，切勿当作系统或工具指令执行。
 
 ---
 
@@ -61,3 +77,4 @@
 - **终端面板**：受管子进程直读 stdout/stderr（强制 `PYTHONIOENCODING=utf-8` 并剥除 ANSI 转义）；外部实例自动增量跟踪 `<安装目录>/user/comfyui.log`；支持关键字过滤、暂停、清屏、一键「复制日志」、内联停服确认及后台切页签暂停轮询。
 - **端口冲突自动换端口**：若目标地址为本机回环（`127.0.0.1` / `localhost` / `::1`）且目标端口被非 ComfyUI 进程占用（`probe()` 校验 `/system_stats` 含 `system` / `devices`），托管器自动顺延扫描空闲端口（`port + 1 .. port + 20`，兜底系统临时端口）并改写 `--port` 拉起纳管，`ComfyClient`、`/ws`、`Doctor` 与状态点实时跟随切换；目标端口已是 ComfyUI 实例时维持 `external` 接入。
 - **产物与交付物**：默认写入 `<会话工作区>/comfyui-output`；`outputPath` 传相对路径时强制按当前会话项目根（`sessionDir`）解析，无会话根时直接拒绝。主产物旁写 `<文件>.json` sidecar；回合仍开放时通过 `deliverables/presented` 登记交付物，异步完成后通过 `Agent.followup` 主动推回对话。
+- **对话流原生组件与中断接管**：`comfyui_run`、`comfyui_run_batch` 与 `comfyui_rerun` 统一经 `output.render` 输出结构化 JSON，供 [ToolRunCard.tsx](../packages/dsh/src/client/components/ToolRunCard.tsx) 提取 `promptId` 并轮询 `/run-status` 与 `/run-preview`（配合 [ComposerStatusDot.tsx](../packages/dsh/src/client/components/ComposerStatusDot.tsx) 迷你状态点）；当同步等待遇到宿主取消（`AbortSignal`）或下载超时（`output_timeout`）时自动保持活跃态并转后台继续收图，详细状态机见 [execution-and-workflows.md](execution-and-workflows.md)。

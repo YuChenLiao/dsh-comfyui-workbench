@@ -1,3 +1,6 @@
+> [!NOTE]
+> **历史归档 RFC（v0.6 → v0.7 工具瘦身方案）**：本文记录当年从 16 个工具收敛到 12 个工具的合并判据（以及为何不合并 `run`/`run_batch`/`rerun`/`compose` 的设计理由）。后续新增 `comfyui_character` 与 `comfyui_material` 后，当前共 14 个模型工具；现行架构与工具总览见 [../../README.md](../../README.md) 与 [../architecture.md](../architecture.md)。
+
 # 工具瘦身方案（16 → 12）
 
 > 结论先行：**该合的是「同一对象的读操作」，不合的是「失败后下一步不同」的。**
