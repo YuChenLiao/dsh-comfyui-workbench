@@ -71,6 +71,13 @@ export interface Settings {
   idleShutdownMs: number
   /** 单次 HTTP 请求超时（同步等待上限见 `runWaitMaxMs`，两者不是一回事）。 */
   timeoutMs: number
+  /**
+   * 单次取产物的下载上限。
+   *
+   * 与 `timeoutMs` 分开：那是通用请求上限，这里是 11MB 级大图/视频的专用预算。
+   * 同步等待时还会被剩余等待时间进一步收窄。
+   */
+  viewTimeoutMs: number
   /** 轮询 /history 的间隔。 */
   pollIntervalMs: number
   /** 索引模式：auto（有 sqlite 就建）| off（只扫描）。 */
@@ -222,6 +229,7 @@ export function resolveSettings(input: unknown, env: NodeJS.ProcessEnv = process
     // 卡在下载状态"的经典事故。想省显存自己设成 300000；开着时回收前会先问 `/queue`。
     idleShutdownMs: int(raw.idleShutdownMs, 0, 0, 3_600_000),
     timeoutMs: int(pick('timeoutMs'), 120_000, 1_000, 3_600_000),
+    viewTimeoutMs: int(raw.viewTimeoutMs, 120_000, 10_000, 600_000),
     // 默认异步：出图要几分钟，让工具调用一直挂着会让用户以为连接断了。
     // 想每次都同步拿产物（顺带登记资产索引）就设成 sync。
     runWait: oneOf(pick('runWait'), ['async', 'sync'] as const, 'async'),

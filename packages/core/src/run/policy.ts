@@ -71,7 +71,9 @@ export function codeOf(error: unknown): string {
  */
 export function isRetryable(error: unknown): boolean {
   const code = codeOf(error)
-  return code !== 'execution_failed' && code !== 'auth_failed'
+  // `output_timeout` 不重试：单次已经等满了整个下载预算，再重试只是把同样的
+  // 等待翻倍，而且大概率还是同一个慢 IO。续查（不带预算）才是正确出路。
+  return code !== 'execution_failed' && code !== 'auth_failed' && code !== 'output_timeout'
 }
 
 /**
@@ -92,6 +94,7 @@ export function finalStateOf(error: unknown): 'failed' | 'unknown' {
     || code === 'auth_failed'
     || code === 'no_output'
     || code === 'output_unreadable'
+    || code === 'output_timeout'
   ) return 'failed'
   return TRANSIENT_FINAL_STATE
 }
@@ -147,6 +150,10 @@ export function giveUpMessage(error: unknown, promptId: string, failures: number
   }
   if (code === 'output_unreadable') {
     return `执行完成了，但产物文件读不出来（promptId ${promptId}）：${detail}。检查输出目录的权限与磁盘空间。`
+  }
+  if (code === 'output_timeout') {
+    return `图已经生成，但产物下载超时（promptId ${promptId}）：${detail}。`
+      + '可以直接去 ComfyUI 的 output 目录取这个文件，或调大配置里的 viewTimeoutMs 后用同一个 promptId 续查。'
   }
   if (code === 'execution_failed') {
     return `工作流执行失败（promptId ${promptId}）：${detail}`

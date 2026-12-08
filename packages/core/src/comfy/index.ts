@@ -14,6 +14,7 @@ export {
   executionFailed,
   nodeMissing,
   noOutput,
+  outputTimeout,
   outputUnreadable,
   RunError,
   submitRejected,

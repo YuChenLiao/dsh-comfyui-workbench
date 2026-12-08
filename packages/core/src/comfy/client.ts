@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 
 import type { ApiWorkflow } from '../workflow/types.js'
-import { authFailed, comfyUnreachable, describeNodeErrors, RunError, submitRejected } from './errors.js'
+import { authFailed, comfyUnreachable, describeNodeErrors, outputTimeout, outputUnreadable, RunError, submitRejected } from './errors.js'
 import { parseQueue } from './queue.js'
 import type { FileRef, HistoryEntry, ObjectInfo } from './types.js'
 
@@ -13,6 +13,13 @@ export interface ComfyClientOptions {
   headers?: Record<string, string>
   /** 单次 HTTP 上限（毫秒）。长任务不靠它兜，靠轮询超时。 */
   requestTimeoutMs?: number
+  /**
+   * 单次取产物的下载上限（毫秒）。
+   *
+   * 与 `requestTimeoutMs` 分开：大图/视频的传输天生比普通请求慢，用通用超时
+   * 会把"下载慢"误判成失败。同步等待时还会被剩余等待时间进一步收窄。
+   */
+  viewTimeoutMs?: number
   /** `/object_info` 缓存 TTL（毫秒，默认 30 秒；传 0 关闭缓存）。 */
   objectInfoTtlMs?: number
   /**
@@ -26,6 +33,14 @@ export interface ComfyClientOptions {
 const DEFAULT_REQUEST_TIMEOUT = 120_000
 /** `/object_info` 默认缓存 TTL：兼顾性能与新放入 LoRA/模型的热感知。 */
 const DEFAULT_OBJECT_INFO_TTL_MS = 30_000
+/** 单次取产物的默认上限：11MB 级别的 PNG 在本地回环远低于这个数，留足余量。 */
+const DEFAULT_VIEW_TIMEOUT_MS = 120_000
+
+/** `AbortSignal.timeout()` 抛的是 DOMException，name 为 `TimeoutError` / `AbortError`。 */
+function isAbortLike(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  return error.name === 'TimeoutError' || error.name === 'AbortError'
+}
 
 /**
  * ComfyUI 的 HTTP 客户端。
@@ -38,6 +53,7 @@ export class ComfyClient {
   private readonly resolveBaseUrl: () => string
   private readonly headers: Record<string, string>
   private readonly requestTimeoutMs: number
+  private readonly viewTimeoutMs: number
   private readonly objectInfoTtlMs: number
   private readonly ensure: (() => Promise<boolean>) | undefined
   /** `/queue` 的短缓存：同一 tick 里多条任务共用一次查询（按 baseUrl 隔离）。 */
@@ -75,6 +91,7 @@ export class ComfyClient {
     this.resolveBaseUrl = typeof raw === 'function' ? raw : () => raw
     this.headers = options.headers ?? {}
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT
+    this.viewTimeoutMs = options.viewTimeoutMs ?? DEFAULT_VIEW_TIMEOUT_MS
     this.objectInfoTtlMs = Math.max(0, options.objectInfoTtlMs ?? DEFAULT_OBJECT_INFO_TTL_MS)
     this.ensure = options.ensure
   }
@@ -90,12 +107,19 @@ export class ComfyClient {
     this.lastInfoWasCached = false
   }
 
-  /** 发一个请求；网络层失败统一归成 comfy_unreachable。 */
+  /**
+   * 发一个请求；网络层失败默认归成 `comfy_unreachable`。
+   *
+   * @param wrapNetworkError - 覆盖默认的网络错误分类。取产物时用它把
+   *   `AbortError` / `TimeoutError` 区分成 `output_timeout` —— 否则"下载慢"
+   *   会被说成"服务连不上"，排查方向从一开始就是错的。
+   */
   private async request(
     path: string,
     init: RequestInit = {},
     timeoutMs = this.requestTimeoutMs,
     skipEnsure = false,
+    wrapNetworkError?: (error: unknown) => Error,
   ): Promise<Response> {
     if (this.ensure !== undefined && !skipEnsure) {
       const ready = await this.ensure()
@@ -109,7 +133,7 @@ export class ComfyClient {
         signal: AbortSignal.timeout(timeoutMs),
       })
     } catch (error) {
-      throw comfyUnreachable(this.baseUrl, error)
+      throw wrapNetworkError === undefined ? comfyUnreachable(this.baseUrl, error) : wrapNetworkError(error)
     }
   }
 
@@ -302,8 +326,14 @@ export class ComfyClient {
     return entry as HistoryEntry
   }
 
-  /** 取产物字节。 */
-  async view(ref: FileRef): Promise<Buffer> {
+  /**
+   * 取产物字节。
+   *
+   * @param options.timeoutMs - 单次下载上限，默认 120 秒。同步等待路径会按剩余
+   *   等待预算收窄它，避免一次慢下载吃掉整个 `wait`。
+   */
+  async view(ref: FileRef, options: { timeoutMs?: number } = {}): Promise<Buffer> {
+    const timeoutMs = options.timeoutMs ?? this.viewTimeoutMs
     const params = new URLSearchParams({
       filename: ref.filename,
       subfolder: ref.subfolder ?? '',
@@ -311,9 +341,28 @@ export class ComfyClient {
     })
     // 同上：`/history` 刚刚成功返回，说明服务活着；取图前再探活一次纯属多余，
     // 而且出图瞬间 ComfyUI 正在写大文件，探活很容易被 3 秒超时误判。
-    const res = await this.request(`/view?${params.toString()}`, { method: 'GET' }, 120_000, true)
-    if (!res.ok) throw new RunError('output_unreadable', `取产物失败：HTTP ${res.status}（${ref.filename}）`)
-    const array = await res.arrayBuffer()
+    const res = await this.request(
+      `/view?${params.toString()}`,
+      { method: 'GET' },
+      timeoutMs,
+      true,
+      // 超时单独成 `output_timeout`：说成"连不上 ComfyUI"会把排查带到网络方向，
+      // 而真实原因只是这个文件下载慢 / 被写盘拖住。
+      error => (isAbortLike(error)
+        ? outputTimeout(ref.filename, timeoutMs, error)
+        : comfyUnreachable(this.baseUrl, error)),
+    )
+    if (!res.ok) {
+      throw new RunError('output_unreadable', `取产物失败：HTTP ${res.status}（${ref.filename}）`, '重试一次；持续失败就用 GET /view 手工下载验证。')
+    }
+    let array: ArrayBuffer
+    try {
+      array = await res.arrayBuffer()
+    } catch (error) {
+      // 响应头回来了、body 读到一半超时：同样是下载超时，不是服务不可达。
+      if (isAbortLike(error)) throw outputTimeout(ref.filename, timeoutMs, error)
+      throw outputUnreadable(ref.filename, error)
+    }
     if (array.byteLength === 0) throw new RunError('output_unreadable', `产物是空的：${ref.filename}`)
     return Buffer.from(array)
   }

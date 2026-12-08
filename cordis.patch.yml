@@ -100,6 +100,8 @@
         returnImages: first
         # 单次 HTTP 请求超时。**不是**同步等待上限 —— 那个是下面的 runWaitMaxMs。
         timeoutMs: 300000
+        # 单次取产物的下载上限（11MB 级大图/视频专用；同步等待时还会被剩余时间收窄）。
+        viewTimeoutMs: 120000
         # 轮询 /history 的间隔。
         pollIntervalMs: 1000
 

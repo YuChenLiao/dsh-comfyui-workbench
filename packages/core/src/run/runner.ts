@@ -6,7 +6,7 @@ import { mimeOfPath } from '../media/constants.js'
 
 import { ensureDir } from '../foundation/paths.js'
 import { readPngTextChunks } from '../media/png-text.js'
-import { isFatalRunError, isRetryable, TRANSIENT_LIMIT } from './policy.js'
+import { codeOf, isFatalRunError, isRetryable, TRANSIENT_LIMIT } from './policy.js'
 import type { ComfyClient, HistoryEntry } from '../comfy/index.js'
 import {
   asRunError,
@@ -15,6 +15,7 @@ import {
   materializeImages,
   nodeMissing,
   noOutput,
+  outputTimeout,
   outputUnreadable,
   RunError,
 } from '../comfy/index.js'
@@ -629,16 +630,20 @@ export function pickArtifacts<T extends { kind: 'save' | 'preview' | 'intermedia
  * @param promptId - 运行 id。
  * @param entry - 已完成的 history 条目。
  * @param context - 提交时记下的上下文。
+ * @param options.budgetMs - 本次收集的总预算（同步等待传剩余等待时间）。
+ *   超出后不再开始新的下载，把"图已生成但没取回"如实报出来，而不是让
+ *   一次慢下载把整个 `wait` 拖穿。
  */
 export async function collectArtifacts(
   client: ComfyClient,
   promptId: string,
   entry: HistoryEntry,
   context: PendingContext,
+  options: { budgetMs?: number } = {},
 ): Promise<RunOutcome> {
   const inflight = collecting.get(promptId)
   if (inflight !== undefined) return inflight
-  const task = collectArtifactsOnce(client, promptId, entry, context)
+  const task = collectArtifactsOnce(client, promptId, entry, context, options)
   collecting.set(promptId, task)
   try {
     return await task
@@ -658,6 +663,7 @@ async function collectArtifactsOnce(
   promptId: string,
   entry: HistoryEntry,
   context: PendingContext,
+  options: { budgetMs?: number } = {},
 ): Promise<RunOutcome> {
   const all = fileRefsOf(entry.outputs, context.workflow)
   const { refs, dropped: droppedIntermediate, skippedPreview } = pickArtifacts(all)
@@ -687,6 +693,16 @@ async function collectArtifactsOnce(
   const unreadable: string[] = []
   /** 这一轮真正落盘的产物路径（复用的不进来）。 */
   const fresh = new Set<string>()
+  /**
+   * 本次收集的截止时刻。
+   *
+   * 走到这里说明图已经生成，但同步等待可能只剩几秒预算。不设这个闸的话，
+   * 一次慢下载会越过 `deadline` 继续跑，用户看到的就是"等了 10 分钟还在拉图"。
+   */
+  const budgetDeadline = options.budgetMs === undefined ? undefined : Date.now() + Math.max(0, options.budgetMs)
+  /** 预算耗尽导致的未下载（与"取不回"分开统计，错误文案不一样）。 */
+  let budgetExhausted = false
+
   for (const ref of refs) {
     // 同一个 promptId 已经收过就直接复用，别落第二份 —— 详见 `collectedBefore`。
     const reused = collectedBefore(context.outputDir, ref.filename, promptId)
@@ -694,12 +710,22 @@ async function collectArtifactsOnce(
       artifacts.push(reused)
       continue
     }
+    const remaining = budgetDeadline === undefined ? undefined : budgetDeadline - Date.now()
+    if (remaining !== undefined && remaining <= 0) {
+      budgetExhausted = true
+      unreadable.push(`${ref.filename}（等待预算已用完，未下载）`)
+      continue
+    }
     let bytes: Buffer
     try {
-      bytes = await client.view({ filename: ref.filename, subfolder: ref.subfolder, type: ref.type })
+      bytes = await client.view(
+        { filename: ref.filename, subfolder: ref.subfolder, type: ref.type },
+        remaining === undefined ? {} : { timeoutMs: remaining },
+      )
     } catch (error) {
       // 单个文件取不到不该拖垮整次运行：ComfyUI 的 temp 会过期，输出目录也可能被清理。
       // 只要还有别的产物能取到，就照常交付，把失败的那些写进说明。
+      if (codeOf(error) === 'output_timeout') budgetExhausted = true
       unreadable.push(`${ref.filename}（${error instanceof Error ? error.message : String(error)}）`)
       continue
     }
@@ -719,6 +745,14 @@ async function collectArtifactsOnce(
   }
 
   if (artifacts.length === 0) {
+    // 预算是被我们自己掐断的：图已经生成，错误要说成"没时间下"而不是"取不回"。
+    if (budgetExhausted) {
+      throw outputTimeout(
+        refs[0]?.filename ?? '',
+        options.budgetMs ?? 0,
+        new Error(`本次等待预算内未完成下载：${unreadable.join('；')}`),
+      )
+    }
     throw outputUnreadable(
       refs[0]?.filename ?? '',
       new Error(
@@ -875,6 +909,18 @@ export async function waitForRun(
 
     if (state.done && state.entry !== undefined) {
       options.onStage?.('fetching')
+      const remaining = deadline - Date.now()
+      // 预算已经用完：图是出来了，但再开始下载只会把调用挂得更久。
+      // 返回 pending 让调用方续查（续查没有预算限制），比硬报失败友好。
+      if (remaining <= 0) {
+        return {
+          ok: true,
+          pending: true,
+          promptId,
+          waitedMs: Date.now() - startedAt,
+          hint: '图已经生成，但这次调用的等待预算用完了，产物还没下载。用同一个工具传 promptId 续查即可取回。',
+        }
+      }
       const context = recallRun(promptId) ?? {
         workflowId: options.fallback.workflowId ?? 'unknown',
         workflowHash: options.fallback.workflowHash ?? '',
@@ -884,8 +930,19 @@ export async function waitForRun(
         submittedAt: startedAt,
       }
       try {
-        return await collectArtifacts(client, promptId, state.entry, context)
+        return await collectArtifacts(client, promptId, state.entry, context, { budgetMs: remaining })
       } catch (error) {
+        // 下载预算耗尽不是"任务失败"，只是这次没取回来：同样转成 pending。
+        if (codeOf(error) === 'output_timeout') {
+          return {
+            ok: true,
+            pending: true,
+            promptId,
+            waitedMs: Date.now() - startedAt,
+            hint: '图已经生成，但等待预算内没下载完。用同一个工具传 promptId 续查即可取回；'
+              + '也可以直接去 ComfyUI 的 output 目录拿。',
+          }
+        }
         // `no_output`（完成了但产物还没落盘）也走"再等等"—— ComfyUI 写 outputs
         // 与 SaveImage 落盘之间有个竞态窗，首次读不到很常见。真正的确定终态
         //（execution_failed / auth_failed）仍立即抛。

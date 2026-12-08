@@ -19,6 +19,7 @@ export type RunErrorCode =
   | 'execution_failed'
   | 'no_output'
   | 'output_unreadable'
+  | 'output_timeout'
   | 'timeout'
   | 'cancelled'
 
@@ -279,6 +280,25 @@ export function noOutput(): RunError {
 export function outputUnreadable(filename: string, cause?: unknown): RunError {
   const detail = cause instanceof Error ? `（${cause.message}）` : ''
   return new RunError('output_unreadable', `取不回产物字节：${filename}${detail}`, '重试一次；持续失败就用 GET /view 手工下载验证。')
+}
+
+/**
+ * 取产物超时。
+ *
+ * 与 `output_unreadable` 分开：那个是"拿不到"（404 / 空文件 / 路径不对），
+ * 这个是"拿到了但太慢"。两者处置不同 —— 超时该调大 `viewTimeoutMs` 或直接去
+ * ComfyUI 的 output 目录取，而不是去查路径。
+ *
+ * 也**不该重试**：单次已经等满了整个下载预算，再重试只是把同样的等待翻倍。
+ */
+export function outputTimeout(filename: string, timeoutMs: number, cause?: unknown): RunError {
+  return new RunError(
+    'output_timeout',
+    `取产物超时：${filename}（等了 ${Math.round(timeoutMs / 1000)} 秒）`,
+    '图已经生成，只是下载太慢。可以直接去 ComfyUI 的 output 目录取这个文件，'
+      + '或把配置里的 viewTimeoutMs 调大后重试。',
+    cause,
+  )
 }
 
 /**

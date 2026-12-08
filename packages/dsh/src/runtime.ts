@@ -351,6 +351,7 @@ function create(ctx: HostContext, config: unknown): Runtime {
     baseUrl: () => supervisor.status().baseUrl,
     headers: settings.headers,
     requestTimeoutMs: settings.timeoutMs,
+    viewTimeoutMs: settings.viewTimeoutMs,
     ensure: () => supervisor.ensureReady(),
   })
 
