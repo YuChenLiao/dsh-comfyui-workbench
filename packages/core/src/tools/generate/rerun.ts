@@ -290,6 +290,8 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
                 workflowHash: loaded.surface.workflowHash,
                 effective: result.effective,
               },
+              // 取消时立刻收手；pending 分支已经把这条转给后台 watcher。
+              signal: exec?.signal,
             })
             if ('pending' in outcome) {
               deps.runs.update(result.promptId, { state: 'unknown', queuePosition: undefined })

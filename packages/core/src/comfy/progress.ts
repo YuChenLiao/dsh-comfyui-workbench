@@ -17,8 +17,9 @@
  * - `server.py:341-345` 同 sid 再连会 `self.sockets.pop(sid, None)`：旧连接不 close、
  *   只是不再收消息。因此同一个 `client_id` 只能有一条活着的订阅，并发两条运行时
  *   先建的那条会静默没有百分比。
- * - 默认关（`Settings.progressStream`，或 `COMFYUI_PROGRESS_WS=1`）；目前只有
- *   `/run` 与 `/rerun` 两条面板路径接线，工具侧没有（`ToolDeps` 里没有 settings）。
+ * - 默认**开**（`config.ts` 的 `progressStream ?? true`）；面板开关
+ *   （`toggles.progressStream`）可临时关掉，`COMFYUI_PROGRESS_WS=0` 可压死。
+ *   接线已覆盖面板 `/run` `/rerun` 与工具侧 `watchRun` / `sweepRun`。
  * - Node 20 没有全局 `WebSocket`（engines 写的是 >=20），那时会静默不生效。
  */
 

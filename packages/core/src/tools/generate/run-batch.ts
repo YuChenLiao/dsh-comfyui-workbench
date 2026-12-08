@@ -304,6 +304,9 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
                 workflowHash: loaded.surface.workflowHash,
                 effective: submitted.effective,
               },
+              // 取消时立刻收手：本批剩余项会被 `remaining` 预算自然收敛，
+              // 已提交的那几条由下方 pending 分支转后台 watcher 继续收。
+              signal: exec?.signal,
             })
 
             if ('pending' in outcome) {

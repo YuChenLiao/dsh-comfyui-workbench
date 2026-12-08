@@ -78,10 +78,11 @@ export interface Settings {
   /** better-sidebar 页签：auto | on | off。 */
   betterSidebarTab: 'auto' | 'on' | 'off'
   /**
-   * 是否用 ComfyUI 的 `/ws` 读精确进度（默认关，`COMFYUI_PROGRESS_WS=1` 可开）。
+   * 是否用 ComfyUI 的 `/ws` 读精确进度（默认开，`COMFYUI_PROGRESS_WS=0` 可关）。
    *
-   * 开了之后 `sweepRun` 会复用提交时的 `client_id` 订阅 `progress` 事件，把
-   * `{value, max}` 写进运行记录。连不上只是没有百分比，出图不受影响。
+   * 开了之后 `sweepRun` / `watchRun` 会复用提交时的 `client_id` 订阅 `progress`
+   * 事件，把 `{value, max}` 写进运行记录，对话卡片据此显示百分比。
+   * 连不上只是没有百分比，出图不受影响。
    */
   progressStream: boolean
 

@@ -57,6 +57,13 @@ export interface PendingRun {
   waitedMs: number
   hint: string
   /**
+   * 这次返回是**调用被取消**导致的，而不是等满超时。
+   *
+   * 两者对上层语义完全不同：取消时任务仍在 ComfyUI 侧执行，必须转后台继续收集；
+   * 而"等满超时"是调用方自己选的预算，按原样返回就行。
+   */
+  aborted?: boolean
+  /**
    * 提交阶段就已经知道的备注（含 200 响应里 `node_errors` 翻出来的警告）。
    *
    * "参数被判非法 → 那条链不产出"的典型后果就是一直等到超时，所以 pending
@@ -393,6 +400,31 @@ function digestOf(bytes: Buffer): string {
 /** 等一小会儿。 */
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/**
+ * 可被取消信号打断的 sleep。
+ *
+ * 同步等待动辄几分钟，用户点"停止"时不该还卡满一个轮询周期（默认 1 秒，
+ * 配置大时更久）才返回；更不该在取消之后继续一轮轮打 `/history`。
+ *
+ * @param ms - 等待时长。
+ * @param signal - 取消信号；已取消则立刻返回。
+ */
+function sleepUnlessAborted(ms: number, signal?: AbortSignal | undefined): Promise<void> {
+  if (signal?.aborted === true) return Promise.resolve()
+  return new Promise<void>(resolve => {
+    let settled = false
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, ms)
+    signal?.addEventListener('abort', finish, { once: true })
+  })
 }
 
 /** 从 `submit_rejected` 的 detail 里提取因模型/LoRA 不在枚举列表中被拒的值。 */
@@ -776,11 +808,31 @@ export async function waitForRun(
     pollIntervalMs: number
     fallback: { outputDir: string; workflowId?: string; workflowHash?: string; effective?: Record<string, unknown> }
     onStage?: (stage: 'waiting' | 'fetching') => void
+    /**
+     * 调用方的取消信号。
+     *
+     * 取消只是"这次调用不再等了"，**不中断 ComfyUI 侧的任务**。返回 `pending` +
+     * `aborted: true`，由上层决定是否转后台继续收集 —— 不返回的话，工具会在取消后
+     * 继续空转，而宿主早已把结果改写成 `ABORTED`，图白跑。
+     */
+    signal?: AbortSignal | undefined
   },
 ): Promise<RunOutcome | PendingRun> {
   const startedAt = Date.now()
   options.onStage?.('waiting')
   const deadline = startedAt + options.timeoutMs
+  const cancelled = (): boolean => options.signal?.aborted === true
+  const abortedPending = (): PendingRun => ({
+    ok: true,
+    pending: true,
+    aborted: true,
+    promptId,
+    waitedMs: Date.now() - startedAt,
+    hint: '这次调用已被取消，ComfyUI 侧的任务不会中断。插件已转入后台等图：'
+      + '出图后会自动收进相册并通知你；也可以用 comfyui_run 传这个 promptId 手动续查。',
+  })
+
+  if (cancelled()) return abortedPending()
   /**
    * 连续的可重试失败次数。
    *
@@ -798,6 +850,7 @@ export async function waitForRun(
   let collectFailures = 0
 
   for (;;) {
+    if (cancelled()) return abortedPending()
     let state
     try {
       state = await checkRun(client, promptId)
@@ -816,7 +869,7 @@ export async function waitForRun(
           hint: `连续 ${transientFailures} 次查询失败（${error instanceof Error ? error.message : String(error)}）。任务可能还在跑，用 comfyui_run 传这个 promptId 续查。`,
         }
       }
-      await sleep(options.pollIntervalMs)
+      await sleepUnlessAborted(options.pollIntervalMs, options.signal)
       continue
     }
 
@@ -839,7 +892,7 @@ export async function waitForRun(
         if (!isRetryable(error)) throw error
         collectFailures += 1
         if (collectFailures >= TRANSIENT_LIMIT) throw error
-        await sleep(options.pollIntervalMs)
+        await sleepUnlessAborted(options.pollIntervalMs, options.signal)
         continue
       }
     }
@@ -852,7 +905,7 @@ export async function waitForRun(
         hint: '还在出图。用同一个工具传 promptId 续查；这次调用结束后 ComfyUI 侧不会中断。',
       }
     }
-    await sleep(options.pollIntervalMs)
+    await sleepUnlessAborted(options.pollIntervalMs, options.signal)
   }
 }
 

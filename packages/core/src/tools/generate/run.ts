@@ -5,12 +5,11 @@ import { hasPreset, normalizedPresets } from '../../workflow/index.js'
 import { resolveOutputDir } from '../../foundation/paths.js'
 import { applyOverrides, codeOrDefault, finalStateOf, overrideNotes, recallRun, recordArtifacts, resumeRun, submitWorkflow, sweepRun, waitForRun, watchRun } from '../../run/index.js'
 import type { PendingRun, RunOutcome } from '../../run/index.js'
-import type { Artifact } from '../../run/index.js'
 import { buildSurface, readEntry } from '../../workflow/index.js'
 import { detectFormat, formatHint } from '../../workflow/detect.js'
 import type { ApiWorkflow, WorkflowIOSurface } from '../../workflow/types.js'
 import { asRecord, asString, resolveWait, waitSchema } from '../types.js'
-import type { ToolBlock, ToolDeps, ToolSpec } from '../types.js'
+import type { ToolDeps, ToolSpec } from '../types.js'
 
 /**
  * 图片产物只以文件路径交付。
@@ -168,36 +167,13 @@ export function runTool(deps: ToolDeps): ToolSpec {
     },
     output: {
       schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => {
-        const blocks: ToolBlock[] = []
-        const bag = value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {}
-        const artifacts = Array.isArray(bag.artifacts) ? (bag.artifacts as Artifact[]) : []
-
-        const lines: string[] = []
-        if (bag.pending === true) {
-          lines.push(String(bag.message ?? '已提交，还在出图。'))
-          if (typeof bag.hint === 'string' && bag.hint !== '') lines.push(String(bag.hint))
-          // notes 也要出现在这里：宿主只把 render 文本交给模型，返回对象里的字段它看不到。
-          if (Array.isArray(bag.notes) && bag.notes.length > 0) lines.push(`备注：${bag.notes.join('；')}`)
-          lines.push(`promptId：${String(bag.promptId)}`)
-          blocks.push({ type: 'text', text: lines.join(String.fromCharCode(10)) })
-          return blocks
-        }
-        if (bag.ok === true) {
-          lines.push(`工作流 ${String(bag.workflowId)} 执行完成，用时 ${String(bag.durationMs)} ms。`)
-          for (const item of artifacts) {
-            const size = item.width !== undefined && item.height !== undefined ? `，原图 ${item.width}×${item.height}` : ''
-            lines.push(`- ${item.path}（${item.mime}，${Math.round(item.bytes / 1024)} KB${size}）`)
-          }
-          if (Array.isArray(bag.notes) && bag.notes.length > 0) lines.push(`备注：${bag.notes.join('；')}`)
-          lines.push('图片只给路径：需要看图或继续处理时，用上面的路径读取原图；响应里没有图片副本。')
-        } else {
-          lines.push(String(bag.message ?? '执行失败。'))
-          if (typeof bag.hint === 'string' && bag.hint !== '') lines.push(`下一步：${bag.hint}`)
-        }
-        blocks.push({ type: 'text', text: lines.join('\n') })
-        return blocks
-      },
+      // 与 `comfyui_run_batch` / `comfyui_rerun` 保持一致：返回结构化 JSON。
+      //
+      // 这里原来返回中文摘要，模型读起来舒服，但对话卡片（`ToolRunCard`）的
+      // `parseToolResult` 只认 `{` 开头的文本 —— 拿不到 `promptId` 就不会去
+      // 轮询 `/run-status`，卡片于是永远停在"已完成"，实时进度与潜空间预览
+      // 全部失效。工具输出是给宿主和卡片共用的契约，格式必须统一。
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     async execute(args, exec) {
       const sessionDir = exec?.sessionDir ?? deps.resolveSessionDirFor?.(exec?.agent)
@@ -461,6 +437,10 @@ export function runTool(deps: ToolDeps): ToolSpec {
               workflowHash: loaded.surface.workflowHash,
               effective: submitted.effective,
             },
+            // 宿主取消（用户点停止、轮次被打断）时别再空转：立刻返回 pending 并转后台。
+            // 不传的话，取消后工具会一直等到 waitMs 才返回，而宿主早已把结果改写成
+            // `ABORTED` 丢掉 —— 图出来了也没人收。
+            signal: exec?.signal,
           })
         } catch (error) {
           // 可重试的（5xx / 网络）不该让这次运行变成"失败"，更不该把记录留在 queued：
@@ -500,6 +480,61 @@ export function runTool(deps: ToolDeps): ToolSpec {
         }
 
         if ('pending' in outcome) {
+          /**
+           * 取消 ≠ 超时。
+           *
+           * 宿主取消后已经把这次调用改写成 `ABORTED`（`dsh-tools` 的
+           * `toolAbortedResult`），不会再等结果；但 ComfyUI 侧任务仍在执行。
+           * 这里必须接住后台：否则产物不落盘、不进索引、不通知，用户只看到
+           * 一张红色 `ABORTED` 卡片，而图其实白跑了。
+           *
+           * 注意**不能**像超时分支那样写 `state: 'unknown'` —— 那是终态，
+           * `ToolRunCard` 会停表并显示"状态未知"，后台收图后就再也刷不出来。
+           */
+          if (outcome.aborted === true) {
+            const pendingDeliver = exec?.deliverNotice
+            if (pendingDeliver === undefined) {
+              sweepFallback(deps, submitted.promptId, loaded.workflowId, outputDir, {
+                workflowHash: loaded.surface.workflowHash,
+                ...(tags.length === 0 ? {} : { tags }),
+              })
+            } else {
+              watchRun({
+                client: deps.client!,
+                deliverNotice: pendingDeliver,
+                promptId: submitted.promptId,
+                outputDir,
+                intervalMs: deps.pollIntervalMs,
+                registry: deps.runs,
+                progressStream: deps.progressStream?.() === true,
+                onCollected: collected => {
+                  recordArtifacts(collected, {
+                    index: deps.index,
+                    workflowId: loaded.workflowId,
+                    workflowHash: loaded.surface.workflowHash,
+                    ...(tags.length === 0 ? {} : { tags }),
+                    ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
+                  })
+                  onDeliverables(collected.artifacts.map(artifact => ({ path: artifact.path })))
+                },
+                ...(deps.logger === undefined ? {} : { logger: deps.logger }),
+              })
+              pendingDeliver(
+                `这次调用被取消了，但任务仍在 ComfyUI 侧执行（promptId ${submitted.promptId}）。`
+                + '插件已转入后台等图：出图后会自动收进相册，并在对话里通知你。',
+              )
+            }
+            return {
+              ok: true,
+              pending: true,
+              detached: true,
+              promptId: submitted.promptId,
+              waitedMs: outcome.waitedMs,
+              message: '这次调用被取消，但任务仍在 ComfyUI 侧执行，已转入后台等图。',
+              hint: '出图后会自动收进相册并通知你；也可以随时用 comfyui_run 传 promptId 续查。',
+              notes: [...preNotes, ...submitted.notes],
+            }
+          }
           // wait 超时：不标 failed（任务可能还在 ComfyUI 那边跑），标 unknown。
           // 不收敛终态的话，这条记录会永远停在 running/queued，comfyui_runs
           // 会一直答"还在跑"。finishedAt 与 error 也要写，不然面板上耗时永涨、

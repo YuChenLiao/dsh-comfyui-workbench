@@ -276,7 +276,10 @@ export class ComfyClient {
 
   /** 查一次 history：没完成时返回 undefined。 */
   async history(promptId: string): Promise<HistoryEntry | undefined> {
-    const res = await this.request(`/history/${encodeURIComponent(promptId)}`, { method: 'GET' }, 30_000)
+    // `skipEnsure`：这条会被 poll 循环每秒打一次，走 `ensure()` 等于每秒探活一次。
+    // 服务是否活着由提交那次判断；轮询期间再探活，只会在 ComfyUI 忙于写盘时
+    // 3 秒超时被误判成"连不上"，进而触发 `supervisor.start()` 另起实例、端口漂移。
+    const res = await this.request(`/history/${encodeURIComponent(promptId)}`, { method: 'GET' }, 30_000, true)
     // 404 表示"这条记录还没有"（任务没跑完时 history 本来就是空的）—— 返回 undefined 让它继续等。
     // 但 5xx / 401 / 403 不是"没完成"，而是查询本身出了问题。原来一律 return undefined，
     // 于是 poller 会永远认为任务在跑：记录停在 queued，activeCount 虚高，而 ComfyUI 那边
@@ -306,7 +309,9 @@ export class ComfyClient {
       subfolder: ref.subfolder ?? '',
       type: ref.type ?? 'output',
     })
-    const res = await this.request(`/view?${params.toString()}`, { method: 'GET' }, 120_000)
+    // 同上：`/history` 刚刚成功返回，说明服务活着；取图前再探活一次纯属多余，
+    // 而且出图瞬间 ComfyUI 正在写大文件，探活很容易被 3 秒超时误判。
+    const res = await this.request(`/view?${params.toString()}`, { method: 'GET' }, 120_000, true)
     if (!res.ok) throw new RunError('output_unreadable', `取产物失败：HTTP ${res.status}（${ref.filename}）`)
     const array = await res.arrayBuffer()
     if (array.byteLength === 0) throw new RunError('output_unreadable', `产物是空的：${ref.filename}`)
