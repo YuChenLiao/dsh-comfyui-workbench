@@ -267,9 +267,11 @@ test('wait=false 只有第一条带覆盖提示（用完即清）', async () => 
     workflow: { path: file },
     runs: [{ vars: { seed: 1 } }, { vars: { seed: 2 } }, { vars: { seed: 3 } }],
   })
-  const withNotes = result.results.filter(item => Array.isArray(item.notes) && item.notes.length > 0)
-  assert.equal(withNotes.length, 1, '只有第一条该带 notes')
-  assert.equal(withNotes[0].index, 0)
+  const withOverrideNotes = result.results.filter(
+    item => Array.isArray(item.notes) && item.notes.some(note => /一次性覆盖/.test(note)),
+  )
+  assert.equal(withOverrideNotes.length, 1, '只有第一条该带一次性覆盖提示')
+  assert.equal(withOverrideNotes[0].index, 0)
   fs.rmSync(deps._dir, { recursive: true, force: true })
 })
 

@@ -71,7 +71,7 @@ export interface WorkflowRouteDeps {
    * registry 里根本没有这条记录，面板与 `comfyui_runs` 永远看不见。
    */
   runs: {
-    submit: (promptId: string, workflowId: string) => void
+    submit: (promptId: string, workflowId: string, batchId?: string, callId?: string) => void
     update: (promptId: string, patch: object) => void
     /**
      * 查一条记录。
@@ -88,17 +88,17 @@ export interface WorkflowRouteDeps {
       startedAt?: number
       finishedAt?: number
       queuePosition?: number
-      progress?: { value: number; max: number }
+      progress?: { value: number; max: number; node?: string }
       error?: { code: string; message: string }
       artifacts?: Array<{ path: string; bytes: number; width?: number; height?: number }>
     } | undefined
     /**
-     * 列最近的运行。控制条只取前几条。
+     * 列最近的运行。控制条只取前几条；`/run-status?callId=` 按工具调用 id 取本轮提交的所有任务。
      *
      * 返回类型放宽成 `unknown[]`：这里只负责把注册表原样透给面板，
      * 字段形状由 `RunRegistry` 与 `comfyui_runs` 那份契约决定（不在本组件重抄一遍）。
      */
-    list: (filter?: { state?: string; batchId?: string; limit?: number }) => unknown[]
+    list: (filter?: { state?: string; batchId?: string; callId?: string; limit?: number }) => unknown[]
     /**
      * 取某条运行的最新一帧潜空间预览。
      *
@@ -259,11 +259,20 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           }
         }
 
+        const callId = (url.searchParams.get('callId') ?? '').trim()
+        if (callId !== '') {
+          const matched = (runs.list({ callId, limit: 50 }) as Array<{ promptId?: unknown; seq?: unknown }>)
+            .filter((item): item is { promptId: string; seq?: number } => typeof item?.promptId === 'string' && item.promptId !== '')
+          matched.sort((a, b) => (typeof a.seq === 'number' ? a.seq : 0) - (typeof b.seq === 'number' ? b.seq : 0))
+          sendJson(res, 200, { ok: true, runs: matched.map(item => snapshotOf(item.promptId)) })
+          return
+        }
+
         const promptIdsRaw = url.searchParams.get('promptIds')
         if (promptIdsRaw !== null) {
           const ids = [...new Set(promptIdsRaw.split(',').map(item => item.trim()).filter(Boolean))].slice(0, 50)
           if (ids.length === 0) {
-            sendJson(res, 400, { ok: false, error: 'bad-request', message: '要给 promptId 或 promptIds。' })
+            sendJson(res, 400, { ok: false, error: 'bad-request', message: '要给 promptId、promptIds 或 callId。' })
             return
           }
           sendJson(res, 200, { ok: true, runs: ids.map(snapshotOf) })
@@ -272,7 +281,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
 
         const promptId = url.searchParams.get('promptId') ?? ''
         if (promptId === '') {
-          sendJson(res, 400, { ok: false, error: 'bad-request', message: '要给 promptId。' })
+          sendJson(res, 400, { ok: false, error: 'bad-request', message: '要给 promptId、promptIds 或 callId。' })
           return
         }
         sendJson(res, 200, { ok: true, ...snapshotOf(promptId) })

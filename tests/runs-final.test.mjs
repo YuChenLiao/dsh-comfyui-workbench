@@ -13,6 +13,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 
 import { RunRegistry, runTool } from '../lib/index.js'
+import { stopAllWatchers } from '../lib/run.js'
 
 const WF = {
   1: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'x.safetensors' } },
@@ -85,8 +86,16 @@ test('wait: true 成功后记录收敛成 done（watcher 在这条路径上不�
   fs.rmSync(deps._dir, { recursive: true, force: true })
 })
 
-test('wait: true 超时后记录标 unknown，不停在 running', async () => {
+test('wait: true 超时后转后台保留活跃态，随后出图自动收敛成 done', async () => {
+  let done = false
   const deps = makeDeps({ neverDone: true })
+  deps.client.history = async () => {
+    if (!done) return undefined
+    return {
+      status: { status_str: 'success', completed: true },
+      outputs: { 7: { images: [{ filename: 'o.png', subfolder: '', type: 'output' }] } },
+    }
+  }
   const tool = runTool(deps)
   const result = await tool.execute({
     workflow: { path: deps._file },
@@ -94,8 +103,16 @@ test('wait: true 超时后记录标 unknown，不停在 running', async () => {
     wait: 1_000,
   })
   assert.equal(result.pending, true)
+  assert.equal(result.detached, true)
   const record = deps.runs.get('pid-1')
-  assert.equal(record?.state, 'unknown', `超时后应标 unknown，实际 ${record?.state}`)
+  assert.ok(record?.state === 'running' || record?.state === 'queued', `超时转后台应保持活跃态，实际 ${record?.state}`)
+
+  // ComfyUI 随后跑完：后台接管必须自动落盘并收敛成 done
+  done = true
+  await waitFor(() => deps.runs.get('pid-1')?.state === 'done')
+  assert.equal(deps.runs.get('pid-1')?.state, 'done', '后台接管后应自动收敛成 done')
+  assert.equal(deps.runs.get('pid-1')?.artifacts?.length, 1)
+  stopAllWatchers()
   fs.rmSync(deps._dir, { recursive: true, force: true })
 })
 

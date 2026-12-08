@@ -38,6 +38,11 @@ interface Watcher {
 /** 活跃的等待者：promptId → watcher。插件卸载时统一清掉。 */
 const watchers = new Map<string, Watcher>()
 
+/** 查询某条运行是否已有活跃后台 watcher（续查路径避免重复替换带 BatchCollector 的 watcher）。 */
+export function hasWatcher(promptId: string): boolean {
+  return watchers.has(promptId)
+}
+
 /**
  * 注册表里这段代码用到的两个方法。
  *
@@ -106,7 +111,13 @@ function attachProgress(options: {
   const unsubscribe = watchProgress(options.client.baseUrl, options.promptId, tick => {
     try {
       const current = options.registry?.get(options.promptId)
-      const patch: Record<string, unknown> = { progress: { value: tick.value, max: tick.max } }
+      const patch: Record<string, unknown> = {
+        progress: {
+          value: tick.value,
+          max: tick.max,
+          ...(tick.node === undefined ? {} : { node: tick.node }),
+        },
+      }
       // ComfyUI 开始推本任务的采样进度时它一定已经在跑了：不必等到下一次 /queue 轮询
       if (current?.state === 'queued') {
         patch.state = 'running'

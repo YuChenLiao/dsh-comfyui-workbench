@@ -12,6 +12,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 
 import { RunRegistry, runBatchTool, runTool, runsTool } from '../lib/index.js'
+import { stopAllWatchers, sweepRun } from '../lib/run.js'
 
 const WF = {
   1: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'x.safetensors' } },
@@ -74,15 +75,36 @@ test('wait:true 的 no_output 终态带 finishedAt（elapsedMs 不会永涨）',
   fs.rmSync(deps._dir, { recursive: true, force: true })
 })
 
-test('wait:true 的超时未知态也带 finishedAt 与 error', async () => {
+test('wait:true 超时先转后台保持活跃，后台真超时才落 unknown + finishedAt + error', async () => {
   const deps = makeDeps(() => undefined) // 永不完成
   const tool = runTool(deps)
-  await tool.execute({ workflow: { path: deps._file }, vars: { seed: 1 }, wait: 1_000 })
+  const result = await tool.execute({ workflow: { path: deps._file }, vars: { seed: 1 }, wait: 1_000 })
 
+  assert.equal(result.pending, true)
+  assert.equal(result.detached, true, '同步等待超时必须转后台接管')
   const record = deps.runs.get('pid-1')
-  assert.equal(record?.state, 'unknown')
-  assert.ok(typeof record?.finishedAt === 'number', '超时也要写 finishedAt')
-  assert.equal(record?.error?.code, 'wait_timeout', '超时要有 error 说明')
+  assert.notEqual(record?.state, 'unknown', '刚转后台不能提前标 unknown，否则卡片停表')
+
+  // 后台真正超过 maxWaitMs 仍未完成时，才收敛成 unknown + finishedAt + wait_timeout
+  stopAllWatchers()
+  sweepRun({
+    client: deps.client,
+    promptId: 'pid-1',
+    workflowId: 'wf',
+    outputDir: deps._dir,
+    intervalMs: 50,
+    maxWaitMs: 80,
+    registry: deps.runs,
+  })
+  const deadline = Date.now() + 2_000
+  while (Date.now() < deadline && deps.runs.get('pid-1')?.state !== 'unknown') {
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  const finalRecord = deps.runs.get('pid-1')
+  assert.equal(finalRecord?.state, 'unknown')
+  assert.ok(typeof finalRecord?.finishedAt === 'number', '后台超时也要写 finishedAt')
+  assert.equal(finalRecord?.error?.code, 'wait_timeout', '后台超时要有 error 说明')
+  stopAllWatchers()
   fs.rmSync(deps._dir, { recursive: true, force: true })
 })
 

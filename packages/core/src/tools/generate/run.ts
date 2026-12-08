@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import { hasPreset, normalizedPresets } from '../../workflow/index.js'
 import { resolveOutputDir } from '../../foundation/paths.js'
-import { applyOverrides, codeOrDefault, finalStateOf, overrideNotes, recallRun, recordArtifacts, resumeRun, submitWorkflow, sweepRun, waitForRun, watchRun } from '../../run/index.js'
+import { applyOverrides, codeOrDefault, finalStateOf, hasWatcher, overrideNotes, recallRun, recordArtifacts, resumeRun, submitWorkflow, sweepRun, waitForRun, watchRun } from '../../run/index.js'
 import type { PendingRun, RunOutcome } from '../../run/index.js'
 import { buildSurface, readEntry } from '../../workflow/index.js'
 import { detectFormat, formatHint } from '../../workflow/detect.js'
@@ -151,7 +151,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
           description: '套用一个预设（模板 `.meta.json` 里配好的一组默认 vars）。预设先铺底，'
             + '同时传的 `vars` 覆盖它。用 `comfyui_workflow` 看有哪些预设。',
         },
-        outputPath: { type: 'string', description: '产物落盘目录；不传用配置的 outputDir' },
+        outputPath: { type: 'string', description: '产物落盘目录（仅接受目录路径，不要带文件名如 .png）；不传用配置的 outputDir' },
         ...waitSchema(deps,
           '要不要同步等到出图。不传时按配置 `runWait`（内置默认 async：提交后立刻返回 promptId，'
           + '出完图插件主动通知对话）；`false` 强制不等；`true` 等到产物落盘或超时；'
@@ -200,38 +200,113 @@ export function runTool(deps: ToolDeps): ToolSpec {
           return { ok: false, code: 'invalid_output_path', message: error instanceof Error ? error.message : String(error) }
         }
         try {
-          const outcome = await resumeRun(deps.client!, resumeId, { outputDir: resumeOutputDir })
-          // 续查成功也要收敛注册表 —— 否则"wait 遇 5xx 写 unknown、用户照提示续查、
-          // 真拿到产物，记录还是 unknown"这种自相矛盾就永远在。这正是 P1 要消灭的东西。
+          if (deps.driver !== undefined) deps.driver.runs.assertWritable(resumeOutputDir, sessionDir)
+          else deps.assertWritable(resumeOutputDir, exec?.agent)
+        } catch (error) {
+          return { ok: false, code: 'forbidden_output', message: error instanceof Error ? error.message : String(error) }
+        }
+
+        const { shouldWait: resumeShouldWait, waitMs: resumeWaitMs } = resolveWait(deps, args.wait)
+        const knownBefore = recallRun(resumeId)
+        const recordBefore = deps.runs.get(resumeId)
+        const resumeWorkflowId = knownBefore?.workflowId ?? recordBefore?.workflowId ?? 'unknown'
+        const resumeWorkflowHash = knownBefore?.workflowHash ?? ''
+        const resumeTags = knownBefore?.tags
+
+        try {
+          // 续查同样遵守 wait 参数：传了 wait: 120000 / true（或全局 sync）时阻塞等到出图或超时，
+          // 而不是无视 wait 立刻返回 waitedMs: 0。
+          const outcome = resumeShouldWait
+            ? await waitForRun(deps.client!, resumeId, {
+              timeoutMs: resumeWaitMs,
+              pollIntervalMs: deps.pollIntervalMs,
+              fallback: {
+                outputDir: resumeOutputDir,
+                workflowId: resumeWorkflowId,
+                workflowHash: resumeWorkflowHash,
+                ...(knownBefore?.effective === undefined ? {} : { effective: knownBefore.effective }),
+                ...(resumeTags === undefined ? {} : { tags: resumeTags }),
+              },
+              signal: exec?.signal,
+              registry: deps.runs,
+              progressStream: deps.progressStream?.() === true,
+              onProgress: exec?.onProgress,
+              logger: deps.logger,
+            })
+            : await resumeRun(deps.client!, resumeId, { outputDir: resumeOutputDir })
+
           if ('pending' in outcome) {
-            deps.runs.update(resumeId, { state: 'unknown', queuePosition: undefined })
-          } else {
-            deps.runs.update(resumeId, {
-              state: 'done',
-              finishedAt: Date.now(),
-              queuePosition: undefined,
-              artifacts: outcome.artifacts.map(artifact => ({
-                path: artifact.path,
-                bytes: artifact.bytes,
-                ...(artifact.width === undefined ? {} : { width: artifact.width }),
-                ...(artifact.height === undefined ? {} : { height: artifact.height }),
-              })),
-            })
-            // 续查拿到了产物：索引也要补一行。
-            //
-            // 这条路径原来只收敛注册表 —— 而它最常见的场景恰恰是"插件重启后 watcher
-            // 已经死在上一进程里，用户拿 promptId 回来问结果"。图能拿到、相册里却永远
-            // 没有那一行（按工作流/标签都筛不出来）。
-            // 与还活着的 watcher 撞车时由 `recordArtifacts` 的去重挡住（同一 promptId+path）。
-            const known = recallRun(resumeId)
-            recordArtifacts(outcome, {
-              index: deps.index,
-              workflowId: outcome.workflowId,
-              workflowHash: known?.workflowHash ?? '',
-              ...(known?.tags === undefined ? {} : { tags: known.tags }),
-              ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
-            })
+            // 续查确认任务仍在跑：绝不把活跃记录覆写成终态 unknown；
+            // 若后台还没有 watcher 在盯（例如进程重启过或历史记录），顺手挂上后台接管继续收图。
+            const deliverNotice = exec?.deliverNotice
+            const canNotify = deliverNotice !== undefined
+            if (!hasWatcher(resumeId)) {
+              if (recordBefore === undefined) {
+                deps.runs.submit(resumeId, resumeWorkflowId, undefined, exec?.callId)
+              } else if (recordBefore.state === 'unknown') {
+                deps.runs.update(resumeId, { state: 'running', finishedAt: undefined, error: undefined, stale: undefined })
+              }
+              if (deliverNotice === undefined) {
+                sweepFallback(deps, resumeId, resumeWorkflowId, resumeOutputDir, {
+                  workflowHash: resumeWorkflowHash,
+                  ...(resumeTags === undefined || resumeTags.length === 0 ? {} : { tags: resumeTags }),
+                })
+              } else {
+                watchRun({
+                  client: deps.client!,
+                  deliverNotice,
+                  promptId: resumeId,
+                  outputDir: resumeOutputDir,
+                  intervalMs: deps.pollIntervalMs,
+                  registry: deps.runs,
+                  progressStream: deps.progressStream?.() === true,
+                  onCollected: collected => {
+                    recordArtifacts(collected, {
+                      index: deps.index,
+                      workflowId: collected.workflowId !== '' ? collected.workflowId : resumeWorkflowId,
+                      workflowHash: resumeWorkflowHash,
+                      ...(resumeTags === undefined || resumeTags.length === 0 ? {} : { tags: resumeTags }),
+                      ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
+                    })
+                    onDeliverables(collected.artifacts.map(artifact => ({ path: artifact.path })))
+                  },
+                  ...(deps.logger === undefined ? {} : { logger: deps.logger }),
+                })
+              }
+            }
+            const formatted = formatOutcome(outcome, deps)
+            return {
+              ...formatted,
+              detached: true,
+              hint: canNotify
+                ? '还在出图，已由后台继续盯着：出图后会自动收进相册并在对话里通知你；也可以稍后再用 comfyui_run 传 promptId 续查。'
+                : formatted.hint,
+            }
           }
+
+          deps.runs.update(resumeId, {
+            state: 'done',
+            finishedAt: Date.now(),
+            queuePosition: undefined,
+            progress: undefined,
+            artifacts: outcome.artifacts.map(artifact => ({
+              path: artifact.path,
+              bytes: artifact.bytes,
+              ...(artifact.width === undefined ? {} : { width: artifact.width }),
+              ...(artifact.height === undefined ? {} : { height: artifact.height }),
+            })),
+          })
+          // 续查拿到了产物：索引与交付物都要补齐。
+          // 与还活着的 watcher 撞车时由 `recordArtifacts` 的去重挡住（同一 promptId+path）。
+          const known = recallRun(resumeId) ?? knownBefore
+          recordArtifacts(outcome, {
+            index: deps.index,
+            workflowId: outcome.workflowId,
+            workflowHash: known?.workflowHash ?? resumeWorkflowHash,
+            ...(known?.tags === undefined ? {} : { tags: known.tags }),
+            ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
+          })
+          onDeliverables(outcome.artifacts.map(artifact => ({ path: artifact.path })))
           return formatOutcome(outcome, deps)
         } catch (error) {
           // 续查失败同样按二维判据收敛：确定的写 failed，网络类写 unknown
@@ -241,6 +316,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
             state: definite ? 'failed' : 'unknown',
             finishedAt: definite ? Date.now() : undefined,
             queuePosition: undefined,
+            progress: undefined,
             error: { code, message: error instanceof Error ? error.message : String(error) },
           })
           return failureOf(error)
@@ -365,8 +441,8 @@ export function runTool(deps: ToolDeps): ToolSpec {
           ...(tags.length === 0 ? {} : { tags }),
         })
 
-        // 登记到运行表：提交之后那几分钟用户看不到任何东西，靠这张表补。
-        deps.runs.submit(submitted.promptId, loaded.workflowId)
+        // 登记到运行表（带上 callId，供同步等待期的对话卡片按 callId 实时轮询进度与预览）。
+        deps.runs.submit(submitted.promptId, loaded.workflowId, undefined, exec?.callId)
 
         // 提交成功之后才消耗覆盖：参数名写错（variable_unknown）、缺节点、ComfyUI 拒收
         // 这些都不该让覆盖消失 —— 用户改完重跑，还得用它。
@@ -435,11 +511,16 @@ export function runTool(deps: ToolDeps): ToolSpec {
               workflowId: loaded.workflowId,
               workflowHash: loaded.surface.workflowHash,
               effective: submitted.effective,
+              ...(tags.length === 0 ? {} : { tags }),
             },
             // 宿主取消（用户点停止、轮次被打断）时别再空转：立刻返回 pending 并转后台。
             // 不传的话，取消后工具会一直等到 waitMs 才返回，而宿主早已把结果改写成
             // `ABORTED` 丢掉 —— 图出来了也没人收。
             signal: exec?.signal,
+            registry: deps.runs,
+            progressStream: deps.progressStream?.() === true,
+            onProgress: exec?.onProgress,
+            logger: deps.logger,
           })
         } catch (error) {
           // 可重试的（5xx / 网络）不该让这次运行变成"失败"，更不该把记录留在 queued：
@@ -525,25 +606,19 @@ export function runTool(deps: ToolDeps): ToolSpec {
               ...((preNotes.length + submitted.notes.length) > 0 ? { notes: [...preNotes, ...submitted.notes] } : {}),
             }
           }
-          // wait 超时：不标 failed（任务可能还在 ComfyUI 那边跑），标 unknown。
-          // 不收敛终态的话，这条记录会永远停在 running/queued，comfyui_runs
-          // 会一直答"还在跑"。finishedAt 与 error 也要写，不然面板上耗时永涨、
-          // 且没有任何线索可排查。
-          deps.runs.update(submitted.promptId, {
-            state: 'unknown',
-            finishedAt: Date.now(),
-            queuePosition: undefined,
-            error: {
-              code: 'wait_timeout',
-              message: `等了 ${Math.round(outcome.waitedMs / 1000)} 秒仍未出图。`,
-            },
-          })
-          // pending 分支走 formatOutcome，它不认识 preNotes —— 在这里补上，
-          // 否则 wait 超时时"已应用覆盖"这句会消失（异步与完成分支都有）。
-          // `submitted.notes` 里有 200 响应带出的 node_errors 警告：而"参数被判非法
-          // → 那条链不产出"的典型后果正是等到超时，这句最该在这里出现。
+          // 同步 wait 超时：ComfyUI 侧仍在继续跑。必须交给后台 watcher/sweep 接管收图、
+          // 落盘、写 sidecar、登记索引并收敛终态；严禁在这里提前写成终态 unknown（否则卡片
+          // 立刻停表，图出完也滞留在 ComfyUI output 目录拿不回来）。
+          const deliverNotice = exec?.deliverNotice
+          const canNotify = deliverNotice !== undefined
+          attachBackground(deliverNotice)
+          const formatted = formatOutcome(outcome, deps)
           return {
-            ...formatOutcome(outcome, deps),
+            ...formatted,
+            detached: true,
+            hint: canNotify
+              ? '同步等待预算已到，但 ComfyUI 侧不会中断；插件已转入后台继续等图，出图后会自动收进相册并在对话里通知你。也可以随时用 comfyui_run 传 promptId 续查。'
+              : '同步等待预算已到，但 ComfyUI 侧不会中断；插件已转入后台继续收图并落盘登记资产，稍后可用 comfyui_run 传 promptId 续查。',
             ...((preNotes.length + submitted.notes.length) > 0 ? { notes: [...preNotes, ...submitted.notes] } : {}),
           }
         }
@@ -570,6 +645,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
           state: 'done',
           finishedAt: Date.now(),
           queuePosition: undefined,
+          progress: undefined,
           artifacts: outcome.artifacts.map(artifact => ({
             path: artifact.path,
             bytes: artifact.bytes,

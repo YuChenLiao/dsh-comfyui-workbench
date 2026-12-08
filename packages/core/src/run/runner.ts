@@ -5,9 +5,11 @@ import path from 'node:path'
 import { mimeOfPath } from '../media/constants.js'
 
 import { ensureDir } from '../foundation/paths.js'
+import type { LoggerLike } from '../foundation/logger.js'
 import { readPngTextChunks } from '../media/png-text.js'
 import { codeOf, isFatalRunError, isRetryable, TRANSIENT_LIMIT } from './policy.js'
 import type { ComfyClient, HistoryEntry } from '../comfy/index.js'
+import { watchProgress } from '../comfy/progress.js'
 import {
   asRunError,
   availableModels,
@@ -909,6 +911,38 @@ async function collectArtifactsOnce(
   }
 }
 
+/** 同步等待期间写入进度与队列状态的最小注册表面。 */
+interface WaitRegistry {
+  update: (promptId: string, patch: object) => void
+  get: (promptId: string) => { state?: string; startedAt?: number } | undefined
+  setPreview?: (promptId: string, mime: string, bytes: Uint8Array) => void
+}
+
+/** 同步等待期间顺带同步一次 `/queue` 状态，供卡片显示排队位次与“出图中”。 */
+async function syncWaitQueue(
+  client: ComfyClient,
+  promptId: string,
+  registry: WaitRegistry | undefined,
+): Promise<void> {
+  if (registry === undefined || typeof client.queue !== 'function') return
+  try {
+    const queue = await client.queue()
+    const runningAt = queue.running.indexOf(promptId)
+    const pendingAt = queue.pending.indexOf(promptId)
+    if (runningAt >= 0) {
+      registry.update(promptId, {
+        state: 'running',
+        startedAt: registry.get(promptId)?.startedAt ?? Date.now(),
+        queuePosition: 0,
+      })
+    } else if (pendingAt >= 0) {
+      registry.update(promptId, { state: 'queued', queuePosition: pendingAt + 1 })
+    }
+  } catch {
+    // 观测类查询失败不影响等待主流程
+  }
+}
+
 /**
  * 等一次已提交的运行出结果。
  *
@@ -924,7 +958,13 @@ export async function waitForRun(
   options: {
     timeoutMs: number
     pollIntervalMs: number
-    fallback: { outputDir: string; workflowId?: string; workflowHash?: string; effective?: Record<string, unknown> }
+    fallback: {
+      outputDir: string
+      workflowId?: string
+      workflowHash?: string
+      effective?: Record<string, unknown>
+      tags?: string[]
+    }
     onStage?: (stage: 'waiting' | 'fetching') => void
     /**
      * 调用方的取消信号。
@@ -934,6 +974,14 @@ export async function waitForRun(
      * 继续空转，而宿主早已把结果改写成 `ABORTED`，图白跑。
      */
     signal?: AbortSignal | undefined
+    /** 运行注册表：同步等待期间同步写入排队位次、采样百分比与潜空间预览帧。 */
+    registry?: WaitRegistry | undefined
+    /** 是否订阅 `/ws` 精确进度与潜空间预览。 */
+    progressStream?: boolean
+    /** 宿主工具进度回调（如 MCP / DSH 进度通道）。 */
+    onProgress?: ((progress: { value: number; max: number; node?: string }) => void) | undefined
+    /** 降级日志。 */
+    logger?: LoggerLike | undefined
   },
 ): Promise<RunOutcome | PendingRun> {
   const startedAt = Date.now()
@@ -952,34 +1000,149 @@ export async function waitForRun(
   })
 
   if (cancelled()) return abortedPending()
-  /**
-   * 连续的可重试失败次数。
-   *
-   * 与 watchRun / sweepRun 共用同一套容忍度：ComfyUI 重启窗口里 `/history` 报 5xx
-   * 很常见，一次就放弃会让 `wait: true` 在 46ms 内返回 pending，而任务其实还在跑。
-   * 确定终态（execution_failed / auth_failed）仍然立即抛。
-   */
-  let transientFailures = 0
-  /**
-   * 收集产物失败的次数，与 {@link transientFailures} **分开计**。
-   *
-   * 共用一个计数器会死循环：`checkRun` 成功后会把计数清零，而 `collectArtifacts`
-   * 的 `no_output` 在清零之后才抛 —— 每轮都从 0 开始数，永远到不了上限。
-   */
-  let collectFailures = 0
 
-  for (;;) {
-    if (cancelled()) return abortedPending()
-    let state
-    try {
-      state = await checkRun(client, promptId, options.signal === undefined ? undefined : { signal: options.signal })
-      transientFailures = 0
-    } catch (error) {
+  let stopProgress: () => void = () => {}
+  if (
+    options.progressStream === true
+    && (options.registry !== undefined || options.onProgress !== undefined)
+    && typeof client.baseUrl === 'string'
+    && client.baseUrl !== ''
+  ) {
+    stopProgress = watchProgress(client.baseUrl, promptId, tick => {
+      try {
+        const current = options.registry?.get(promptId)
+        const patch: Record<string, unknown> = {
+          progress: {
+            value: tick.value,
+            max: tick.max,
+            ...(tick.node === undefined ? {} : { node: tick.node }),
+          },
+        }
+        if (current?.state === 'queued') {
+          patch.state = 'running'
+          patch.startedAt = current.startedAt ?? Date.now()
+          patch.queuePosition = 0
+        }
+        options.registry?.update(promptId, patch)
+      } catch {
+        // 写不进去不影响等待
+      }
+      try {
+        options.onProgress?.(tick)
+      } catch {
+        // 外部进度回调抛错不影响出图
+      }
+    }, {
+      ...(typeof client.clientId === 'string' && client.clientId.length > 0 ? { clientId: client.clientId } : {}),
+      onPreview: frame => {
+        try {
+          options.registry?.setPreview?.(promptId, frame.mime, frame.bytes)
+        } catch {
+          // 预览帧存储失败不影响出图
+        }
+      },
+      ...(options.logger === undefined ? {} : { logger: options.logger }),
+    })
+  }
+
+  try {
+    /**
+     * 连续的可重试失败次数。
+     *
+     * 与 watchRun / sweepRun 共用同一套容忍度：ComfyUI 重启窗口里 `/history` 报 5xx
+     * 很常见，一次就放弃会让 `wait: true` 在 46ms 内返回 pending，而任务其实还在跑。
+     * 确定终态（execution_failed / auth_failed）仍然立即抛。
+     */
+    let transientFailures = 0
+    /**
+     * 收集产物失败的次数，与 {@link transientFailures} **分开计**。
+     *
+     * 共用一个计数器会死循环：`checkRun` 成功后会把计数清零，而 `collectArtifacts`
+     * 的 `no_output` 在清零之后才抛 —— 每轮都从 0 开始数，永远到不了上限。
+     */
+    let collectFailures = 0
+
+    for (;;) {
       if (cancelled()) return abortedPending()
-      if (isFatalRunError(error)) throw error
-      transientFailures += 1
-      if (transientFailures >= TRANSIENT_LIMIT) throw error
-      // 还没到上限：当作"这次没查到"，继续等
+      await syncWaitQueue(client, promptId, options.registry)
+      if (cancelled()) return abortedPending()
+      let state
+      try {
+        state = await checkRun(client, promptId, options.signal === undefined ? undefined : { signal: options.signal })
+        transientFailures = 0
+      } catch (error) {
+        if (cancelled()) return abortedPending()
+        if (isFatalRunError(error)) throw error
+        transientFailures += 1
+        if (transientFailures >= TRANSIENT_LIMIT) throw error
+        // 还没到上限：当作"这次没查到"，继续等
+        if (Date.now() > deadline) {
+          return {
+            ok: true,
+            pending: true,
+            reason: 'timeout',
+            promptId,
+            waitedMs: Date.now() - startedAt,
+            hint: `连续 ${transientFailures} 次查询失败（${error instanceof Error ? error.message : String(error)}）。任务可能还在跑，用 comfyui_run 传这个 promptId 续查。`,
+          }
+        }
+        await sleepUnlessAborted(options.pollIntervalMs, options.signal)
+        continue
+      }
+
+      if (state.done && state.entry !== undefined) {
+        options.onStage?.('fetching')
+        const remaining = deadline - Date.now()
+        // 预算已经用完：图是出来了，但再开始下载只会把调用挂得更久。
+        // 返回 pending 让调用方续查（续查没有预算限制），比硬报失败友好。
+        if (remaining <= 0) {
+          return {
+            ok: true,
+            pending: true,
+            reason: 'output_timeout',
+            promptId,
+            waitedMs: Date.now() - startedAt,
+            hint: '图已经生成，但这次调用的等待预算用完了，产物还没下载。用同一个工具传 promptId 续查即可取回。',
+          }
+        }
+        const context = recallRun(promptId) ?? {
+          workflowId: options.fallback.workflowId ?? 'unknown',
+          workflowHash: options.fallback.workflowHash ?? '',
+          outputDir: options.fallback.outputDir,
+          effective: options.fallback.effective ?? {},
+          writeMetadata: true,
+          submittedAt: startedAt,
+          ...(options.fallback.tags === undefined ? {} : { tags: options.fallback.tags }),
+        }
+        try {
+          return await collectArtifacts(client, promptId, state.entry, context, {
+            budgetMs: remaining,
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+          })
+        } catch (error) {
+          if (cancelled()) return abortedPending()
+          // 下载预算耗尽不是"任务失败"，只是这次没取回来：同样转成 pending。
+          if (codeOf(error) === 'output_timeout') {
+            return {
+              ok: true,
+              pending: true,
+              reason: 'output_timeout',
+              promptId,
+              waitedMs: Date.now() - startedAt,
+              hint: '图已经生成，但等待预算内没下载完。用同一个工具传 promptId 续查即可取回；'
+                + '也可以直接去 ComfyUI 的 output 目录拿。',
+            }
+          }
+          // `no_output`（完成了但产物还没落盘）也走"再等等"—— ComfyUI 写 outputs
+          // 与 SaveImage 落盘之间有个竞态窗，首次读不到很常见。真正的确定终态
+          //（execution_failed / auth_failed）仍立即抛。
+          if (!isRetryable(error)) throw error
+          collectFailures += 1
+          if (collectFailures >= TRANSIENT_LIMIT) throw error
+          await sleepUnlessAborted(options.pollIntervalMs, options.signal)
+          continue
+        }
+      }
       if (Date.now() > deadline) {
         return {
           ok: true,
@@ -987,76 +1150,17 @@ export async function waitForRun(
           reason: 'timeout',
           promptId,
           waitedMs: Date.now() - startedAt,
-          hint: `连续 ${transientFailures} 次查询失败（${error instanceof Error ? error.message : String(error)}）。任务可能还在跑，用 comfyui_run 传这个 promptId 续查。`,
+          hint: '还在出图。用同一个工具传 promptId 续查；这次调用结束后 ComfyUI 侧不会中断。',
         }
       }
       await sleepUnlessAborted(options.pollIntervalMs, options.signal)
-      continue
     }
-
-    if (state.done && state.entry !== undefined) {
-      options.onStage?.('fetching')
-      const remaining = deadline - Date.now()
-      // 预算已经用完：图是出来了，但再开始下载只会把调用挂得更久。
-      // 返回 pending 让调用方续查（续查没有预算限制），比硬报失败友好。
-      if (remaining <= 0) {
-        return {
-          ok: true,
-          pending: true,
-          reason: 'output_timeout',
-          promptId,
-          waitedMs: Date.now() - startedAt,
-          hint: '图已经生成，但这次调用的等待预算用完了，产物还没下载。用同一个工具传 promptId 续查即可取回。',
-        }
-      }
-      const context = recallRun(promptId) ?? {
-        workflowId: options.fallback.workflowId ?? 'unknown',
-        workflowHash: options.fallback.workflowHash ?? '',
-        outputDir: options.fallback.outputDir,
-        effective: options.fallback.effective ?? {},
-        writeMetadata: true,
-        submittedAt: startedAt,
-      }
-      try {
-        return await collectArtifacts(client, promptId, state.entry, context, {
-          budgetMs: remaining,
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
-        })
-      } catch (error) {
-        if (cancelled()) return abortedPending()
-        // 下载预算耗尽不是"任务失败"，只是这次没取回来：同样转成 pending。
-        if (codeOf(error) === 'output_timeout') {
-          return {
-            ok: true,
-            pending: true,
-            reason: 'output_timeout',
-            promptId,
-            waitedMs: Date.now() - startedAt,
-            hint: '图已经生成，但等待预算内没下载完。用同一个工具传 promptId 续查即可取回；'
-              + '也可以直接去 ComfyUI 的 output 目录拿。',
-          }
-        }
-        // `no_output`（完成了但产物还没落盘）也走"再等等"—— ComfyUI 写 outputs
-        // 与 SaveImage 落盘之间有个竞态窗，首次读不到很常见。真正的确定终态
-        //（execution_failed / auth_failed）仍立即抛。
-        if (!isRetryable(error)) throw error
-        collectFailures += 1
-        if (collectFailures >= TRANSIENT_LIMIT) throw error
-        await sleepUnlessAborted(options.pollIntervalMs, options.signal)
-        continue
-      }
+  } finally {
+    try {
+      stopProgress()
+    } catch {
+      // 忽略退订错误
     }
-    if (Date.now() > deadline) {
-      return {
-        ok: true,
-        pending: true,
-        reason: 'timeout',
-        promptId,
-        waitedMs: Date.now() - startedAt,
-        hint: '还在出图。用同一个工具传 promptId 续查；这次调用结束后 ComfyUI 侧不会中断。',
-      }
-    }
-    await sleepUnlessAborted(options.pollIntervalMs, options.signal)
   }
 }
 

@@ -28,10 +28,12 @@ import type { PreviewFrame } from './preview-frame.js'
 
 /** 进度回调。 */
 export interface ProgressTick {
-  /** 已完成的值。 */
+  /** 已完成步数。 */
   value: number
-  /** 总值；0 表示未知。 */
+  /** 总步数；0 表示未知。 */
   max: number
+  /** 当前正在执行的节点 id（ComfyUI progress 事件提供）。 */
+  node?: string
 }
 
 export type { PreviewFrame }
@@ -254,8 +256,9 @@ export function watchProgress(
 
       const value = typeof parsed.data?.value === 'number' ? parsed.data.value : undefined
       const max = typeof parsed.data?.max === 'number' ? parsed.data.max : undefined
+      const node = typeof parsed.data?.node === 'string' && parsed.data.node !== '' ? parsed.data.node : undefined
       if (value === undefined) return
-      const tick: ProgressTick = { value, max: max ?? 0 }
+      const tick: ProgressTick = { value, max: max ?? 0, ...(node === undefined ? {} : { node }) }
       for (const sub of subs) {
         try {
           sub.onTick(tick)

@@ -22,6 +22,8 @@ export interface SettledRun {
   ok: boolean
   /** 原本要投递给会话的那段文本（失败时就是错误说明）。 */
   text: string
+  /** 实际生效参数摘要（seed / steps / 尺寸 / prompt 摘要），便于通知直观核对。 */
+  summary?: string
   /** 产物路径（成功时）。只给路径时汇总里就只有路径。 */
   artifacts?: string[]
   /** 产物的结构化信息（有就带上宽高与体积，汇总更像单条通知）。 */
@@ -34,6 +36,7 @@ export interface ArtifactLine {
   width?: number
   height?: number
   bytes?: number
+  summary?: string
 }
 
 /**
@@ -154,7 +157,8 @@ export class BatchCollector {
           ? ` · ${artifact.width}×${artifact.height}`
           : ''
         const bytes = artifact.bytes === undefined ? '' : ` · ${Math.round(artifact.bytes / 1024)} KB`
-        lines.push(`- ${artifact.path}${size}${bytes}`)
+        const summary = artifact.summary !== undefined && artifact.summary !== '' ? ` · ${artifact.summary}` : ''
+        lines.push(`- ${artifact.path}${size}${bytes}${summary}`)
       }
     }
 
@@ -189,9 +193,15 @@ export class BatchCollector {
 
   /** 从一条结果里取出产物行。`text` 里没有结构化信息时退回空数组。 */
   private artifactsOf(run: SettledRun): ArtifactLine[] {
-    if (run.artifactDetails !== undefined && run.artifactDetails.length > 0) return run.artifactDetails
+    if (run.artifactDetails !== undefined && run.artifactDetails.length > 0) {
+      return run.summary === undefined || run.summary === ''
+        ? run.artifactDetails
+        : run.artifactDetails.map(detail => (detail.summary === undefined ? { ...detail, summary: run.summary } : detail))
+    }
     if (run.artifacts === undefined) return []
-    return run.artifacts.map(path => ({ path }))
+    return run.artifacts.map(path => (
+      run.summary === undefined || run.summary === '' ? { path } : { path, summary: run.summary }
+    ))
   }
 
   /** 停掉超时定时器（插件卸载或调用方取消）。 */

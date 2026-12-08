@@ -66,6 +66,8 @@ export interface RunRecord {
   state: RunState
   /** 属于哪一批（批量提交时）。 */
   batchId?: string
+  /** 发起这次运行的工具调用 id（与对话流 ToolRunCard 的 callId 同源，供同步执行期轮询进度）。 */
+  callId?: string
   submittedAt: number
   startedAt?: number
   finishedAt?: number
@@ -201,8 +203,9 @@ export class RunRegistry {
    * @param promptId - ComfyUI 给的 id。
    * @param workflowId - 工作流 id。
    * @param batchId - 批量提交时的批次标识。
+   * @param callId - 工具调用 id（同步/异步卡片实时查询进度用）。
    */
-  submit(promptId: string, workflowId: string, batchId?: string): void {
+  submit(promptId: string, workflowId: string, batchId?: string, callId?: string): void {
     this.trim()
     this.records.set(promptId, {
       promptId,
@@ -211,6 +214,7 @@ export class RunRegistry {
       state: 'queued',
       submittedAt: Date.now(),
       ...(batchId === undefined ? {} : { batchId }),
+      ...(callId === undefined || callId === '' ? {} : { callId }),
     })
     this.scheduleFlush()
   }
@@ -270,13 +274,14 @@ export class RunRegistry {
   /**
    * 列出记录。
    *
-   * @param filter - 按状态筛；不传则全部。
+   * @param filter - 按状态 / 批次 / 工具调用 id 筛；不传则全部。
    * @param limit - 最多几条，默认 20。
    */
-  list(filter?: { state?: string; batchId?: string; limit?: number }): RunRecord[] {
+  list(filter?: { state?: string; batchId?: string; callId?: string; limit?: number }): RunRecord[] {
     let all = [...this.records.values()]
     if (filter?.state !== undefined) all = all.filter(record => record.state === filter.state)
     if (filter?.batchId !== undefined) all = all.filter(record => record.batchId === filter.batchId)
+    if (filter?.callId !== undefined) all = all.filter(record => record.callId === filter.callId)
     all.sort((a, b) => b.seq - a.seq)
     return all.slice(0, Math.max(1, Math.min(200, filter?.limit ?? 20)))
   }

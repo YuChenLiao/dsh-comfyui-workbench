@@ -71,12 +71,14 @@ export interface Override {
  * TS 的结构化类型让两者可以直接互传。
  */
 export interface RunsLike {
-  submit: (promptId: string, workflowId: string, batchId?: string) => void
+  submit: (promptId: string, workflowId: string, batchId?: string, callId?: string) => void
   update: (promptId: string, patch: object) => void
   get: (promptId: string) => RunRecordLike | undefined
-  list: (filter?: { state?: string; batchId?: string; limit?: number }) => RunRecordLike[]
+  list: (filter?: { state?: string; batchId?: string; callId?: string; limit?: number }) => RunRecordLike[]
   activeCount: () => number
   flush: () => void
+  /** 存一帧潜空间预览（可选：测试 mock 或裁剪部署可不提供）。 */
+  setPreview?: (promptId: string, mime: string, bytes: Uint8Array) => void
 }
 
 /** 一条运行记录的读出形状（只声明工具层用到的字段）。 */
@@ -85,6 +87,7 @@ export interface RunRecordLike {
   workflowId: string
   state: string
   batchId?: string
+  callId?: string
   submittedAt: number
   startedAt?: number
   finishedAt?: number

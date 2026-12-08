@@ -104,7 +104,7 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
           description: "换 seed。给数字则用它（count>1 时依次 +1）；给 'random' 则每张独立随机；不给则沿用原值递增。",
         },
         count: { type: 'integer', description: `出几张，默认 1，上限 ${MAX_COUNT}。` },
-        outputPath: { type: 'string', description: '产物目录；不传用会话目录。' },
+        outputPath: { type: 'string', description: '产物落盘目录（仅接受目录路径，不要带文件名如 .png）；不传用会话目录。' },
         ...waitSchema(deps,
           '是否同步等出图：不传时按配置 `runWait`（内置默认 async，异步 + 完成后通知）；'
           + 'false 强制不等；true 等到产物落盘；也可以直接给毫秒数表示等多久。'
@@ -282,7 +282,7 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
             ...(tags.length === 0 ? {} : { tags }),
           })
           activePromptId = result.promptId
-          deps.runs.submit(result.promptId, loaded.workflowId)
+          deps.runs.submit(result.promptId, loaded.workflowId, undefined, exec?.callId)
 
           if (wait) {
             // 同步等：与管理工具的 done 收敛一致，并在拿到产物时登记索引（tags 才有去处）
@@ -295,15 +295,18 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
                 workflowId: loaded.workflowId,
                 workflowHash: loaded.surface.workflowHash,
                 effective: result.effective,
+                ...(tags.length === 0 ? {} : { tags }),
               },
               // 取消时立刻收手；pending 分支已经把这条转给后台 watcher。
               signal: exec?.signal,
+              registry: deps.runs,
+              progressStream: deps.progressStream?.() === true,
+              onProgress: exec?.onProgress,
+              logger: deps.logger,
             })
             if ('pending' in outcome) {
-              const isDetached = outcome.aborted === true || outcome.reason === 'output_timeout'
-              if (!isDetached) {
-                deps.runs.update(result.promptId, { state: 'unknown', queuePosition: undefined })
-              }
+              // 紧接着会由后台 watchRun / sweepRun 接管：保留活跃态供卡片继续显示进度与预览，
+              // 绝不在这里提前写成终态 unknown。
               submitted.push({
                 promptId: result.promptId,
                 pending: true,
@@ -346,6 +349,7 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
                 state: 'done',
                 finishedAt: Date.now(),
                 queuePosition: undefined,
+                progress: undefined,
                 artifacts: outcome.artifacts.map(artifact => ({
                   path: artifact.path,
                   bytes: artifact.bytes,

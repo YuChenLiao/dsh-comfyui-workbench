@@ -101,12 +101,24 @@ test('run_batch 异步 + 无 agent 也会收敛（不能停在 queued）', async
   fs.rmSync(deps._dir, { recursive: true, force: true })
 })
 
-test('run_batch 的 wait 超时 + 无 agent 也继续收敛到 done', async () => {
+test('run_batch 的 wait 超时 + 无 agent 保留活跃态并继续收敛到 done', async () => {
+  let done = false
   const deps = makeDeps({ neverDone: true })
+  deps.client.history = async () => {
+    if (!done) return undefined
+    return {
+      status: { status_str: 'success', completed: true },
+      outputs: { 7: { images: [{ filename: 'b.png', subfolder: '', type: 'output' }] } },
+    }
+  }
   const tool = runBatchTool(deps)
-  await tool.execute({ workflow: { path: deps._file }, runs: [{ vars: { seed: 1 } }], wait: true, timeoutMs: 1_000 })
+  await tool.execute({ workflow: { path: deps._file }, runs: [{ vars: { seed: 1 } }], wait: 1_000 })
   const record = deps.runs.list({ limit: 1 })[0]
-  assert.equal(record?.state, 'unknown', '超时先标 unknown')
+  assert.notEqual(record?.state, 'unknown', '已挂后台 sweep 接管，不该提前标 unknown')
+
+  done = true
+  await waitFor(() => deps.runs.list({ limit: 1 })[0]?.state === 'done')
+  assert.equal(deps.runs.list({ limit: 1 })[0]?.state, 'done', '后台 sweep 应把超时项继续收敛到 done')
   fs.rmSync(deps._dir, { recursive: true, force: true })
 })
 

@@ -16,7 +16,7 @@ export {
   submitWorkflow,
   waitForRun,
 } from './runner.js'
-export { stopAllWatchers, sweepRun, watchRun } from './notify.js'
+export { hasWatcher, stopAllWatchers, sweepRun, watchRun } from './notify.js'
 export type { CollectedCallback } from './notify.js'
 export { recordArtifacts } from './record.js'
 export type { RecordableOutcome, RecordOptions } from './record.js'

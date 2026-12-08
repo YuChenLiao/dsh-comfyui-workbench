@@ -16,11 +16,12 @@ import { recordArtifacts, sweepRun } from '../../run/index.js'
 import { applyOverrides, overrideNotes } from '../../run/overrides.js'
 import { BatchCollector } from '../../run/batch-notify.js'
 import { codeOf, finalStateOf } from '../../run/policy.js'
-import { asString, resolveWait, waitSchema } from '../types.js'
+import { asRecord, asString, resolveWait, waitSchema } from '../types.js'
 import type { ToolDeps } from '../types.js'
 import type { ToolSpec } from '../types.js'
 import { resolveOutputDir } from '../../foundation/paths.js'
 import { watchRun } from '../../run/notify.js'
+import type { IOSlot } from '../../workflow/types.js'
 
 /** 一次最多提交几个。 */
 const MAX_RUNS = 20
@@ -79,10 +80,47 @@ interface RunResultItem {
   pending?: boolean
   /** wait=true 且已出图时的产物路径。 */
   artifacts?: string[]
+  /** 实际生效的变量值（含 vars 铺底 + grid/单条覆盖 + 模板默认），便于对账。 */
+  effectiveVars?: Record<string, unknown>
   /** 覆盖提示与预检提示。 */
   notes?: string[]
   /** pending 且没有会话通道时的提示。 */
   hint?: string
+}
+
+/** 构造紧凑参数摘要（用于批量汇总通知回显）。 */
+function summarizeEffectiveVars(effective: Record<string, unknown>): string {
+  const parts: string[] = []
+  const seed = effective.seed ?? effective.noise_seed
+  if (typeof seed === 'number' || typeof seed === 'string') parts.push(`seed=${seed}`)
+  if (typeof effective.steps === 'number' || typeof effective.steps === 'string') parts.push(`steps=${effective.steps}`)
+  if (typeof effective.width === 'number' && typeof effective.height === 'number') parts.push(`${effective.width}×${effective.height}`)
+  const rawPrompt = typeof effective.prompt === 'string'
+    ? effective.prompt
+    : (typeof effective.text === 'string' ? effective.text : '')
+  const trimmed = rawPrompt.trim().replace(/\s+/g, ' ')
+  if (trimmed !== '') {
+    const preview = trimmed.length > 32 ? `${trimmed.slice(0, 32)}…` : trimmed
+    parts.push(`prompt="${preview}"`)
+  }
+  return parts.join(', ')
+}
+
+/** 若工作流声明了 prompt/text 槽位且有非空模板默认，但调用方未传，给出显式告警防静默跑偏。 */
+function defaultPromptWarning(
+  slots: readonly IOSlot[],
+  providedVars: Record<string, unknown>,
+  effectiveVars: Record<string, unknown>,
+): string | undefined {
+  const slot = slots.find(item => item.name === 'prompt')
+    ?? slots.find(item => item.name === 'text' && item.type === 'string')
+  if (slot === undefined) return undefined
+  if (providedVars[slot.name] !== undefined) return undefined
+  const eff = effectiveVars[slot.name]
+  if (typeof eff !== 'string' || eff.trim() === '') return undefined
+  const clean = eff.trim().replace(/\s+/g, ' ')
+  const preview = clean.length > 48 ? `${clean.slice(0, 48)}…` : clean
+  return `未显式传入 ${slot.name}，已沿用模板默认提示词（“${preview}”）；若非预期请检查 vars 参数。`
 }
 
 /** 从外层和内层合成工作流标识。 */
@@ -111,7 +149,7 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
     parameters: {
       type: 'object',
       additionalProperties: false,
-      required: ['runs'],
+      required: [],
       properties: {
         workflow: {
           type: 'object',
@@ -120,6 +158,15 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
             + '{"path":"…"} 只用于目录之外的临时文件且必须是 API 格式（UI 格式要先在 ComfyUI 里「Export (API)」）。'
             + '各条可各自覆盖。',
           properties: { id: { type: 'string' }, path: { type: 'string' } },
+        },
+        vars: {
+          type: 'object',
+          description: '共用基础变量（铺底）：配合 grid 或 runs 使用，grid 展开点或每条 runs[i].vars 会覆盖同名键。',
+          additionalProperties: true,
+        },
+        outputPath: {
+          type: 'string',
+          description: '共用产物落盘目录（仅接受目录路径，不要带文件名如 .png）；单条 runs[i].outputPath 可覆盖，不填用会话默认目录。',
         },
         runs: {
           type: 'array',
@@ -132,21 +179,25 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
                 description: '这一条单独指定的工作流，覆盖外层。',
                 properties: { id: { type: 'string' }, path: { type: 'string' } },
               },
-              vars: { type: 'object', description: '变量绑定，键必须是该工作流声明过的输入名。', additionalProperties: true },
-              outputPath: { type: 'string', description: '这一条的产物目录，不填用会话目录。' },
+              vars: { type: 'object', description: '变量绑定，键必须是该工作流声明过的输入名；会覆盖顶层 vars 的同名键。', additionalProperties: true },
+              outputPath: { type: 'string', description: '这一条的产物目录（仅接受目录路径，不要带文件名）；不填用顶层 outputPath 或会话目录。' },
             },
           },
         },
         grid: {
           type: 'object',
           description: '参数网格：`{ "cfg": [5, 7], "sampler_name": ["euler", "dpmpp_2m"] }` 会笛卡尔展开成 4 条'
-            + `（外层 workflow 共用，最多 ${MAX_RUNS} 组）。与 runs 二选一 —— 两者都给时以 runs 为准。`,
+            + `（外层 workflow 与顶层 vars 共用铺底，网格点覆盖同名键，最多 ${MAX_RUNS} 组）。与 runs 二选一 —— 两者都给时以 runs 为准。`,
           additionalProperties: true,
         },
         ...waitSchema(deps,
           '是否同步等全部出图。不传时按配置 `runWait`（内置 async，即全部异步）。'
           + '批量同步等待很容易撞超时，一般不要开。'),
-
+        tags: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '产物标签，合并写入本批每条产物的 sidecar 与资产索引（同步与异步路径都会写入）。',
+        },
       },
     },
     output: {
@@ -169,6 +220,10 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
       if (raw.length > MAX_RUNS) {
         return { ok: false, error: `一次最多提交 ${MAX_RUNS} 条，收到 ${raw.length} 条。请分批。` }
       }
+
+      const sharedVars = asRecord(args.vars)
+      const sharedOutputPath = asString(args.outputPath).trim()
+      const tags = Array.isArray(args.tags) ? args.tags.filter((tag): tag is string => typeof tag === 'string') : []
 
       const resolvedSessionDir = exec?.sessionDir ?? deps.resolveSessionDirFor?.(exec?.agent)
       const sessionDir = deps.driver !== undefined
@@ -229,8 +284,9 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
         const entry = raw[index]
         const item = (entry ?? {}) as RunItem
         try {
+          const itemOutputPath = asString(item.outputPath).trim()
           const outputDir = resolveOutputDir(
-            asString(item.outputPath),
+            itemOutputPath !== '' ? itemOutputPath : sharedOutputPath,
             resolvedSessionDir,
             sessionDir,
           )
@@ -247,6 +303,9 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
           const workflowArg = mergeWorkflow(args.workflow, item.workflow)
           const loaded = await loadForBatch(deps, workflowArg)
 
+          // 顶层 vars 铺底，grid 点或单条 runs[i].vars 覆盖同名键。
+          const mergedItemVars: Record<string, unknown> = { ...sharedVars, ...asRecord(item.vars) }
+
           // 一次性参数覆盖（来自 comfyui_workflow_edit persist=false）必须被应用并清掉 ——
           // 否则批量跑的是旧参数，而覆盖还留在 map 里等下一次。
           //
@@ -255,7 +314,7 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
           const applied = applyOverrides(
             loaded.workflow as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>,
             loaded.surface,
-            (item.vars ?? {}) as Record<string, unknown>,
+            mergedItemVars,
             pending,
           )
           const batchVars = applied.vars
@@ -271,18 +330,28 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
             pollIntervalMs: deps.pollIntervalMs,
             workflowId: loaded.workflowId,
             workflowHash: loaded.surface.workflowHash,
+            ...(tags.length === 0 ? {} : { tags }),
           })
 
-          // 登记到运行表，带上批次 id —— 面板能把一批聚在一起看。
+          const promptWarn = defaultPromptWarning(loaded.surface.inputs, batchVars, submitted.effective)
+          if (promptWarn !== undefined) batchNotes.push(promptWarn)
+
+          // 登记到运行表，带上批次 id 与 callId —— 面板能聚批展示，对话卡片可在同步期按 callId 轮询进度。
           activePromptId = submitted.promptId
-          deps.runs.submit(submitted.promptId, loaded.workflowId, batchId)
+          deps.runs.submit(submitted.promptId, loaded.workflowId, batchId, exec?.callId)
 
           // 提交成功才消耗覆盖：参数写错 / 缺节点这类失败不该把用户刚改的值吃掉。
           if (pending !== undefined && pending.length > 0) deps.overrides.delete(loaded.workflowId)
 
           submittedIds.push(submitted.promptId)
           // 后台收产物时（watch/sweep）索引登记要用它；同步分支登记也用同一份
-          const identity = { workflowId: loaded.workflowId, workflowHash: loaded.surface.workflowHash }
+          const identity: RecordIdentity = {
+            workflowId: loaded.workflowId,
+            workflowHash: loaded.surface.workflowHash,
+            ...(tags.length === 0 ? {} : { tags }),
+          }
+          const summary = summarizeEffectiveVars(submitted.effective)
+          const allNotes = [...submitted.notes, ...batchNotes]
 
           if (!shouldWait) {
             items.push({
@@ -290,12 +359,11 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
               ok: true,
               promptId: submitted.promptId,
               workflowId: loaded.workflowId,
-              ...(submitted.notes.length === 0 && batchNotes.length === 0
-                ? {}
-                : { notes: [...submitted.notes, ...batchNotes] }),
+              effectiveVars: submitted.effective,
+              ...(allNotes.length === 0 ? {} : { notes: allNotes }),
             })
             // 有会话就挂 watcher（会通知）；没有就只收敛注册表，否则记录永久 queued
-            if (canNotify) watchOne(deps, deliverNotice, submitted.promptId, outputDir, identity, collector, index)
+            if (canNotify) watchOne(deps, deliverNotice, submitted.promptId, outputDir, identity, collector, index, summary)
             else sweepOne(deps, submitted.promptId, outputDir, identity)
           } else {
             // 同步等待。每条各自等到产物或超时；超时的条目改用后台通知兜底 ——
@@ -309,32 +377,31 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
                 workflowId: loaded.workflowId,
                 workflowHash: loaded.surface.workflowHash,
                 effective: submitted.effective,
+                ...(tags.length === 0 ? {} : { tags }),
               },
               // 取消时立刻收手：本批剩余项会被 `remaining` 预算自然收敛，
               // 已提交的那几条由下方 pending 分支转后台 watcher 继续收。
               signal: exec?.signal,
+              registry: deps.runs,
+              progressStream: deps.progressStream?.() === true,
+              onProgress: exec?.onProgress,
+              logger: deps.logger,
             })
 
             if ('pending' in outcome) {
-              const isDetached = outcome.aborted === true || outcome.reason === 'output_timeout'
               items.push({
                 index,
                 ok: true,
                 promptId: submitted.promptId,
                 workflowId: loaded.workflowId,
                 pending: true,
-                ...(submitted.notes.length === 0 && batchNotes.length === 0
-                  ? {}
-                  : { notes: [...submitted.notes, ...batchNotes] }),
-                ...(canNotify ? {} : { hint: '这条还没出图，且没有会话通道推送结果 —— 稍后用 comfyui_run 传 promptId 查。' }),
+                effectiveVars: submitted.effective,
+                ...(allNotes.length === 0 ? {} : { notes: allNotes }),
+                ...(canNotify ? {} : { hint: '这条还没出图，且没有会话通道推送结果 —— 已转入后台收图，稍后也可用 comfyui_run 传 promptId 查。' }),
               })
-              // 取消或下载超时转后台时**不能**标终态 unknown —— 否则卡片立刻停表、后续收图刷不出来。
-              if (!isDetached) {
-                // 超时不标 failed（可能还在跑），标 unknown —— 否则永远停在 running。
-                deps.runs.update(submitted.promptId, { state: 'unknown', queuePosition: undefined })
-              }
-              // 没有会话通道时也要继续盯：unknown 只是"我们不再等"，任务可能还在跑
-              if (canNotify) watchOne(deps, deliverNotice, submitted.promptId, outputDir, identity, collector, index)
+              // 无论是普通超时、取消还是下载超时，紧接着都会由后台 watchOne / sweepOne 接管收图：
+              // 绝不能在这里提前写成终态 unknown，否则卡片停表、进度预览断掉。
+              if (canNotify) watchOne(deps, deliverNotice, submitted.promptId, outputDir, identity, collector, index, summary)
               else sweepOne(deps, submitted.promptId, outputDir, identity)
               if (outcome.aborted === true) {
                 aborted = true
@@ -343,11 +410,11 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
               }
             } else {
               // 与单次运行一样登记资产索引：索引是派生，失败不该让本次算失败。
-              // 批量没有 tags 参数，这里不传 —— 与"传空数组"等价，索引里统一是 []。
               recordArtifacts(outcome, {
                 index: deps.index,
                 workflowId: identity.workflowId,
                 workflowHash: identity.workflowHash,
+                ...(tags.length === 0 ? {} : { tags }),
                 ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
               })
               // wait 成功也要收敛终态（watcher 在 wait 路径上不挂）
@@ -355,6 +422,7 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
                 state: 'done',
                 finishedAt: Date.now(),
                 queuePosition: undefined,
+                progress: undefined,
                 artifacts: outcome.artifacts.map(artifact => ({
                   path: artifact.path,
                   bytes: artifact.bytes,
@@ -369,6 +437,7 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
                 index,
                 ok: true,
                 text: `工作流 ${loaded.workflowId} 出图完成。`,
+                ...(summary === '' ? {} : { summary }),
                 artifacts: outcome.artifacts.map(artifact => artifact.path),
                 artifactDetails: outcome.artifacts.map(artifact => ({
                   path: artifact.path,
@@ -383,9 +452,8 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
                 promptId: submitted.promptId,
                 workflowId: loaded.workflowId,
                 artifacts: outcome.artifacts.map(artifact => artifact.path),
-                ...(submitted.notes.length === 0 && batchNotes.length === 0
-                  ? {}
-                  : { notes: [...submitted.notes, ...batchNotes] }),
+                effectiveVars: submitted.effective,
+                ...(allNotes.length === 0 ? {} : { notes: allNotes }),
               })
             }
           }
@@ -440,6 +508,7 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
         ...(aborted ? { aborted: true } : {}),
         promptIds: submittedIds,
         results: items,
+        ...(tags.length > 0 ? { tags } : {}),
         ...(canNotify ? {} : { hint: '没有可用的会话通道，出图结果不会主动推回对话 —— 用 comfyui_run 带 promptId 回来查。' }),
       }
     },
@@ -489,16 +558,18 @@ function sweepOne(deps: ToolDeps, promptId: string, outputDir: string, identity:
       index: deps.index,
       workflowId: identity.workflowId,
       workflowHash: identity.workflowHash,
+      ...(identity.tags === undefined || identity.tags.length === 0 ? {} : { tags: identity.tags }),
       ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
     }),
     ...(deps.logger === undefined ? {} : { logger: deps.logger }),
   })
 }
 
-/** 异步路径登记需要的工作流身份：产物在后台才收到，工作流 id 与 hash 得随参数走。 */
+/** 异步路径登记需要的工作流身份：产物在后台才收到，工作流 id / hash / tags 得随参数走。 */
 interface RecordIdentity {
   workflowId: string
   workflowHash: string
+  tags?: string[]
 }
 
 /** 挂一条后台等待者，出图后推回对话。 */
@@ -510,6 +581,7 @@ function watchOne(
   identity: RecordIdentity,
   collector?: BatchCollector,
   index?: number,
+  summary?: string,
 ): void {
   watchRun({
     client: deps.client!,
@@ -519,11 +591,12 @@ function watchOne(
     intervalMs: deps.pollIntervalMs,
     registry: deps.runs,
     progressStream: deps.progressStream?.() === true,
-    // 批次路径同样要进索引：否则批量出的图在相册里按工作流筛不出来
+    // 批次路径同样要进索引：否则批量出的图在相册里按工作流或标签筛不出来
     onCollected: outcome => recordArtifacts(outcome, {
       index: deps.index,
       workflowId: identity.workflowId,
       workflowHash: identity.workflowHash,
+      ...(identity.tags === undefined || identity.tags.length === 0 ? {} : { tags: identity.tags }),
       ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
     }),
     // 交给批次收集器 -> 凑齐后一条汇总；没有收集器就退回逐条投递
@@ -535,6 +608,7 @@ function watchOne(
           ...(index === undefined ? {} : { index }),
           ok: run.ok,
           text: run.text,
+          ...(summary === undefined || summary === '' ? {} : { summary }),
           ...(run.artifacts === undefined ? {} : { artifacts: run.artifacts }),
           ...(run.artifactDetails === undefined ? {} : { artifactDetails: run.artifactDetails }),
         }),

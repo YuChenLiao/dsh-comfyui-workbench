@@ -60,8 +60,36 @@ interface ToolResult {
   notes?: string[]
 }
 
-/** 轮询间隔。出图要几分钟，2 秒足够跟手又不吵。 */
+/** 轮询间隔。异步追踪 2 秒一次；同步等待中（start 阶段）1.2 秒一次以便尽快抓到首帧与百分比。 */
 const POLL_MS = 2_000
+const START_POLL_MS = 1_200
+
+/** 从 start 阶段的 argsRaw 预估批量总条数（如 runs.length / grid 笛卡尔积 / rerun count）。 */
+export function expectedCountFromArgs(argsRaw: string): number {
+  const trimmed = argsRaw.trim()
+  if (trimmed === '' || trimmed[0] !== '{') return 0
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      runs?: unknown
+      grid?: unknown
+      count?: unknown
+    }
+    if (Array.isArray(parsed.runs) && parsed.runs.length > 0) return parsed.runs.length
+    if (parsed.grid !== null && typeof parsed.grid === 'object' && !Array.isArray(parsed.grid)) {
+      const dims = Object.values(parsed.grid as Record<string, unknown>)
+      if (dims.length > 0 && dims.every(item => Array.isArray(item) && item.length > 0)) {
+        const product = dims.reduce<number>((acc, item) => acc * (item as unknown[]).length, 1)
+        if (product > 0 && product <= 20) return product
+      }
+    }
+    if (typeof parsed.count === 'number' && Number.isFinite(parsed.count) && parsed.count >= 1) {
+      return Math.min(20, Math.round(parsed.count))
+    }
+  } catch {
+    // 参数未完整传输或非 JSON 时安全退回 0
+  }
+  return 0
+}
 
 /** 终态判定：进入这些状态后不再有进度或预览帧。 */
 function isTerminalState(state: string | undefined): boolean {
@@ -166,26 +194,79 @@ export function isVideoPath(path: string): boolean {
  * @param props - 适配层归一化后的 props。
  */
 export function ToolRunCard(props: ToolViewProps): React.ReactElement {
-  const { callId, toolName, phase, text, isError, errorCode } = props
+  const { callId, toolName, phase, text, isError, errorCode, argsRaw } = props
   const result = phase === 'result' ? parseToolResult(text) : undefined
 
-  const trackedIds = useMemo(
+  const resultTrackedIds = useMemo(
     () => (phase === 'result' && !isError ? trackedPromptIdsOf(result) : []),
     [phase, isError, result],
   )
-  const trackedKey = trackedIds.join(',')
-  const tracking = trackedIds.length > 0
+  const resultTrackedKey = resultTrackedIds.join(',')
+  const resultTracking = resultTrackedIds.length > 0
+  const startTracking = phase === 'start' && !isError && callId !== ''
+  const expectedBatchTotal = useMemo(() => expectedCountFromArgs(argsRaw), [argsRaw])
   const done = useMemo(() => artifactPathsOf(result), [result])
 
+  const [callRunIds, setCallRunIds] = useState<string[]>([])
   const [snapshots, setSnapshots] = useState<Record<string, RunSnapshot>>({})
   /** 只记坏掉的那一帧 `${promptId}:${previewSeq}`，新帧到达自动恢复，不永久锁死。 */
   const [brokenKey, setBrokenKey] = useState('')
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
+  // 1) 同步等待阶段（phase === 'start'）：按 callId 轮询后端已提交的 run，实时展示排队/百分比/预览/已完成缩略图
   useEffect(() => {
-    if (!tracking) return undefined
+    if (!startTracking) return undefined
     let alive = true
-    const ids = trackedKey.split(',').filter(Boolean)
+
+    const pullByCall = async (): Promise<void> => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      try {
+        const res = await fetch(`/comfyui-workbench/api/run-status?callId=${encodeURIComponent(callId)}`)
+        if (!res.ok) return
+        const data = (await res.json()) as { ok?: boolean; runs?: RunSnapshot[] }
+        if (!alive || data.ok !== true || !Array.isArray(data.runs)) return
+
+        const ids: string[] = []
+        const nextMap: Record<string, RunSnapshot> = {}
+        for (const snap of data.runs) {
+          if (typeof snap.promptId === 'string' && snap.promptId !== '') {
+            ids.push(snap.promptId)
+            nextMap[snap.promptId] = snap
+          }
+        }
+        if (ids.length > 0) {
+          setCallRunIds(prev => (prev.join(',') === ids.join(',') ? prev : ids))
+          setSnapshots(prev => ({ ...prev, ...nextMap }))
+        }
+      } catch {
+        // 轮询失败不打断界面：下一轮继续
+      }
+    }
+
+    void pullByCall()
+    const quickTimer = setTimeout(() => { void pullByCall() }, 350)
+    const interval = setInterval(() => { void pullByCall() }, START_POLL_MS)
+
+    const onVisibility = (): void => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void pullByCall()
+      }
+    }
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      alive = false
+      clearTimeout(quickTimer)
+      clearInterval(interval)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [startTracking, callId])
+
+  // 2) 结果阶段（phase === 'result'）：若有异步或超时转后台的 promptId，继续按 promptId(s) 轮询至终态
+  useEffect(() => {
+    if (!resultTracking) return undefined
+    let alive = true
+    const ids = resultTrackedKey.split(',').filter(Boolean)
 
     const stopTimer = (): void => {
       if (timerRef.current !== null) {
@@ -241,7 +322,10 @@ export function ToolRunCard(props: ToolViewProps): React.ReactElement {
       stopTimer()
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [tracking, trackedKey])
+  }, [resultTracking, resultTrackedKey])
+
+  const trackedIds = phase === 'result' ? resultTrackedIds : callRunIds
+  const tracking = phase === 'result' ? resultTracking : (startTracking && callRunIds.length > 0)
 
   const trackedSnaps = trackedIds
     .map(id => snapshots[id])
@@ -260,16 +344,19 @@ export function ToolRunCard(props: ToolViewProps): React.ReactElement {
   const doneTotal = preDoneCount + liveDoneCount
   const failedTotal = preFailedCount + liveFailedCount
 
-  const totalCount = Array.isArray(result?.results) && result.results.length > 0
-    ? result.results.length
-    : Math.max(
-      trackedIds.length,
-      Array.isArray(result?.promptIds) ? result.promptIds.length : 0,
-      done.length > 0 ? 1 : 0,
-    )
+  const totalCount = phase === 'result'
+    ? (Array.isArray(result?.results) && result.results.length > 0
+      ? result.results.length
+      : Math.max(
+        trackedIds.length,
+        Array.isArray(result?.promptIds) ? result.promptIds.length : 0,
+        done.length > 0 ? 1 : 0,
+      ))
+    : Math.max(trackedIds.length, expectedBatchTotal)
   const isBatch = totalCount > 1 || toolName === 'comfyui_run_batch'
 
-  const allSettled = tracking && trackedIds.every(id => {
+  // start 阶段工具尚未返回：即使当前已提交的某一条刚完成，只要还在 start 阶段且总数未满，都不算 allSettled
+  const allSettled = phase === 'result' && tracking && trackedIds.every(id => {
     const snap = snapshots[id]
     return snap !== undefined && (!snap.found || isTerminalState(snap.state))
   })
@@ -310,7 +397,7 @@ export function ToolRunCard(props: ToolViewProps): React.ReactElement {
   const allBatchFailed = isBatch && allSettled && doneTotal === 0 && failedTotal > 0
   const failure = isError
     || result?.ok === false
-    || (!isBatch && singleSnap?.state === 'failed')
+    || (phase === 'result' && !isBatch && singleSnap?.state === 'failed')
     || allBatchFailed
 
   const firstFailedSnap = trackedSnaps.find(snap => snap.state === 'failed')
@@ -323,7 +410,16 @@ export function ToolRunCard(props: ToolViewProps): React.ReactElement {
 
   const stateLabel = (() => {
     if (failure) return errorCode ?? firstFailedSnap?.error?.code ?? 'failed'
-    if (phase !== 'result') return '准备中'
+    if (phase === 'preparing') return '准备中'
+    if (phase === 'start') {
+      if (!tracking) return '准备中'
+      if (isBatch && totalCount > 0) {
+        return runningSnap !== undefined || queuedSnap === undefined
+          ? `出图中 ${doneTotal}/${totalCount}`
+          : `排队中 ${doneTotal}/${totalCount}`
+      }
+      return singleSnap?.state === 'queued' ? '排队中' : '出图中'
+    }
     if (isBatch && totalCount > 0) {
       if (tracking && !allSettled) {
         return runningSnap !== undefined || queuedSnap === undefined

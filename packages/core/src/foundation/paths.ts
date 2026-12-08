@@ -59,13 +59,41 @@ export function foldPathCase(value: string): string {
   return process.platform === 'win32' ? value.toLowerCase() : value
 }
 
+/** 常见输出文件扩展名：用于拦截把文件路径误传给仅接受目录的 outputPath。 */
+const OUTPUT_FILE_EXTENSIONS = new Set([
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.tif', '.tiff', '.avif', '.svg',
+  '.mp4', '.webm', '.mov', '.mkv', '.avi',
+  '.wav', '.mp3', '.flac',
+  '.json', '.txt',
+])
+
+/** 检查路径最后一段是否疑似文件路径（且盘上并非已有同名目录）。 */
+function assertDirectoryPath(resolved: string, raw: string): void {
+  const ext = path.extname(path.basename(resolved)).toLowerCase()
+  if (ext === '' || !OUTPUT_FILE_EXTENSIONS.has(ext)) return
+  try {
+    if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) return
+  } catch {
+    // stat 失败仍按疑似文件路径拒绝，避免误建带扩展名的目录
+  }
+  const suggested = path.dirname(raw.replace(/\\/g, '/'))
+  const hintDir = suggested === '.' || suggested === '' ? 'comfyui-output' : suggested
+  const error = new Error(
+    `outputPath 只接受目录路径，不接受文件名（收到「${raw}」）。请改传目录路径，例如「${hintDir}」（文件名由工作流自动生成）。`,
+  ) as Error & { code?: string }
+  error.code = 'invalid_output_path'
+  throw error
+}
+
 /**
  * 解析本次运行的输出目录。
  *
  * - 未传（空串 / undefined）→ 回退 `fallbackDir`（会话默认目录或全局默认）；
  * - 绝对路径 → 规范化返回；
  * - 相对路径 → 强制按会话项目根（`sessionDir`）解析；无会话根时直接抛错拒绝，
- *   杜绝落到 DSH profile `cwd` 产生双份资产。
+ *   杜绝落到 DSH profile `cwd` 产生双份资产；
+ * - 疑似文件路径（以 `.png` / `.jpg` / `.mp4` 等扩展名结尾且非已有目录）→ 直接抛错拒绝，
+ *   防止新建一层以文件名命名的目录。
  */
 export function resolveOutputDir(
   rawOutputPath: unknown,
@@ -74,7 +102,11 @@ export function resolveOutputDir(
 ): string {
   const raw = typeof rawOutputPath === 'string' ? rawOutputPath.trim() : ''
   if (raw === '') return fallbackDir
-  if (path.isAbsolute(raw)) return path.resolve(raw)
+  if (path.isAbsolute(raw)) {
+    const resolved = path.resolve(raw)
+    assertDirectoryPath(resolved, raw)
+    return resolved
+  }
   const base = typeof sessionDir === 'string' ? sessionDir.trim() : ''
   if (base === '') {
     const error = new Error(
@@ -83,7 +115,9 @@ export function resolveOutputDir(
     error.code = 'invalid_output_path'
     throw error
   }
-  return path.resolve(base, raw)
+  const resolved = path.resolve(base, raw)
+  assertDirectoryPath(resolved, raw)
+  return resolved
 }
 
 function globToRegexBody(pattern: string): string {
