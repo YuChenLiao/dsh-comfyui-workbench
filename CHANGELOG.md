@@ -1,14 +1,14 @@
 # CHANGELOG
 
-## Unreleased (v0.10.0-dev)
+## 0.10.0 — 2026-12-10
 
-插件侧完成 `v0.10.0` Phase 1–5 架构演进与运行链路加固，根发布壳继续保持运行时零依赖与向后兼容。
+插件侧完成 `v0.10.0` Phase 1–5 架构演进、真机链路修复与工程化收口，根发布壳继续保持运行时零依赖与向后兼容。
 
 ### 轻量化 Monorepo 与双模式驱动边界（Phase 4–5）
 
-- **切分为 `packages/core`（`@cwb/core`）+ `packages/dsh`（`@cwb/dsh`）**：`@cwb/core` 保持 `private: true`、零外部包与零宿主依赖（仅允许 `node:*`，另提供零 `node:*` 的浏览器安全子路径 `foundation/prefs` 与 `foundation/contract-error`），并新增纯 Node 工具集工厂 `createCoreTools` 与 `resolveDataDir()` 以便裸 Node / 未来 MCP 壳直接复用；构建脚本 [scripts/build.mjs](scripts/build.mjs) 将 `@cwb/core` 编译期内联进根 `lib/**` 发布产物并校验零残留、零未授权外部依赖。
-- **架构门禁升级**：[eslint.config.mjs](eslint.config.mjs) 与 [tests/arch.mjs](tests/arch.mjs) 升级为 Workspace 级门禁，校验 `@cwb/core` 12 域单向 DAG 与纯净度、前后端隔离、外壳隔离以及空 `dependencies`。
-- **`WorkbenchDriver` 与 `LocalDriver` 收口**：在 [packages/core/src/driver/](packages/core/src/driver/) 定义覆盖 `workflows` / `runs` / `assets` / `materials` / `nodes` 5 域的双模式契约，默认实现 `LocalDriver` 通过 `LocalDriverDelegates` 接驳面板委托；`createWorkbenchDriver` 支持按 `mode: 'local' | 'remote'` 路由（`remote` 预留待独立后端 `comfyui-workbench-server` M2 激活）。
+- **切分为 `packages/core`（`@cwb/core`）+ `packages/dsh`（`@cwb/dsh`）**：`@cwb/core` 保持 `private: true`、零外部包与零宿主依赖（仅允许 `node:*`，另提供零 `node:*` 的浏览器安全子路径 `foundation/prefs` 与 `foundation/contract-error`），并新增纯 Node 工具集工厂 `createCoreTools` / `createToolDepsFromDriver` 与 `resolveDataDir()` 以便裸 Node / 未来 MCP 壳直接复用；构建脚本 [scripts/build.mjs](scripts/build.mjs) 将 `@cwb/core` 编译期内联进根 `lib/**` 发布产物并校验零残留、零未授权外部依赖。
+- **架构门禁与单一事实来源（SSOT）**：将模块边界收口至 [scripts/arch-boundaries.mjs](scripts/arch-boundaries.mjs)（[eslint.config.mjs](eslint.config.mjs) 与 [tests/arch.mjs](tests/arch.mjs) 共用）；组件与页签清单收口至 [components-manifest.ts](packages/dsh/src/components-manifest.ts)；HTTP 路由改为自描述契约 [route-def.ts](packages/dsh/src/http/route-def.ts)，彻底移除 [router.ts](packages/dsh/src/http/router.ts) 的集中式方法白名单并由 [tests/arch-write-routes.mjs](tests/arch-write-routes.mjs) 动态扫描全量写路由覆盖；跨 bundle 进程级共享槽位统一经 [process-state.ts](packages/core/src/foundation/process-state.ts)（`Symbol.for`）管理。
+- **`WorkbenchDriver` 与 `LocalDriver` 收口**：在 [packages/core/src/driver/](packages/core/src/driver/) 定义覆盖 `workflows` / `runs` / `assets` / `materials` / `nodes` 5 域的双模式契约，默认实现 `LocalDriver` 通过 `LocalDriverDelegates` 接驳面板委托；`createWorkbenchDriver` 支持按 `mode: 'local' | 'remote'` 路由（`remote` 预留待独立后端 `comfyui-workbench-server` 接入）。
 
 ### 工作流 IO 反推引擎 v2（Phase 3）
 
@@ -20,14 +20,15 @@
 
 - **显式契约防护 `HostContractError`**：在 [contract-error.ts](packages/core/src/foundation/contract-error.ts) 与 DSH 双向适配层中区分「可选服务未安装（静默缺席）」与「宿主接口契约破坏」（核心必选 Fail-Fast 抛错，可选服务隔离捕获并去重汇总），透出至 `GET /config`、`GET /doctor`（新增 `host` 检项）与 [Workbench.tsx](packages/dsh/src/client/components/Workbench.tsx) 顶部告警条；单测显式使用 `markTestContext`。
 - **素材契约暴露与个人库受控写入**：`comfyui_material` 新增 `action: 'schema' | 'create' | 'update' | 'upsert_collection' | 'import_bundle'`，支持单条/批量创建、个人组合卡编辑、授权目录 `.zip`（≤ 64 MB）/ 目录 / `packData` 导入以及配置 `customMaterialPackDirs` 外挂本地包；严格执行 ID/槽位白名单、16 MB + magic bytes、授权根校验、原子写盘与 `UNTRUSTED_MATERIAL_NOTICE` 安全提示。
+- **统一素材链路收口**：清理历史 `MaterialSource` 双轨过渡代码，`comfyui_compose` 的角色 / 姿势 / 衣装（含 `real` / `anime` 隔离）全部走统一 `driver.materials` / `MaterialRegistry`，并修复姿势适配器按 `viewId` 取图时默认视角回落边界。
 
-### 真机边界收口与运行健壮性加固（Phase 1 + 取消/进度/超时修复）
+### 真机边界收口、运行健壮性与工程化拆分（Phase 1 + 真机复测修复）
 
-- **路径、多根、体检与端口换绑（Phase 1）**：`resolveOutputDir` 相对路径强制按 `sessionDir` 解析（无会话根拒绝）；资产库新增 `excludeRoots`、`autoRoots` 与 `?contentDedupe=1` SHA-256 去重；消除 `Doctor` / `audit` 对 `{{...}}` 占位符与 `UNETLoader`/`DiffusionModelLoader` 的误报，`/object_info` 启用 30s TTL 缓存与报错热刷新；回环端口被非 ComfyUI 进程占用时自动顺延换端口拉起并全链路跟随。
-- **对话卡片进度修复**：统一 `comfyui_run` 的 `output.render` 为 `JSON.stringify(value)`，与 `run_batch` / `rerun` 一致，使 `ToolRunCard` 正常提取 `promptId` 并轮询 `/run-status` 与潜空间预览。
+- **路径、多根、体检与端口换绑（Phase 1）**：`resolveOutputDir` 相对路径强制按 `sessionDir` 解析（无会话根拒绝），对疑似文件路径的 `outputPath`（如带图片后缀）直接报错拦截；资产库新增 `excludeRoots`、`autoRoots` 与 `?contentDedupe=1` SHA-256 去重；消除 `Doctor` / `audit` 对 `{{...}}` 占位符与 `UNETLoader`/`DiffusionModelLoader` 的误报，`/object_info` 启用 30s TTL 缓存与报错热刷新；回环端口被非 ComfyUI 进程占用时自动顺延换端口拉起并全链路跟随。
+- **批量出图、续查与同步进度修复**：修复 `comfyui_run_batch` 的 `grid` 模式丢弃顶层 `vars`（支持 `{ ...vars, ...point }` 合并、返回 `effectiveVars` 并对模板占位 `prompt` 告警）与批量产物漏写 `tags` 到 sidecar / 资产索引的问题；修复 `comfyui_run` 的 `wait` 超时未接管后台 `watchRun` 与 `promptId` 续查忽略 `wait` 参数的问题；打通 `RunRegistry.callId` 与 `GET /run-status?callId=`，配合 `waitForRun` `/ws` 订阅与统一 `JSON.stringify(value)` 输出，使 `ToolRunCard` 在同步单图与批量出图执行期间即可实时展示采样进度条与潜空间预览。
 - **宿主取消信号（`AbortSignal`）闭环**：`waitForRun` 与 `client.history()`/`view()` 接入 `exec.signal`；取消后 `comfyui_run` 保留活跃态转后台 `watchRun`/`sweepFallback` 继续收图并投递通知，`comfyui_run_batch` 与 `comfyui_rerun` 立即停止后续提交并通过 `BatchCollector.shrinkTotal()` 收敛汇总。
 - **探活隔离与下载超时独立分类**：`history()` 与 `view()` 补 `skipEnsure: true` 防止运行中途误触探活导致另起实例与端口漂移；新增 `viewTimeoutMs`（默认 `120000`）与 `output_timeout` 错误码（只收窄不放大预算、不可重试），`collectArtifacts` 对有界调用做单飞隔离且保留真实超时耗时，同步期下载超时转后台续拉。
-- **文档体系重编排**：重组 [docs/README.md](docs/README.md)、[docs/architecture.md](docs/architecture.md)、[docs/execution-and-workflows.md](docs/execution-and-workflows.md)、[docs/configuration.md](docs/configuration.md)、[docs/development.md](docs/development.md)，归档早期文档至 [docs/archive/](docs/archive/)，并同步更新中英文 README 与内嵌 Skill。
+- **核心模块瘦身拆分与文档重编排**：按职责拆分 `runner.ts`（`pending-store.ts` / `artifacts.ts`）、`client/api.ts`（6 个领域 API 模块）、`WorkflowAdmin.tsx`（5 个子组件）与 `MaterialsPanel.tsx`（4 个子模块）；重组 [docs/README.md](docs/README.md) 等 6 份 SSOT 文档并归档旧稿至 [docs/archive/](docs/archive/)，同步中英文 README、内嵌 Skill 与 [AGENTS.md](AGENTS.md)。
 
 ## 0.9.0 — 2026-12-01
 
