@@ -11,7 +11,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import type { MaterialItem, MaterialSource, ToolDeps, ToolSpec } from '../types.js'
+import type { MaterialRegistry } from '../../materials/types.js'
+import type { MaterialItem, ToolDeps, ToolSpec } from '../types.js'
 import { asRecord, asString, jsonOutput } from '../types.js'
 import { readEntry } from '../../workflow/index.js'
 import type { IOSlot } from '../../workflow/types.js'
@@ -169,49 +170,44 @@ function parseMaterialRefs(raw: unknown): ComposeMaterialRef[] {
   return out
 }
 
-/** 取一个素材（元数据 + 落盘路径）。 */
-async function resolveMaterial(
-  source: MaterialSource,
+type MaterialLookupSource = Pick<MaterialRegistry, 'listPacks' | 'getEntry' | 'materialize'>
+
+/** 从统一素材注册表解析经典参数（characterId / poseId / costumeId）。 */
+async function resolvePackMaterial(
+  registry: MaterialLookupSource | undefined,
   role: 'character' | 'pose' | 'costume',
   id: string,
   size: 'full' | 'thumb',
   costumeSource: 'real' | 'anime',
+  uploads: string,
   view = 'turnaround',
 ): Promise<{ item: MaterialItem; file: string }> {
   const label = ROLE_CN[role]
+  const packId = role === 'character'
+    ? 'characters'
+    : role === 'pose'
+      ? 'poses'
+      : costumeSource === 'anime' ? 'costumes-anime' : 'costumes-real'
 
-  // 角色库是「一个角色挂多个视图」：取图要 id + view，落盘名 `<id>_<view>`。
-  // 与衣装的两个画风库不是一回事，单独一条分支比塞进三元链清楚。
-  if (role === 'character') {
-    if (source.character === undefined || source.fetchCharacter === undefined) {
-      throw new Error(`${label}库没有启用（或被关掉了），拿不到 ${id}。`)
-    }
-    const item = source.character(id)
-    if (item === undefined) {
-      throw new Error(`${label}库里没有 ${id}。先用 comfyui_character 搜一下（给 query，不是 id）。`)
-    }
-    return { item, file: await source.fetchCharacter(id, view) }
-  }
-
-  // 衣装有两个画风库，id 格式相同（SPR-xxxx）—— 必须按 costumeSource 明确选，
-  // 否则「搜 anime 拿到 id 再交给 compose」会静默取到写实版同号图。
-  const lookup = role === 'pose'
-    ? source.pose
-    : costumeSource === 'anime' ? source.costumeAnime : source.costume
-  const fetch = role === 'pose'
-    ? source.fetchPose
-    : costumeSource === 'anime' ? source.fetchCostumeAnime : source.fetchCostume
-  if (lookup === undefined || fetch === undefined) {
+  if (registry === undefined || !registry.listPacks().some(pack => pack.id === packId)) {
     throw new Error(`${label}库没有启用（或被关掉了），拿不到 ${id}。`)
   }
-  const item = lookup(id)
-  if (item === undefined) {
-    throw new Error(
-      `${label}库里没有 ${id}。先用 ${role === 'pose' ? 'comfyui_pose' : 'comfyui_costume'} 搜一下（给 query，不是 id）。`,
-    )
+  const ref = `${packId}:${id}`
+  const entry = registry.getEntry(ref)
+  if (entry === undefined) {
+    const toolName = role === 'character' ? 'comfyui_character' : role === 'pose' ? 'comfyui_pose' : 'comfyui_costume'
+    throw new Error(`${label}库里没有 ${id}。先用 ${toolName} 搜一下（给 query，不是 id）。`)
   }
-  const file = await fetch(id, size)
-  return { item, file }
+  const slot = role === 'character' ? view : ''
+  const out = await registry.materialize(ref, slot, size, uploads)
+  return {
+    item: {
+      id,
+      name: entry.name,
+      ...(entry.prompt === undefined ? {} : { keywords: entry.prompt }),
+    },
+    file: out.file,
+  }
 }
 
 /**
@@ -286,7 +282,8 @@ export function composeTool(deps: ToolDeps): ToolSpec {
     },
     output: jsonOutput(),
     execute: async args => {
-      const materials = deps.getMaterials?.()
+      const registry: MaterialLookupSource | undefined = deps.driver?.materials ?? deps.getMaterialRegistry?.()
+      const uploads = deps.uploadsDir?.() ?? deps.driver?.materials.uploadsDir() ?? deps.outputDir
       const size = asString(args.size) === 'thumb' ? 'thumb' : 'full'
 
       // 1. 素材 → 角色 + 落盘路径
@@ -311,19 +308,16 @@ export function composeTool(deps: ToolDeps): ToolSpec {
       // 顺序即优先级：角色（身份）→ 姿势 → 衣装 → 底图 → 蒙版。
       // 角色放最前是因为它决定"画的是谁"，其余是这个人物的姿态与穿着。
       if (characterId !== '') {
-        if (materials === undefined) return { ok: false, error: '角色库还没就绪（或被关掉了），拿不到素材。' }
-        const { item, file } = await resolveMaterial(materials, 'character', characterId, size, costumeSource, characterView)
+        const { item, file } = await resolvePackMaterial(registry, 'character', characterId, size, costumeSource, uploads, characterView)
         wanted.push({ role: 'character', file, item })
       }
 
       if (poseId !== '') {
-        if (materials === undefined) return { ok: false, error: '姿势库还没就绪（或被关掉了），拿不到素材。' }
-        const { item, file } = await resolveMaterial(materials, 'pose', poseId, size, costumeSource)
+        const { item, file } = await resolvePackMaterial(registry, 'pose', poseId, size, costumeSource, uploads)
         wanted.push({ role: 'pose', file, item })
       }
       if (costumeId !== '') {
-        if (materials === undefined) return { ok: false, error: '衣装库还没就绪（或被关掉了），拿不到素材。' }
-        const { item, file } = await resolveMaterial(materials, 'costume', costumeId, size, costumeSource)
+        const { item, file } = await resolvePackMaterial(registry, 'costume', costumeId, size, costumeSource, uploads)
         wanted.push({ role: 'costume', file, item })
       }
       if (baseImage !== '') wanted.push({ role: 'base', file: baseImage })
@@ -334,11 +328,9 @@ export function composeTool(deps: ToolDeps): ToolSpec {
       const extraNegatives: string[] = []
       const materialRefs = parseMaterialRefs(args.materials)
       if (materialRefs.length > 0) {
-        const registry = deps.getMaterialRegistry?.()
         if (registry === undefined) {
           return { ok: false, error: '统一素材注册表未就绪，无法解析 materials。' }
         }
-        const uploads = deps.uploadsDir?.() ?? deps.outputDir
         for (const req of materialRefs) {
           const entry = registry.getEntry(req.ref)
           if (entry === undefined) {

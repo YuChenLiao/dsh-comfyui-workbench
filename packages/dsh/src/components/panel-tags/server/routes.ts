@@ -9,13 +9,15 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
+import { get, route } from '../../../http/route-def.js'
+import type { RouteDef } from '../../../http/route-def.js'
 import { sendJson } from '../../../http/respond.js'
 import type { TagsIndex } from '@cwb/core/materials'
 import type { SyncJob } from '@cwb/core/materials'
 
 /** 面板路由表（挂到 runtime 的 `/comfyui-workbench/api` 下）。 */
 export interface TagsRoutes {
-  exact: Record<string, (url: URL, res: ServerResponse, req: IncomingMessage) => Promise<void> | void>
+  exact: Record<string, RouteDef>
 }
 
 /**
@@ -29,7 +31,7 @@ export function createTagsRoutes(index: TagsIndex, job?: SyncJob): TagsRoutes {
     exact: {
       // 「更新标签」：POST 开跑、GET 轮进度。两分多钟的活不能同步等。
       ...(job === undefined ? {} : {
-        '/tags/sync': (_url: URL, res: ServerResponse, req: IncomingMessage) => {
+        '/tags/sync': route(['GET', 'POST'], (_url: URL, res: ServerResponse, req: IncomingMessage) => {
           if (req.method === 'POST') {
             sendJson(res, 200, { ok: true, ...job.start() })
             return
@@ -39,9 +41,9 @@ export function createTagsRoutes(index: TagsIndex, job?: SyncJob): TagsRoutes {
             return
           }
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 POST（开始）与 GET（查进度）。' })
-        },
+        }),
       }),
-      '/tags': (url, res, req) => {
+      '/tags': get((url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '标签面板是只读的，只接受 GET。' })
           return
@@ -64,8 +66,8 @@ export function createTagsRoutes(index: TagsIndex, job?: SyncJob): TagsRoutes {
             message: error instanceof Error ? error.message : String(error),
           })
         }
-      },
-      '/tags/stats': (_url, res, req) => {
+      }),
+      '/tags/stats': get((_url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '标签面板是只读的，只接受 GET。' })
           return
@@ -79,7 +81,7 @@ export function createTagsRoutes(index: TagsIndex, job?: SyncJob): TagsRoutes {
             message: error instanceof Error ? error.message : String(error),
           })
         }
-      },
+      }),
     },
   }
 }

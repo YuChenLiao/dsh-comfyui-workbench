@@ -18,10 +18,12 @@ import { ensureThumb } from '@cwb/core/assets'
 import { buildAssetsZip as buildZip, readFullSidecar } from '@cwb/core/assets'
 import { mimeOf } from '@cwb/core/media'
 import { createUploadHandler } from './upload-api.js'
+import { get, post, postOrDelete } from '../../../http/route-def.js'
+import type { RouteDef, RouteHandler } from '../../../http/route-def.js'
 import { pathsFromBody, readJsonBody, sendJson } from '../../../http/respond.js'
 
 /** 路由处理器签名。 */
-export type Route = (url: URL, res: ServerResponse, req: IncomingMessage) => void | Promise<void>
+export type Route = RouteHandler
 
 /** 相册组件对外提供的路由（全部是精确路径）。 */
 export interface GalleryRouteDeps {
@@ -41,7 +43,7 @@ export interface GalleryRouteDeps {
  *
  * 这些 handler 只服务相册面板，所以跟着组件走 —— 关掉相册时它们连同路由一起消失。
  */
-export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Route> {
+export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, RouteDef> {
   const { driver, ctx, settings, index, uploadsDir, defaultOutputDir } = deps
   // 产物目录已经由 index 解析好（默认在工作区下），传进来让授权根也包含它。
   const roots = (): ReturnType<typeof rootsOf> => {
@@ -417,24 +419,23 @@ export function createGalleryRoutes(deps: GalleryRouteDeps): Record<string, Rout
   }
 
   return {
-    '/assets': handleAssets,
-    '/assets/rebuild': handleRebuild,
-    '/roots': handleRoots,
-    '/items': handleItems,
-    '/meta': handleMeta,
-    '/workflow': handleWorkflow,
-    '/file': handleFile,
-    '/delete': handleDelete,
-    '/delete-many': handleDeleteMany,
+    '/assets': get(handleAssets),
+    '/assets/rebuild': postOrDelete(handleRebuild),
+    '/roots': get(handleRoots),
+    '/items': get(handleItems),
+    '/meta': get(handleMeta),
+    '/workflow': get(handleWorkflow),
+    '/file': get(handleFile),
+    '/delete': postOrDelete(handleDelete),
+    '/delete-many': postOrDelete(handleDeleteMany),
     // 回收站：软删除的图在这里，可以恢复或彻底清空
-    '/trash': handleTrashList,
-    '/trash/restore': handleTrashRestore,
-    '/trash/empty': handleTrashEmpty,
-    '/upload': createUploadHandler(uploadsDir, clearScanCache),
+    '/trash': get(handleTrashList),
+    '/trash/restore': postOrDelete(handleTrashRestore),
+    '/trash/empty': postOrDelete(handleTrashEmpty),
+    '/upload': post(createUploadHandler(uploadsDir, clearScanCache)),
     // 导出的实现在相册这边（要读图、sidecar、打包），但**不挂在相册的路由表里**：
     // 同一路径的 GET（列表）属于工作流组件，两边都注册会互相覆盖。
     // 相册 entry 取出它交给 runtime，工作流组件的 POST /workflows 转发过来。
-    '/workflows': handleWorkflows,
-
+    '/workflows': post(handleWorkflows),
   }
 }

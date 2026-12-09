@@ -401,8 +401,8 @@ test('进度提示全链路：waitForRun 同步等待写入 WS 进度与预览�
     })
     const server = http.createServer((req, res) => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      const handler = routes.exact[url.pathname]
-      if (handler) void handler(url, res, req)
+      const def = routes.exact[url.pathname]
+      if (def) void def.handle(url, res, req)
       else { res.writeHead(404); res.end() }
     })
     const port = await listenSafe(server)

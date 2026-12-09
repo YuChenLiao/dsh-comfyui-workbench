@@ -311,7 +311,7 @@ async function callRoute(deps, url, method = 'GET') {
     on() {},
   }
   const req = { method }
-  await table['/terminal'](new URL(url, 'http://localhost'), res, req)
+  await table['/terminal'].handle(new URL(url, 'http://localhost'), res, req)
   return { code: res.statusCode, json: JSON.parse(res.body) }
 }
 

@@ -105,7 +105,7 @@ test('HTTP 面：清屏与启动都要能走通（走真实路由表）', async 
     start: () => { started += 1 },
   })
   const route = routes['/terminal']
-  assert.equal(typeof route, 'function')
+  assert.equal(typeof route?.handle, 'function')
 
   const call = (url, method) => {
     let payload
@@ -114,7 +114,7 @@ test('HTTP 面：清屏与启动都要能走通（走真实路由表）', async 
       writeHead: () => {},
       end: (body) => { payload = JSON.parse(body) },
     }
-    route(new URL(url, 'http://x'), res, req)
+    route.handle(new URL(url, 'http://x'), res, req)
     return payload
   }
 

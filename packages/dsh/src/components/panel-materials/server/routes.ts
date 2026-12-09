@@ -22,6 +22,8 @@ import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 
+import { get, post, route } from '../../../http/route-def.js'
+import type { RouteDef } from '../../../http/route-def.js'
 import { sendJson } from '../../../http/respond.js'
 import type { DriverPersonalMaterialsOps, WorkbenchDriver } from '@cwb/core/driver'
 import { mediaTypeOf } from '@cwb/core/materials'
@@ -37,7 +39,7 @@ export interface MaterialsRoutesDeps {
 }
 
 export interface MaterialsRoutes {
-  exact: Record<string, (url: URL, res: ServerResponse, req: IncomingMessage) => Promise<void> | void>
+  exact: Record<string, RouteDef>
 }
 
 const MAX_JSON_BODY = 24 * 1024 * 1024
@@ -111,7 +113,7 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
 
   return {
     exact: {
-      '/materials/packs': (_url, res, req) => {
+      '/materials/packs': get((_url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '只接受 GET。' })
           return
@@ -121,9 +123,9 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
         } catch (error) {
           sendJson(res, 500, { ok: false, error: 'packs-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
 
-      '/materials/search': (url, res, req) => {
+      '/materials/search': get((url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '只接受 GET。' })
           return
@@ -150,9 +152,9 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
         } catch (error) {
           sendJson(res, 500, { ok: false, error: 'search-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
 
-      '/materials/entry': (url, res, req) => {
+      '/materials/entry': get((url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '只接受 GET。' })
           return
@@ -164,9 +166,9 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
           return
         }
         sendJson(res, 200, { ok: true, entry })
-      },
+      }),
 
-      '/materials/collections': (url, res, req) => {
+      '/materials/collections': get((url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '只接受 GET。' })
           return
@@ -184,9 +186,9 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
         } catch (error) {
           sendJson(res, 500, { ok: false, error: 'collections-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
 
-      '/materials/image': async (url, res, req) => {
+      '/materials/image': get(async (url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '只接受 GET。' })
           return
@@ -245,9 +247,9 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
         } catch (error) {
           sendJson(res, 502, { ok: false, error: 'image-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
 
-      '/materials/fetch': async (_url, res, req) => {
+      '/materials/fetch': post(async (_url, res, req) => {
         if (req.method !== 'POST') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '只接受 POST。' })
           return
@@ -314,10 +316,10 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
         } catch (error) {
           sendJson(res, 502, { ok: false, error: 'fetch-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
 
       // ── 个人素材库写接口 ──
-      '/materials/personal/entries': async (_url, res, req) => {
+      '/materials/personal/entries': post(async (_url, res, req) => {
         if (req.method !== 'POST') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '只接受 POST。' })
           return
@@ -352,9 +354,9 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
         } catch (error) {
           sendJson(res, 400, { ok: false, error: 'create-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
 
-      '/materials/personal/entry': async (url, res, req) => {
+      '/materials/personal/entry': route(['PUT', 'POST', 'DELETE'], async (url, res, req) => {
         const store = requirePersonal(res)
         if (store === undefined) return
         if (req.method === 'DELETE') {
@@ -405,9 +407,9 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
           return
         }
         sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '只接受 PUT / POST / DELETE。' })
-      },
+      }),
 
-      '/materials/personal/collections': async (url, res, req) => {
+      '/materials/personal/collections': route(['POST', 'DELETE'], async (url, res, req) => {
         const store = requirePersonal(res)
         if (store === undefined) return
         if (req.method === 'DELETE') {
@@ -437,9 +439,9 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
           return
         }
         sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '只接受 POST / DELETE。' })
-      },
+      }),
 
-      '/materials/personal/export': (_url, res, req) => {
+      '/materials/personal/export': get((_url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '只接受 GET。' })
           return
@@ -458,9 +460,9 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
         } catch (error) {
           sendJson(res, 500, { ok: false, error: 'export-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
 
-      '/materials/personal/import': async (url, res, req) => {
+      '/materials/personal/import': post(async (url, res, req) => {
         if (req.method !== 'POST') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '只接受 POST。' })
           return
@@ -476,7 +478,7 @@ export function createMaterialsRoutes(deps: MaterialsRoutesDeps): MaterialsRoute
         } catch (error) {
           sendJson(res, 400, { ok: false, error: 'import-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
     },
   }
 }

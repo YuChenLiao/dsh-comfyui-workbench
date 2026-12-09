@@ -344,14 +344,14 @@ test('路由：搜索 / 统计 / 越界参数都被夹住', async () => {
     status: 0,
     headersSent: false,
   }
-  await search(new URL('http://x/poses?limit=999&safe=1'), res, { method: 'GET' })
+  await search.handle(new URL('http://x/poses?limit=999&safe=1'), res, { method: 'GET' })
   const payload = collected.at(-1).body
   assert.equal(payload.ok, true)
   // limit 上限 100：288 组时也最多回 100
   assert.ok(payload.items.length <= 100, `limit 该被夹到 100，实际 ${payload.items.length}`)
 
   // 非 GET/HEAD 一律 405
-  await search(new URL('http://x/poses'), res, { method: 'POST' })
+  await search.handle(new URL('http://x/poses'), res, { method: 'POST' })
   assert.equal(collected.at(-1).status, 405)
 })
 

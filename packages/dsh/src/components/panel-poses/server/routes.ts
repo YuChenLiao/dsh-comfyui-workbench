@@ -12,8 +12,10 @@
  * `selfManaged` 前缀（与 `/tags/` 同处理），所以方法校验不在这张表拦；
  * 但它必须有走真实入口的测试 —— `tests/api.test.mjs` 里那条 `api/poses` 就是。
  */
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingMessage } from 'node:http'
 
+import { get, post } from '../../../http/route-def.js'
+import type { RouteDef } from '../../../http/route-def.js'
 import { sendJson } from '../../../http/respond.js'
 import type { PosesIndex } from '@cwb/core/materials'
 import type { PoseImages } from '@cwb/core/materials'
@@ -26,7 +28,7 @@ export interface PosesRoutesDeps {
 }
 
 export interface PosesRoutes {
-  exact: Record<string, (url: URL, res: ServerResponse, req: IncomingMessage) => Promise<void> | void>
+  exact: Record<string, RouteDef>
 }
 
 /** 请求体上限：这个接口只接收两个字段。 */
@@ -53,7 +55,7 @@ export function createPosesRoutes(deps: PosesRoutesDeps): PosesRoutes {
 
   return {
     exact: {
-      '/poses': (url, res, req) => {
+      '/poses': get((url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '姿势库是只读的，只接受 GET。' })
           return
@@ -73,9 +75,9 @@ export function createPosesRoutes(deps: PosesRoutesDeps): PosesRoutes {
         } catch (error) {
           sendJson(res, 500, { ok: false, error: 'index-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
 
-      '/poses/stats': (url, res, req) => {
+      '/poses/stats': get((url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 GET。' })
           return
@@ -87,9 +89,9 @@ export function createPosesRoutes(deps: PosesRoutesDeps): PosesRoutes {
         } catch (error) {
           sendJson(res, 500, { ok: false, error: 'index-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
 
-      '/poses/image': async (url, res, req) => {
+      '/poses/image': get(async (url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 GET。' })
           return
@@ -119,9 +121,9 @@ export function createPosesRoutes(deps: PosesRoutesDeps): PosesRoutes {
             message: error instanceof Error ? error.message : String(error),
           })
         }
-      },
+      }),
 
-      '/poses/fetch': async (_url, res, req) => {
+      '/poses/fetch': post(async (_url, res, req) => {
         if (req.method !== 'POST') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 POST。' })
           return
@@ -155,15 +157,15 @@ export function createPosesRoutes(deps: PosesRoutesDeps): PosesRoutes {
             message: error instanceof Error ? error.message : String(error),
           })
         }
-      },
+      }),
 
-      '/poses/cache': (_url, res, req) => {
+      '/poses/cache': get((_url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 GET。' })
           return
         }
         sendJson(res, 200, { ok: true, ...images.stats() })
-      },
+      }),
     },
   }
 }

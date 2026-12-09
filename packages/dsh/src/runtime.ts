@@ -1,4 +1,3 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 
 import { ComfyClient, ComfySupervisor } from '@cwb/core/comfy'
@@ -11,7 +10,6 @@ import type { HostRootDirs } from '@cwb/core/authz'
 import type { Settings } from '@cwb/core/foundation'
 import type { MaterialRegistry } from '@cwb/core/materials'
 import { createMaterialRegistry } from '@cwb/core/materials'
-import type { MaterialSource } from '@cwb/core/tools'
 import { resolveSettings } from '@cwb/core/foundation'
 import { canonical, ensureDir, pluginDataDir, workflowsDir } from '@cwb/core/foundation'
 import { createHostContractCollector, describeActual, HostContractError } from '@cwb/core/foundation'
@@ -25,21 +23,11 @@ import type { LocalDriverDelegates } from '@cwb/core/driver'
 import type { WorkbenchDriver } from '@cwb/core/driver'
 import { AssetIndex } from '@cwb/core/assets'
 import { stopAllWatchers } from '@cwb/core/run'
+import { buildComponentState } from './components-manifest.js'
+import type { PrefixRouteDef, RouteDef, RouteHandler, RouteTable } from './http/route-def.js'
 import * as httpModule from './http/router.js'
 
-/** 路由处理器。 */
-export type RouteHandler = (url: URL, res: ServerResponse, req: IncomingMessage) => void | Promise<void>
-
-/**
- * 一个组件的路由表。
- *
- * `exact` 是精确路径；`prefix` 用来承接动态段（`/workflows/<id>` 这种）。
- * 组件的路由随组件 entry 上下线，不由前缀注册那一层决定。
- */
-export interface RouteTable {
-  exact: Record<string, RouteHandler>
-  prefix?: Array<{ base: string; handle: RouteHandler }>
-}
+export type { PrefixRouteDef, RouteDef, RouteHandler, RouteTable }
 
 /**
  * 跨 entry 共享的运行时。
@@ -76,8 +64,6 @@ export interface Runtime {
   warn: (message: string) => void
   info: (message: string) => void
   track: (dispose: (() => void) | void) => void
-  /** 素材取用面：姿势库与衣装库各自注册自己那一半，工具侧惰性取（不依赖 entry 加载顺序）。 */
-  materials?: MaterialSource
   /** 统一素材注册表：所有视觉素材包（内置外链库、老三库 Adapter、个人素材库）共享同一实例。 */
   materialRegistry: MaterialRegistry
   /** 批量导出（相册组件提供；工作流组件的 POST /workflows 调它）。 */
@@ -94,29 +80,9 @@ export interface Runtime {
   recordHostContractError: (error: HostContractError, severity?: HostContractSeverity) => void
 }
 
-/** 组件启用状态：由配置的 disabledComponents 推导。 */
+/** 组件启用状态：由 `components-manifest.ts` 单一清单与 `disabledComponents` 推导。 */
 export function componentStateOf(rt: Runtime): Record<string, boolean> {
-  const disabled = new Set(rt.settings.disabledComponents)
-  // 加组件时**必须**在这里补一行：漏了的话 `/config` 的 components 里没有这个键，
-  // 前端 `enabled[x] !== false` 恒真 → 被关掉的页签照样显示，点进去 404。
-  // 这个坑踩过三次（先是 workflow，再是 tags，第三次是 poses；第四次是 costumes —— 被下面那条检查当场抓住）。
-  // `tests/arch.mjs` 现在会拿 Workbench 的 TABS 与本函数的键做比对，漏了直接红。
-  return {
-    'panel.gallery': !disabled.has('panel.gallery'),
-    'panel.workflow': !disabled.has('panel.workflow'),
-    'panel.materials': !disabled.has('panel.materials'),
-    'panel.tags': !disabled.has('panel.tags'),
-    'panel.poses': !disabled.has('panel.poses'),
-    'panel.costumes': !disabled.has('panel.costumes'),
-    'panel.characters': !disabled.has('panel.characters'),
-    'panel.atlas': !disabled.has('panel.atlas'),
-    'panel.personal': !disabled.has('panel.personal'),
-    'panel.terminal': !disabled.has('panel.terminal'),
-    'tool.generate': !disabled.has('tool.generate'),
-    'tool.workflow-edit': !disabled.has('tool.workflow-edit'),
-    'tool.danbooru': !disabled.has('tool.danbooru'),
-    'tool.sync-wait': !disabled.has('tool.sync-wait'),
-  }
+  return buildComponentState(new Set(rt.settings.disabledComponents))
 }
 
 /**
@@ -170,8 +136,8 @@ export function mountRoutes(ctx: HostContext, componentId: string, table: RouteT
 
 /** 取出当前所有组件的路由，合成一张表（后挂的覆盖先挂的同名路径）。 */
 export function mergedRoutes(ctx: HostContext): RouteTable {
-  const exact: Record<string, RouteHandler> = {}
-  const prefix: Array<{ base: string; handle: RouteHandler }> = []
+  const exact: Record<string, RouteDef> = {}
+  const prefix: PrefixRouteDef[] = []
   for (const table of sharedOf(ctx).tables.values()) {
     Object.assign(exact, table.exact)
     if (table.prefix !== undefined) prefix.push(...table.prefix)

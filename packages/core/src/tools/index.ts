@@ -22,7 +22,7 @@ import { workflowTool } from './generate/workflow.js'
 import { materialTool } from './material-tool.js'
 import { poseTool } from './pose-tool.js'
 import type { PoseToolDeps } from './pose-tool.js'
-import type { MaterialSource, Override, RunsLike, ToolDeps, ToolSpec } from './types.js'
+import type { Override, RunsLike, ToolDeps, ToolSpec } from './types.js'
 import { workflowEditTool } from './workflow-edit.js'
 
 export * from './types.js'
@@ -53,23 +53,71 @@ export { characterTool } from './character-tool.js'
 export type { CharacterToolDeps } from './character-tool.js'
 export * from './danbooru/index.js'
 
-export interface CreateCoreToolsOptions {
+export interface CreateToolDepsOptions {
   workflowsDir?: string
   outputDir?: string
-  dataDir?: string
   timeoutMs?: number
   pollIntervalMs?: number
   runWait?: () => 'async' | 'sync'
   runWaitMaxMs?: number
   syncWait?: boolean
   progressStream?: () => boolean
+  presentDeliverables?: ToolDeps['presentDeliverables']
+  resolveOutputDirFor?: ToolDeps['resolveOutputDirFor']
+  resolveSessionDirFor?: ToolDeps['resolveSessionDirFor']
+  assertWritable?: ToolDeps['assertWritable']
   overrides?: Map<string, Override[]>
   index?: AssetIndex
   logger?: LoggerLike
   client?: ComfyClient
   runs?: RunsLike
   materialRegistry?: MaterialRegistry
-  getMaterials?: () => MaterialSource | undefined
+  getMaterialRegistry?: () => MaterialRegistry | undefined
+  uploadsDir?: () => string
+}
+
+/**
+ * 基于 `WorkbenchDriver` 装配 `ToolDeps` 的统一工厂：
+ * 收口驱动委托、运行注册表适配器与默认目录，供 `createCoreTools` 与各宿主壳复用。
+ */
+export function createToolDepsFromDriver(driver: WorkbenchDriver, options: CreateToolDepsOptions = {}): ToolDeps {
+  const runsAdapter: RunsLike = options.runs ?? {
+    submit: (promptId, workflowId, batchId) => driver.runs.recordSubmit(promptId, workflowId, batchId),
+    update: (promptId, patch) => driver.runs.recordUpdate(promptId, patch),
+    get: promptId => driver.runs.get(promptId),
+    list: filter => driver.runs.list(filter as Parameters<WorkbenchDriver['runs']['list']>[0]),
+    activeCount: () => driver.runs.activeCount(),
+    flush: () => {},
+  }
+  const getMaterialRegistry = options.getMaterialRegistry
+    ?? (options.materialRegistry === undefined ? undefined : () => options.materialRegistry)
+  return {
+    driver,
+    ...(options.client === undefined ? {} : { client: options.client }),
+    workflowsDir: options.workflowsDir ?? defaultWorkflowsDir(),
+    outputDir: options.outputDir ?? driver.runs.resolveOutputDir(undefined),
+    ...(options.resolveOutputDirFor === undefined ? {} : { resolveOutputDirFor: options.resolveOutputDirFor }),
+    ...(options.resolveSessionDirFor === undefined ? {} : { resolveSessionDirFor: options.resolveSessionDirFor }),
+    timeoutMs: options.timeoutMs ?? 600_000,
+    pollIntervalMs: options.pollIntervalMs ?? 2_000,
+    ...(options.runWait === undefined ? {} : { runWait: options.runWait }),
+    ...(options.runWaitMaxMs === undefined ? {} : { runWaitMaxMs: options.runWaitMaxMs }),
+    ...(options.syncWait === undefined ? {} : { syncWait: options.syncWait }),
+    ...(options.progressStream === undefined ? {} : { progressStream: options.progressStream }),
+    ...(options.presentDeliverables === undefined ? {} : { presentDeliverables: options.presentDeliverables }),
+    runs: runsAdapter,
+    overrides: options.overrides ?? new Map(),
+    ...(options.index === undefined ? {} : { index: options.index }),
+    assertWritable: options.assertWritable
+      ?? ((dir, sessionDir) => driver.runs.assertWritable(dir, typeof sessionDir === 'string' ? sessionDir : undefined)),
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
+    ...(getMaterialRegistry === undefined ? {} : { getMaterialRegistry }),
+    uploadsDir: options.uploadsDir ?? (() => driver.materials.uploadsDir()),
+  }
+}
+
+export interface CreateCoreToolsOptions extends CreateToolDepsOptions {
+  dataDir?: string
   canReadFile?: (filePath: string) => boolean
   customPackDirs?: () => string[]
   poses?: PoseToolDeps
@@ -85,34 +133,7 @@ export interface CreateCoreToolsOptions {
 export function createCoreTools(driver: WorkbenchDriver, options: CreateCoreToolsOptions = {}): ToolSpec[] {
   const dataDir = options.dataDir ?? pluginDataDir()
   const danbooruCache = createTagCache(dataDir)
-  const runsAdapter: RunsLike = options.runs ?? {
-    submit: (promptId, workflowId, batchId) => driver.runs.recordSubmit(promptId, workflowId, batchId),
-    update: (promptId, patch) => driver.runs.recordUpdate(promptId, patch),
-    get: promptId => driver.runs.get(promptId),
-    list: filter => driver.runs.list(filter as Parameters<WorkbenchDriver['runs']['list']>[0]),
-    activeCount: () => driver.runs.activeCount(),
-    flush: () => {},
-  }
-  const deps: ToolDeps = {
-    driver,
-    ...(options.client === undefined ? {} : { client: options.client }),
-    workflowsDir: options.workflowsDir ?? defaultWorkflowsDir(),
-    outputDir: options.outputDir ?? driver.runs.resolveOutputDir(undefined),
-    timeoutMs: options.timeoutMs ?? 600_000,
-    pollIntervalMs: options.pollIntervalMs ?? 2_000,
-    ...(options.runWait === undefined ? {} : { runWait: options.runWait }),
-    ...(options.runWaitMaxMs === undefined ? {} : { runWaitMaxMs: options.runWaitMaxMs }),
-    ...(options.syncWait === undefined ? {} : { syncWait: options.syncWait }),
-    ...(options.progressStream === undefined ? {} : { progressStream: options.progressStream }),
-    runs: runsAdapter,
-    overrides: options.overrides ?? new Map(),
-    ...(options.index === undefined ? {} : { index: options.index }),
-    assertWritable: (dir, sessionDir) => driver.runs.assertWritable(dir, typeof sessionDir === 'string' ? sessionDir : undefined),
-    ...(options.logger === undefined ? {} : { logger: options.logger }),
-    ...(options.getMaterials === undefined ? {} : { getMaterials: options.getMaterials }),
-    ...(options.materialRegistry === undefined ? {} : { getMaterialRegistry: () => options.materialRegistry }),
-    uploadsDir: () => driver.materials.uploadsDir(),
-  }
+  const deps = createToolDepsFromDriver(driver, options)
 
   const tools: ToolSpec[] = [
     workflowTool(deps),

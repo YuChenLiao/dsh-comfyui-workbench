@@ -1,0 +1,476 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+
+import { ensureDir } from '../foundation/paths.js'
+import { getProcessSlot } from '../foundation/process-state.js'
+import { mimeOfPath } from '../media/constants.js'
+import { readPngTextChunks } from '../media/png-text.js'
+import { codeOf } from './policy.js'
+import { forgetRun } from './pending-store.js'
+import type { PendingContext } from './pending-store.js'
+import type { ComfyClient, HistoryEntry } from '../comfy/index.js'
+import { noOutput, outputTimeout, outputUnreadable, RunError } from '../comfy/index.js'
+import type { ApiWorkflow } from '../workflow/types.js'
+
+/** 一次运行的产物。 */
+export interface Artifact {
+  path: string
+  digest: string
+  mime: string
+  bytes: number
+  width?: number
+  height?: number
+}
+
+/** 运行完成的结果。 */
+export interface RunOutcome {
+  ok: true
+  promptId: string
+  /** 提交时记下的工作流 id（续查时从登记表取回，取不到就是 unknown）。 */
+  workflowId: string
+  artifacts: Artifact[]
+  durationMs: number
+  effective: Record<string, unknown>
+  notes: string[]
+  metadataPath?: string
+}
+
+/**
+ * 进程内跨 bundle 共享的产物收集单飞表：promptId → 无界收集 promise。
+ *
+ * 通过 `getProcessSlot` 跨 `lib/index.js` 与 `lib/entries/*.js` 共享，配合磁盘 sidecar 幂等
+ * （`collectedBefore`）共同消除重复下载与重复落盘。
+ */
+const collecting = getProcessSlot('run-collecting-inflight', () => new Map<string, Promise<RunOutcome>>())
+
+/** 输出节点是"存盘"还是"预览"。 */
+function outputKindOf(classType: string): 'save' | 'preview' {
+  return /^(preview|image\s*comparer)/i.test(classType) ? 'preview' : 'save'
+}
+
+/** 保存类节点：SaveImage / PreviewImage / ImageComparer（排除中转节点 PreviewBridge）。 */
+function isSavingNode(classType: string): boolean {
+  if (/^preview\s*bridge$/i.test(classType)) return false
+  return /^(save|preview|image\s*comparer)/i.test(classType)
+}
+
+/** 找出「保存的是中间产物」的那些保存节点（来源还被下游计算节点消费）。 */
+function intermediateSaves(workflow?: ApiWorkflow | undefined): Set<string> {
+  const out = new Set<string>()
+  if (workflow === undefined) return out
+
+  const consumers = new Map<string, string[]>()
+  for (const [id, node] of Object.entries(workflow)) {
+    for (const value of Object.values((node.inputs ?? {}) as Record<string, unknown>)) {
+      if (!Array.isArray(value) || typeof value[0] !== 'string') continue
+      const list = consumers.get(value[0]) ?? []
+      list.push(id)
+      consumers.set(value[0], list)
+    }
+  }
+
+  for (const [id, node] of Object.entries(workflow)) {
+    if (!isSavingNode(String(node.class_type ?? ''))) continue
+    const images = (node.inputs as { images?: unknown } | undefined)?.images
+    if (!Array.isArray(images) || typeof images[0] !== 'string') continue
+    const source = images[0]
+    const downstream = (consumers.get(source) ?? []).filter(other => {
+      const otherType = String(workflow[other]?.class_type ?? '')
+      return !isSavingNode(otherType)
+    })
+    if (downstream.length > 0) out.add(id)
+  }
+  return out
+}
+
+function normalizeFileRef(
+  raw: { filename?: unknown; subfolder?: unknown; type?: unknown; fullpath?: unknown; path?: unknown; file?: unknown },
+): { filename: string; subfolder: string; type: string } | undefined {
+  let filename = typeof raw.filename === 'string' ? raw.filename.trim() : ''
+  let subfolder = typeof raw.subfolder === 'string' ? raw.subfolder.trim() : ''
+  const type = typeof raw.type === 'string' && raw.type !== '' ? raw.type : 'output'
+
+  if (filename === '') {
+    const fallback = typeof raw.fullpath === 'string'
+      ? raw.fullpath.trim()
+      : typeof raw.path === 'string'
+        ? raw.path.trim()
+        : typeof raw.file === 'string'
+          ? raw.file.trim()
+          : ''
+    if (fallback === '') return undefined
+    filename = fallback
+  }
+
+  // 路径类/自定义输出节点常把子目录拼进 filename（如 `sub/dir/out.png`）而把 subfolder 留空；
+  // ComfyUI 的 /view 禁止 filename 带路径分隔符，这里拆回 subfolder + basename。
+  if (subfolder === '' && /[\\/]/.test(filename) && !path.isAbsolute(filename) && !filename.startsWith('/')) {
+    const normalized = filename.replace(/\\/g, '/')
+    const lastSlash = normalized.lastIndexOf('/')
+    if (lastSlash > 0 && lastSlash < normalized.length - 1) {
+      subfolder = normalized.slice(0, lastSlash)
+      filename = normalized.slice(lastSlash + 1)
+    }
+  }
+
+  return { filename, subfolder, type }
+}
+
+function collectRefsFromBag(
+  value: unknown,
+  nodeId: string,
+  kind: 'save' | 'preview' | 'intermediate',
+  found: Array<{ filename: string; subfolder: string; type: string; nodeId: string; kind: 'save' | 'preview' | 'intermediate' }>,
+  depth = 0,
+): void {
+  if (depth > 4 || value === null || value === undefined) return
+  if (Array.isArray(value)) {
+    for (const item of value) collectRefsFromBag(item, nodeId, kind, found, depth + 1)
+    return
+  }
+  if (typeof value !== 'object') return
+  const bag = value as Record<string, unknown>
+  const direct = normalizeFileRef(bag as {
+    filename?: unknown
+    subfolder?: unknown
+    type?: unknown
+    fullpath?: unknown
+    path?: unknown
+    file?: unknown
+  })
+  if (direct !== undefined) {
+    found.push({ ...direct, nodeId, kind })
+    return
+  }
+  for (const nested of Object.values(bag)) {
+    if (nested !== null && typeof nested === 'object') {
+      collectRefsFromBag(nested, nodeId, kind, found, depth + 1)
+    }
+  }
+}
+
+/** history.outputs → 文件引用。按节点类型标出存盘/预览/中间产物，遍历所有键。 */
+export function fileRefsOf(
+  outputs: Record<string, Record<string, unknown>> | undefined,
+  workflow?: ApiWorkflow | undefined,
+): Array<{ filename: string; subfolder: string; type: string; nodeId: string; kind: 'save' | 'preview' | 'intermediate' }> {
+  const found: Array<{ filename: string; subfolder: string; type: string; nodeId: string; kind: 'save' | 'preview' | 'intermediate' }> = []
+  if (outputs === undefined) return found
+  const intermediate = intermediateSaves(workflow)
+  for (const [nodeId, bag] of Object.entries(outputs)) {
+    const classType = String(workflow?.[nodeId]?.class_type ?? '')
+    const kind = intermediate.has(nodeId) ? 'intermediate' : outputKindOf(classType)
+    if (bag === null || typeof bag !== 'object') continue
+    for (const value of Object.values(bag)) {
+      collectRefsFromBag(value, nodeId, kind, found)
+    }
+  }
+  return found
+}
+
+/**
+ * 从 history 的全部文件引用里挑出「这次的产物」。
+ * 四档递退：正式产物(非 temp) → 正式产物(含 temp) → 中间产物(非 temp) → 全部兜底。
+ */
+export function pickArtifacts<T extends { kind: 'save' | 'preview' | 'intermediate'; type: string }>(
+  all: readonly T[],
+): { refs: T[]; dropped: T[]; skippedPreview: number } {
+  const durable = all.filter(ref => ref.kind === 'save' && ref.type !== 'temp')
+  const durableWithTemp = all.filter(ref => ref.kind === 'save')
+  const intermediateOnly = all.filter(ref => ref.kind === 'intermediate' && ref.type !== 'temp')
+  const refs = durable.length > 0
+    ? durable
+    : durableWithTemp.length > 0
+      ? durableWithTemp
+      : intermediateOnly.length > 0
+        ? intermediateOnly
+        : [...all]
+
+  const chosen = new Set<T>(refs)
+  const dropped = all.filter(ref => ref.kind === 'intermediate' && !chosen.has(ref))
+  const skippedPreview = all.length - refs.length - dropped.length
+  return { refs, dropped, skippedPreview }
+}
+
+/** sha256 前 12 位。 */
+function digestOf(bytes: Buffer): string {
+  return crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 12)
+}
+
+/** 落盘文件名：保留 ComfyUI 给的名字，冲突时加毫秒级时间戳前缀而不是覆盖。 */
+function targetFor(outputDir: string, filename: string): string {
+  const safe = path.basename(filename)
+  const first = path.join(outputDir, safe)
+  if (!fs.existsSync(first)) return first
+  const stamp = new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 17)
+  return path.join(outputDir, `${stamp}-${safe}`)
+}
+
+/** 检查这份产物是否已经为本 promptId 收过（磁盘级 sidecar 幂等判据）。 */
+function collectedBefore(outputDir: string, filename: string, promptId: string): Artifact | undefined {
+  const safe = path.basename(filename)
+  let candidates: string[]
+  try {
+    candidates = fs.readdirSync(outputDir)
+      .filter(name => name === safe || name.endsWith(`-${safe}`))
+      .map(name => path.join(outputDir, name))
+  } catch {
+    return undefined
+  }
+
+  for (const target of candidates) {
+    let recorded: unknown
+    try {
+      const meta: unknown = JSON.parse(fs.readFileSync(`${target}.json`, 'utf8'))
+      recorded = meta !== null && typeof meta === 'object'
+        ? (meta as { comfy?: { promptId?: unknown } }).comfy?.promptId
+        : undefined
+    } catch {
+      continue
+    }
+    if (recorded !== promptId) continue
+    try {
+      const bytes = fs.readFileSync(target)
+      const artifact: Artifact = { path: target, digest: digestOf(bytes), mime: mimeOfPath(target), bytes: bytes.length }
+      if (path.extname(target).toLowerCase() === '.png') {
+        const parsed = readPngTextChunks(target, bytes.length)
+        if (parsed !== undefined && parsed.width > 0 && parsed.height > 0) {
+          artifact.width = parsed.width
+          artifact.height = parsed.height
+        }
+      }
+      return artifact
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
+/** 让带预算/取消约束的调用搭便车等待无界在途收集，超时或取消仅局部退出。 */
+function waitWithinConstraints(
+  inflight: Promise<RunOutcome>,
+  promptId: string,
+  budgetMs: number | undefined,
+  signal: AbortSignal | undefined,
+): Promise<RunOutcome> {
+  if (signal?.aborted === true) return Promise.reject(new RunError('cancelled', '已取消。'))
+  if (budgetMs !== undefined && budgetMs <= 0) {
+    return Promise.reject(outputTimeout(promptId, 0, new Error('本次等待预算内未完成下载')))
+  }
+  return new Promise<RunOutcome>((resolve, reject) => {
+    let settled = false
+    let timer: NodeJS.Timeout | undefined
+    const onAbort = (): void => {
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clearTimeout(timer)
+      reject(new RunError('cancelled', '已取消。'))
+    }
+    if (signal !== undefined) signal.addEventListener('abort', onAbort, { once: true })
+    if (budgetMs !== undefined) {
+      timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+        reject(outputTimeout(promptId, budgetMs, new Error('本次等待预算内未完成下载')))
+      }, budgetMs)
+      timer.unref?.()
+    }
+    inflight.then(
+      outcome => {
+        if (settled) return
+        settled = true
+        if (timer !== undefined) clearTimeout(timer)
+        if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+        resolve(outcome)
+      },
+      error => {
+        if (settled) return
+        settled = true
+        if (timer !== undefined) clearTimeout(timer)
+        if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
+/** 取产物并落盘，顺带写 sidecar。 */
+export async function collectArtifacts(
+  client: ComfyClient,
+  promptId: string,
+  entry: HistoryEntry,
+  context: PendingContext,
+  options: { budgetMs?: number | undefined; signal?: AbortSignal | undefined } = {},
+): Promise<RunOutcome> {
+  const bounded = options.budgetMs !== undefined || options.signal !== undefined
+  const inflight = collecting.get(promptId)
+  if (inflight !== undefined) {
+    return bounded
+      ? waitWithinConstraints(inflight, promptId, options.budgetMs, options.signal)
+      : inflight
+  }
+  // 带预算或取消信号的调用不入共享表：防止短预算或取消信号污染并发的无界收集。
+  if (bounded) {
+    return await collectArtifactsOnce(client, promptId, entry, context, options)
+  }
+  const task = collectArtifactsOnce(client, promptId, entry, context, options)
+  collecting.set(promptId, task)
+  try {
+    return await task
+  } finally {
+    if (collecting.get(promptId) === task) collecting.delete(promptId)
+  }
+}
+
+async function collectArtifactsOnce(
+  client: ComfyClient,
+  promptId: string,
+  entry: HistoryEntry,
+  context: PendingContext,
+  options: { budgetMs?: number | undefined; signal?: AbortSignal | undefined } = {},
+): Promise<RunOutcome> {
+  const all = fileRefsOf(entry.outputs, context.workflow)
+  const { refs, dropped: droppedIntermediate, skippedPreview } = pickArtifacts(all)
+
+  const notes: string[] = []
+  if (droppedIntermediate.length > 0) {
+    const names = droppedIntermediate.slice(0, 3).map(ref => ref.filename).join('、')
+    notes.push(
+      `跳过了 ${droppedIntermediate.length} 张中间产物（${names}${droppedIntermediate.length > 3 ? '…' : ''}）：`
+      + '它们的来源还被别的节点继续计算，按"存的是流程中间结果"处理。'
+      + '若那张其实是你要的（例如两段式放大/精修的前一段），去 ComfyUI 自己的输出目录取，'
+      + '或把那个目录加进 assetRoots。',
+    )
+  }
+  if (refs.length === 0) throw noOutput()
+
+  ensureDir(context.outputDir)
+  const artifacts: Artifact[] = []
+  const unreadable: string[] = []
+  const fresh = new Set<string>()
+  const budgetDeadline = options.budgetMs === undefined ? undefined : Date.now() + Math.max(0, options.budgetMs)
+  let budgetExhausted = false
+  let lastTimeoutError: unknown
+  const isCancelled = (): boolean => options.signal?.aborted === true
+
+  for (const ref of refs) {
+    if (isCancelled()) throw new RunError('cancelled', '已取消。')
+    const reused = collectedBefore(context.outputDir, ref.filename, promptId)
+    if (reused !== undefined) {
+      artifacts.push(reused)
+      continue
+    }
+    const remaining = budgetDeadline === undefined ? undefined : budgetDeadline - Date.now()
+    if (remaining !== undefined && remaining <= 0) {
+      budgetExhausted = true
+      unreadable.push(`${ref.filename}（等待预算已用完，未下载）`)
+      continue
+    }
+    let bytes: Buffer
+    try {
+      const viewOpts: { timeoutMs?: number; signal?: AbortSignal } = {}
+      if (remaining !== undefined) viewOpts.timeoutMs = remaining
+      if (options.signal !== undefined) viewOpts.signal = options.signal
+      bytes = await client.view(
+        { filename: ref.filename, subfolder: ref.subfolder, type: ref.type },
+        Object.keys(viewOpts).length === 0 ? {} : viewOpts,
+      )
+    } catch (error) {
+      if (isCancelled() || codeOf(error) === 'cancelled') throw error
+      if (codeOf(error) === 'output_timeout') {
+        lastTimeoutError = error
+        if (budgetDeadline !== undefined) budgetExhausted = true
+      }
+      unreadable.push(`${ref.filename}（${error instanceof Error ? error.message : String(error)}）`)
+      continue
+    }
+    const target = targetFor(context.outputDir, ref.filename)
+    fs.writeFileSync(target, bytes)
+    fresh.add(target)
+
+    const artifact: Artifact = { path: target, digest: digestOf(bytes), mime: mimeOfPath(target), bytes: bytes.length }
+    if (path.extname(target).toLowerCase() === '.png') {
+      const parsed = readPngTextChunks(target, bytes.length)
+      if (parsed !== undefined && parsed.width > 0 && parsed.height > 0) {
+        artifact.width = parsed.width
+        artifact.height = parsed.height
+      }
+    }
+    artifacts.push(artifact)
+  }
+
+  if (artifacts.length === 0) {
+    if (budgetExhausted) {
+      if (lastTimeoutError !== undefined) throw lastTimeoutError
+      throw outputTimeout(
+        refs[0]?.filename ?? '',
+        options.budgetMs ?? 0,
+        new Error(`本次等待预算内未完成下载：${unreadable.join('；')}`),
+      )
+    }
+    if (lastTimeoutError !== undefined) throw lastTimeoutError
+    throw outputUnreadable(
+      refs[0]?.filename ?? '',
+      new Error(
+        `全部 ${refs.length} 个 /history 输出都无法通过 /view 拉回目标目录 ${context.outputDir}：${unreadable.join('；')}。`
+        + '若工作流使用了自定义路径或自定义输出节点将文件写到了 ComfyUI output 目录之外，请检查实际落盘路径或改用标准 SaveImage。',
+      ),
+    )
+  }
+
+  const durationMs = Date.now() - context.submittedAt
+  const primary = artifacts[0]
+  let metadataPath: string | undefined
+  if (context.writeMetadata && primary !== undefined && fresh.has(primary.path)) {
+    metadataPath = `${primary.path}.json`
+    const meta = {
+      plugin: 'dsh-comfyui-workbench',
+      createdAt: new Date().toISOString(),
+      workflowId: context.workflowId,
+      workflowHash: context.workflowHash,
+      ...(context.tags === undefined ? {} : { tags: context.tags }),
+      vars: context.effective,
+      prompt: typeof context.effective.prompt === 'string'
+        ? context.effective.prompt
+        : (typeof context.effective.text === 'string' ? context.effective.text : undefined),
+      negativePrompt: typeof context.effective.negative_prompt === 'string' ? context.effective.negative_prompt : undefined,
+      seed: typeof context.effective.seed === 'number'
+        ? context.effective.seed
+        : (typeof context.effective.noise_seed === 'number' ? context.effective.noise_seed : undefined),
+      width: primary.width,
+      height: primary.height,
+      durationMs,
+      artifacts: artifacts.map(item => ({ path: item.path, digest: item.digest, bytes: item.bytes })),
+      comfy: { url: client.baseUrl, promptId },
+    }
+    try {
+      fs.writeFileSync(metadataPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
+    } catch (error) {
+      notes.push(`警告：产物已落盘到 ${primary.path}，但写入 sidecar（${metadataPath}）失败：${error instanceof Error ? error.message : String(error)}`)
+      metadataPath = undefined
+    }
+  }
+
+  forgetRun(promptId)
+  return {
+    ok: true,
+    promptId,
+    workflowId: context.workflowId,
+    artifacts,
+    durationMs,
+    effective: context.effective,
+    notes: [
+      ...(skippedPreview > 0
+        ? [`已跳过 ${skippedPreview} 张预览图：它们来自 PreviewImage 之类的节点，是 ComfyUI 的临时输出，不是产物。`]
+        : []),
+      ...notes,
+      ...(unreadable.length > 0
+        ? [`警告：有 ${unreadable.length} 个 /history 产物通过 /view 取不回（已跳过）：${unreadable.join('；')}。若工作流使用了自定义路径或自定义输出节点写到 ComfyUI output 目录之外，请检查实际落盘目录。`]
+        : []),
+    ],
+    ...(metadataPath === undefined ? {} : { metadataPath }),
+  }
+}

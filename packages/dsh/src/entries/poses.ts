@@ -96,21 +96,6 @@ function applyInner(ctx: HostContext, config: unknown): void {
   onHostDispose(ctx, 'poses: runtime', () => release(ctx))
   const unregisterPosePack = rt.materialRegistry.register(posesPackAdapter(index, images))
   onHostDispose(ctx, 'poses: materialRegistry', unregisterPosePack)
-
-  // 素材面的一半：compose 工具要把姿势线稿塞进工作流，而它不该 import 本组件。
-  rt.materials = {
-    ...rt.materials,
-    pose: id => {
-      const found = index.findView(id)
-      return found === undefined ? undefined : { id: found.view.id, name: found.pose.name }
-    },
-    fetchPose: async (id, size) => {
-      const found = index.findView(id)
-      if (found === undefined) throw new Error(`没有这个姿势视角：${id}`)
-      const { file } = await images.materialize(size === 'thumb' ? found.view.thumb : found.view.full, uploadsDir())
-      return file
-    },
-  }
   ensureHttp(ctx, rt)
   mountHostRoutes(ctx, 'poses: routes', () => mountRoutes(ctx, COMPONENT, { exact: routes.exact }))
 

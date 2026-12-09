@@ -1,89 +1,101 @@
 /**
- * 结构性检查：**写操作必须走真实入口**。
+ * 结构性检查：**写操作必须走真实入口（动态自省版）**。
  *
- * 守的是一个反复出现的坑：给组件加了写接口（POST / 切换方法），忘了在 router 的
- * `selfManaged` 里登记，于是分派器在 handler 之前就 405 —— 而测试直接调
- * `routes.exact[...]`，绕过了方法校验层，**测试全绿、真机不通**。
- *
- * 已经踩过四次：/workflows（批量导出）、/terminal、/config、/tags/sync。
- * 光靠每次审查提醒不管用，写成结构性检查：凡是进了三张表之一的路径，
- * `tests/api.test.mjs` 里必须有一条走 `boot()` + 真实 fetch 的用例。
+ * 相比旧版正则扫描 `router.ts` 三张集中白名单，现在 HTTP 方法已内聚到每条 `RouteDef`，
+ * 本脚本直接运行 `applyAll()` 装配真实路由表并经 `mergedRoutes(ctx)` 动态自省：
+ * 凡 `methods` 含 `POST` / `PUT` / `PATCH` / `DELETE` 的精确路由或前缀路由，
+ * 在 `tests/api.test.mjs` 中都必须存在走真实入口（`applyAll()` + `fetch`）的覆盖用例。
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { applyAll, isWriteRoute, markTestContext, mergedRoutes, release } from '../lib/index.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..')
 
-const routerText = fs.readFileSync(path.join(root, 'packages', 'dsh', 'src', 'http', 'router.ts'), 'utf8')
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'arch-write-routes-'))
+const disposers = []
 
-/**
- * 从 `const NAME = new Set([...])` 里取字符串成员。
- *
- * 用 indexOf 切段而不是 `new RegExp`：模板字符串里的转义在不同环境下会被吃，
- * 这个检查本身不能因为一个反斜杠就挂掉。
- */
-function setMembers(name) {
-  const head = `const ${name} = new Set([`
-  const at = routerText.indexOf(head)
-  if (at < 0) return []
-  const from = at + head.length
-  const to = routerText.indexOf('])', from)
-  if (to < 0) return []
-  const body = routerText.slice(from, to)
-  return [...body.matchAll(/'([^']+)'/g)].map(match => match[1])
+function makeInspectCtx() {
+  const ctx = {
+    get: () => undefined,
+    effect: (fn) => {
+      const dispose = fn()
+      if (typeof dispose === 'function') disposers.push(dispose)
+      return () => {}
+    },
+    logger: () => ({ info: () => {}, warn: () => {}, error: () => {} }),
+  }
+  return markTestContext(ctx)
 }
 
-/**
- * `selfManaged` 是表达式：只抓 `sub === 'x'` 与 `sub.startsWith('x')`。
- *
- * 根路径 `'/'` 要剔掉：它是 `if (sub === '/')` 的健康检查，不是写接口，
- * 而 `api${'/'}` = `api/` 这个子串在 api.test.mjs 里到处都是，
- * 留着它会让分母虚高并让覆盖率看起来比实际好。宁可少算一条接口，
- * 也不要让这个检查自己变成"看起来通过"。
- */
-function selfManagedPaths() {
-  return [
-    ...[...routerText.matchAll(/sub === '([^']+)'/g)].map(match => match[1]),
-    ...[...routerText.matchAll(/sub\.startsWith\('([^']+)'\)/g)].map(match => match[1]),
-  ].filter(item => item !== '/' && item !== '')
+let writePaths = []
+try {
+  const ctx = makeInspectCtx()
+  applyAll(ctx, {
+    outputDir: path.join(tmp, 'out'),
+    workflowsDir: path.join(tmp, 'wf'),
+    uploadsDir: path.join(tmp, 'up'),
+    personalMaterialsDir: path.join(tmp, 'personal'),
+    indexFile: path.join(tmp, 'assets.jsonl'),
+    autoStart: false,
+    autoDetect: false,
+  })
+  const { exact, prefix } = mergedRoutes(ctx)
+
+  const found = new Set()
+  for (const [routePath, def] of Object.entries(exact)) {
+    assert.ok(Array.isArray(def?.methods) && typeof def?.handle === 'function', `路由 ${routePath} 必须使用自描述 RouteDef`)
+    if (isWriteRoute(def.methods)) found.add(routePath)
+  }
+  for (const item of prefix ?? []) {
+    assert.ok(Array.isArray(item?.methods) && typeof item?.handle === 'function', `前缀路由 ${item?.base} 必须使用自描述 RouteDef`)
+    if (isWriteRoute(item.methods)) found.add(item.base)
+  }
+  writePaths = [...found].sort()
+
+  for (const dispose of disposers.reverse()) {
+    try { dispose() } catch { /* ignore */ }
+  }
+  release(ctx)
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true })
 }
 
-const writePaths = [...new Set([...setMembers('WRITABLE'), ...setMembers('POST_ONLY'), ...selfManagedPaths()])]
 assert.ok(
-  writePaths.length >= 8,
-  `没抓到写接口路径（实际 ${writePaths.length} 条）—— router.ts 的结构可能变了，这个检查本身需要跟着改`,
+  writePaths.length >= 20,
+  `动态自省抓到的写接口数量异常偏少（实际 ${writePaths.length} 条）—— 路由装配可能失效`,
 )
 
-// 真实入口测试：`boot()` 起真 server + fetch 打过去，才叫覆盖分派层。
+// 确认 router.ts 已彻底删除集中式方法白名单反模式
+const routerText = fs.readFileSync(path.join(root, 'packages', 'dsh', 'src', 'http', 'router.ts'), 'utf8')
+for (const legacy of ['WRITABLE', 'POST_ONLY', 'selfManaged']) {
+  assert.equal(
+    new RegExp(`\\bconst\\s+${legacy}\\b`).test(routerText),
+    false,
+    `router.ts 不应再保留集中式方法表 ${legacy}，方法白名单必须内聚在 RouteDef`,
+  )
+}
+
+// 真实入口测试：`applyAll()` 起真 server + fetch 打过去，才叫覆盖分派层。
 const apiTests = fs.readFileSync(path.join(root, 'tests', 'api.test.mjs'), 'utf8')
 assert.match(apiTests, /applyAll\(/, 'api.test.mjs 必须走 applyAll 装配，而不是手工拼 handler')
 
-/**
- * 已知缺真实入口测试的写接口 —— **现在是空的，请保持为空**。
- *
- * 这五条历史债（/delete、/delete-many、/assets/rebuild、/service/stop、/free）
- * 已在 `tests/api.test.mjs` 的「写接口真入口」用例里补齐：走 `boot()` + 真实 fetch，
- * 并断言分派层不再把它们拦成 405。
- *
- * 往这里加新条目等于给新接口开一张豁免单，而这条检查存在的全部意义就是防这个。
- */
 const KNOWN_UNTESTED = new Set([])
 
-const missing = writePaths.filter(item => !apiTests.includes(`api${item}`) && !KNOWN_UNTESTED.has(item))
+function isCoveredInApiTests(routePath) {
+  return apiTests.includes(`api${routePath}`) || apiTests.includes(`\${base}${routePath}`)
+}
+
+const missing = writePaths.filter(item => !isCoveredInApiTests(item) && !KNOWN_UNTESTED.has(item))
 assert.deepEqual(
   missing,
   [],
-  `这些写接口在 tests/api.test.mjs 里没有走真实入口（boot() + fetch）的用例：${missing.join(' / ')}`
-    + ' —— 直接调 routes.exact 会绕过方法校验层，测试绿但真机 405。',
+  `这些写接口在 tests/api.test.mjs 里没有走真实入口（applyAll() + fetch）的用例：${missing.join(' / ')}`,
 )
 
-const stillKnown = writePaths.filter(item => KNOWN_UNTESTED.has(item) && !apiTests.includes(`api${item}`))
-if (stillKnown.length > 0) {
-  console.log(`arch: 写接口真实入口覆盖 ${writePaths.length - stillKnown.length}/${writePaths.length}`
-    + `（仍缺：${stillKnown.join(' ')} —— 见 arch-write-routes.mjs 的 KNOWN_UNTESTED）`)
-} else {
-  console.log(`arch: 写接口真实入口覆盖 ${writePaths.length} 条（全部有测试）`)
-}
+console.log(`arch: 动态自省写接口真实入口覆盖 ${writePaths.length} 条（全部有测试，集中式方法表已清零）`)

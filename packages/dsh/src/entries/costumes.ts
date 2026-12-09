@@ -150,38 +150,6 @@ function applyInner(ctx: HostContext, config: unknown): void {
     unregisterRealPack()
     unregisterAnimePack?.()
   })
-
-  // 素材面的另一半（与姿势库各占一半，工具侧惰性取）。
-  // 动画版是独立的一对：两库 id 同格式（SPR-xxxx），共用一个函数就会静默取错库。
-  rt.materials = {
-    ...rt.materials,
-    costume: id => {
-      const item = index.get(id)
-      return item === undefined ? undefined : { id: item.id, name: item.name, keywords: item.keywords }
-    },
-    fetchCostume: async (id, size) => {
-      const item = index.get(id)
-      if (item === undefined) throw new Error(`没有这套衣装：${id}`)
-      const relative = size === 'thumb' ? item.thumb : item.full
-      const { file } = await images.materialize(relative, uploadsDir())
-      return file
-    },
-    ...(anime === undefined
-      ? {}
-      : {
-        costumeAnime: id => {
-          const item = anime.index.get(id)
-          return item === undefined ? undefined : { id: item.id, name: item.name, keywords: item.keywords }
-        },
-        fetchCostumeAnime: async (id, size) => {
-          const item = anime.index.get(id)
-          if (item === undefined) throw new Error(`动画版衣装库里没有：${id}`)
-          const relative = size === 'thumb' ? item.thumb : item.full
-          const { file } = await anime.images.materialize(relative, anime.uploadsDir())
-          return file
-        },
-      }),
-  }
   ensureHttp(ctx, rt)
   mountHostRoutes(ctx, 'costumes: routes', () => mountRoutes(ctx, COMPONENT, { exact: routes.exact }))
 

@@ -30,6 +30,7 @@ import { rerunTool as coreRerunTool, runBatchTool as coreRunBatchTool, runTool a
 import type { ToolDeps, ToolSpec } from '@cwb/core/tools'
 import { acquire, componentStateOf, ensureHttp, mountRoutes, release } from './runtime.js'
 import type { Runtime } from './runtime.js'
+import { route } from './http/route-def.js'
 import { createConfigHandler } from './components/panel-workflow/server/config-api.js'
 export { handleWorkflowImport, handleWorkflowList } from './components/panel-workflow/server/workflows-api.js'
 export { enrichSurfaceWithObjectInfo, matchesBind } from '@cwb/core/workflow'
@@ -63,7 +64,7 @@ export const inject = ['webServer', 'workspaceRegistry']
 function mountConfig(ctx: HostContext, rt: ReturnType<typeof acquire>): void {
   const table = {
     exact: {
-      '/config': createConfigHandler({
+      '/config': route(['GET', 'POST'], createConfigHandler({
         settings: rt.settings,
         getBaseUrl: () => rt.driver.nodes.baseUrl(),
         outputDir: rt.outputDir,
@@ -79,7 +80,7 @@ function mountConfig(ctx: HostContext, rt: ReturnType<typeof acquire>): void {
         // 面板开关：写在插件数据目录的 settings.json，改完下一次提交就生效，
         // 不用碰 profile 里的 cordis.patch.yml（那要重启）。
         toggles: { read: readToggles, write: writeToggles },
-      }),
+      })),
     },
   }
   mountHostRoutes(ctx, 'core: config', () => mountRoutes(ctx, 'core.config', table))
@@ -322,3 +323,4 @@ export type {
   WorkbenchDriver,
 } from '@cwb/core/driver'
 export { acquire, release, componentStateOf, mergedRoutes } from './runtime.js'
+export { isWriteRoute } from './http/route-def.js'

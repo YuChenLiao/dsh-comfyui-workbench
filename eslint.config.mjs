@@ -1,59 +1,12 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import tseslint from 'typescript-eslint'
+import { ALLOWED_DSH_EXTERNAL, CORE_ALLOWED, SHELL_ASSEMBLY, unitOf } from './scripts/arch-boundaries.mjs'
 
 const root = path.dirname(fileURLToPath(import.meta.url))
 
-/** `@cwb/core` 内部单向依赖白名单（与 tests/arch.mjs 保持严格一致）。 */
-const CORE_ALLOWED = {
-  'core/foundation': [],
-  'core/search': [],
-  'core/media': [],
-  'core/gallery': [],
-  'core/authz': ['core/foundation'],
-  'core/workflow': ['core/foundation'],
-  'core/materials': ['core/foundation', 'core/search'],
-  'core/assets': ['core/foundation', 'core/authz', 'core/media'],
-  'core/comfy': ['core/foundation', 'core/workflow'],
-  'core/run': ['core/foundation', 'core/comfy', 'core/workflow', 'core/media', 'core/assets'],
-  'core/driver': ['core/foundation', 'core/comfy', 'core/workflow', 'core/run', 'core/materials', 'core/authz'],
-  'core/tools': ['core/foundation', 'core/comfy', 'core/workflow', 'core/materials', 'core/driver', 'core/run', 'core/assets', 'core/search'],
-}
-
-/** 外壳里唯一允许组装组件的文件。 */
-const SHELL_ASSEMBLY = new Set([
-  'packages/dsh/src/client/index.tsx',
-  'packages/dsh/src/client/components/Workbench.tsx',
-])
-
-const ALLOWED_DSH_EXTERNAL = new Set([
-  'react',
-  'react-dom',
-  'react/jsx-runtime',
-])
-
 function normalize(filePath) {
   return path.relative(root, filePath).split(path.sep).join('/')
-}
-
-function unitOf(rel) {
-  const parts = rel.split('/')
-  if (parts[0] !== 'packages' || parts[2] !== 'src') return null
-  if (parts[1] === 'core') {
-    return parts.length === 4 ? 'core/root' : `core/${parts[3]}`
-  }
-  if (parts[1] === 'dsh') {
-    if (parts[3] === 'components') {
-      return parts[5] === 'server' || parts[5] === 'client'
-        ? `dsh/components/${parts[4]}/${parts[5]}`
-        : `dsh/components/${parts[4]}`
-    }
-    if (parts[3] === 'host') return 'dsh/host'
-    if (parts[3] === 'client') return 'dsh/client'
-    if (parts[3] === 'http') return 'dsh/http'
-    return 'dsh/root'
-  }
-  return null
 }
 
 /** 本地轻量插件：把 Monorepo 模块分层、core 纯净度与零依赖门禁前移到 IDE 实时报错。 */

@@ -5,6 +5,12 @@ import type { HostContractIssueView } from '../api.js'
 import { getClientHostContractIssues } from '../host/slots.js'
 import type { Translate } from '../i18n.js'
 import WORKBENCH_CSS from '../styles.css'
+import {
+  defaultEnabledPanels,
+  MATERIAL_SUB_COMPONENTS,
+  WORKBENCH_TABS,
+} from '../../components-manifest.js'
+import type { WorkbenchTabId } from '../../components-manifest.js'
 import { Gallery } from '../../components/panel-gallery/client/Gallery.js'
 import { WorkflowAdmin } from '../../components/panel-workflow/client/WorkflowAdmin.js'
 import { Terminal } from '../../components/panel-terminal/client/Terminal.js'
@@ -21,38 +27,13 @@ export interface WorkbenchProps {
   openSidebar: () => boolean
 }
 
-type TabId = 'assets' | 'workflow' | 'materials' | 'tags' | 'terminal'
-
-/** 顶层页签（5 个）：视觉素材库（个人 / 图鉴 / 衣装 / 姿势 / 角色）统一收口在「素材库」页签内。 */
-const TABS: Array<{ id: TabId; component: string; label: 'tabAssets' | 'tabWorkflowAdmin' | 'tabMaterials' | 'tabTags' | 'tabTerminal' }> = [
-  { id: 'assets', component: 'panel.gallery', label: 'tabAssets' },
-  { id: 'workflow', component: 'panel.workflow', label: 'tabWorkflowAdmin' },
-  { id: 'materials', component: 'panel.materials', label: 'tabMaterials' },
-  { id: 'tags', component: 'panel.tags', label: 'tabTags' },
-  { id: 'terminal', component: 'panel.terminal', label: 'tabTerminal' },
-]
-
-/** 挂在「素材库」顶层页签下的子库组件：全部关闭时一并隐藏顶层页签。 */
-const MATERIAL_SUB_COMPONENTS = ['panel.personal', 'panel.atlas', 'panel.costumes', 'panel.poses', 'panel.characters'] as const
-
 /**
- * 工作台外壳：统一承载 5 个顶层面板。
+ * 工作台外壳：统一承载 5 个顶层面板（清单源自 `components-manifest.ts`）。
  */
 export function Workbench({ t, visible, embedded, goToConversation, openSidebar }: WorkbenchProps): React.ReactElement {
-  const [tab, setTab] = useState<TabId>('assets')
+  const [tab, setTab] = useState<WorkbenchTabId>('assets')
   /** 未取到配置前先按全开渲染，避免首帧什么都不显示。 */
-  const [enabled, setEnabled] = useState<Record<string, boolean>>({
-    'panel.gallery': true,
-    'panel.workflow': true,
-    'panel.materials': true,
-    'panel.tags': true,
-    'panel.terminal': true,
-    'panel.poses': true,
-    'panel.costumes': true,
-    'panel.characters': true,
-    'panel.atlas': true,
-    'panel.personal': true,
-  })
+  const [enabled, setEnabled] = useState<Record<string, boolean>>(() => defaultEnabledPanels())
   const [serverIssues, setServerIssues] = useState<HostContractIssueView[]>([])
   const [bannerDismissed, setBannerDismissed] = useState(false)
 
@@ -82,7 +63,7 @@ export function Workbench({ t, visible, embedded, goToConversation, openSidebar 
   }
 
   const anyMaterialPackOn = MATERIAL_SUB_COMPONENTS.some(key => enabled[key] !== false)
-  const available = TABS.filter(item => {
+  const available = WORKBENCH_TABS.filter(item => {
     if (enabled[item.component] === false) return false
     if (item.component === 'panel.materials' && !anyMaterialPackOn) return false
     return true

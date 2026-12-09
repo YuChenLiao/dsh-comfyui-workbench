@@ -10,6 +10,8 @@ import type { LoggerLike } from '@cwb/core/foundation'
 import type { ComfyClient, ComfySupervisor } from '@cwb/core/comfy'
 import { availableModels, bootstrapWorkflows, enumOf, runDoctor } from '@cwb/core/comfy'
 import { auditWorkflows } from '@cwb/core/comfy'
+import { get, post, postOrDelete, route } from '../../../http/route-def.js'
+import type { RouteDef, RouteHandler } from '../../../http/route-def.js'
 import { sendJson } from '../../../http/respond.js'
 import { removeWorkflow } from '@cwb/core/workflow'
 import { createRerunHandler, createRunHandler } from './run-api.js'
@@ -19,7 +21,7 @@ import { handleWorkflowDetail, handleWorkflowImport, handleWorkflowList, handleW
 
 
 /** 路由处理器签名（与相册那份一致，但各自持有，避免组件间互相 import）。 */
-type Route = (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => void | Promise<void>
+type Route = RouteHandler
 
 /**
  * `/system_stats` 里与"显存还够不够"有关的那部分。
@@ -127,8 +129,8 @@ export interface WorkflowRouteDeps {
 
 /** 工作流组件额外暴露的动态路径处理器（`/workflows` 与 `/workflows/:id`）。 */
 export interface WorkflowRoutes {
-  /** 精确路径。 */
-  exact: Record<string, Route>
+  /** 精确路径（每条路由自带 HTTP 方法声明）。 */
+  exact: Record<string, RouteDef>
   /** GET /workflows：列表（附缺模型标注）。 */
   list: (url: URL, res: ServerResponse) => Promise<void>
   /** GET /workflows/:id：单份详情。 */
@@ -159,7 +161,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
     exact: {
       // 导入必须注册在 exact 里：否则 `/workflows/import` 会被前缀路由当成 id=`import`
       // 的工作流去读详情，返回 no-workflow 而不是导入结果。
-      '/workflows/import': async (_url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
+      '/workflows/import': post(async (_url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
         if (req.method !== 'POST') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '导入只接受 POST。' })
           return
@@ -173,10 +175,9 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
             return info as Record<string, unknown>
           },
         }, res, req)
-      },
-      // 按本机模型一键生成基础模板。写接口，但 `/workflows/*` 在 router 里走 selfManaged，
-      // 所以方法校验由这里自己做（与 `/workflows/import` 同一套路）。
-      '/workflows/bootstrap': async (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
+      }),
+      // 按本机模型一键生成基础模板。
+      '/workflows/bootstrap': post(async (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
         if (req.method !== 'POST') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '生成模板只接受 POST。' })
           return
@@ -202,9 +203,9 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           ...(kinds === undefined ? {} : { kinds }),
         })
         sendJson(res, 200, { ok: true, ...result })
-      },
+      }),
       // 同一路径两种方法：GET 列出工作流，POST 批量导出（导出由相册组件提供）。
-      '/workflows': async (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
+      '/workflows': route(['GET', 'POST'], async (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
         if (req.method === 'GET' || req.method === 'HEAD') {
           // 缺模型标注限制 2 秒且不触发拉起：它不能拖慢列表。
           const refresh = url.searchParams.get('refresh') === '1'
@@ -227,11 +228,9 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           return
         }
         sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '/workflows 只接受 GET（列表）或 POST（批量导出）。' })
-      },
-      // 运行状态查询：支持单条 `?promptId=` 与批量 `?promptIds=a,b,c`。
-      // 只读，所以独立成 new path 而不是给 `/run` 加 GET —— 后者是 POST_ONLY，
-      // 改它的方法语义会牵到别处（WRITABLE 里也登记过 /run，历史遗留）。
-      '/run-status': (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
+      }),
+      // 运行状态查询：支持单条 `?promptId=`、批量 `?promptIds=a,b,c` 与同步调用 `?callId=`。
+      '/run-status': get((url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 GET。' })
           return
@@ -285,10 +284,10 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           return
         }
         sendJson(res, 200, { ok: true, ...snapshotOf(promptId) })
-      },
+      }),
       // 环境自检：把"点了没反应"的四种原因一次性列清。
       // 只读 + `skipEnsure`：它不该顺手把服务拉起来（那会掩盖"服务没起"这个结论）。
-      '/doctor': async (url: URL, res: ServerResponse) => {
+      '/doctor': get(async (url: URL, res: ServerResponse) => {
         const refresh = url.searchParams.get('refresh') !== '0'
         if (driver !== undefined) {
           const report = await driver.nodes.doctor({
@@ -330,11 +329,9 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           report,
           ...(report.hostContractErrors !== undefined ? { hostContractErrors: report.hostContractErrors } : {}),
         })
-      },
-      // 潜空间预览帧：直接回图片字节，`<img src>` 可以直连，不用 JSON 再 base64 一层
-      // （base64 会让 40KB 的帧变成 55KB，且浏览器多一次解码）。
-      // 只保留最新一帧，运行进终态即清 —— 找不到就是 200 + found:false，不是错误。
-      '/run-preview': (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
+      }),
+      // 潜空间预览帧：直接回图片字节，`<img src>` 可以直连。
+      '/run-preview': get((url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 GET。' })
           return
@@ -355,22 +352,22 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           'Cache-Control': 'no-store',
         })
         res.end(Buffer.from(frame.bytes))
-      },
-      '/run': createRunHandler({
+      }),
+      '/run': post(createRunHandler({
         client, workflowDir, settings, assertWritable, defaultOutputDir, runs,
         ...(sessionDir === undefined ? {} : { sessionDir }),
         ...(logger === undefined ? {} : { logger }),
         ...(toggles === undefined ? {} : { toggles }),
         ...(index === undefined ? {} : { index }),
-      }),
+      })),
       // 以产物当时的参数重跑（可选把图当输入）：面板上"再用这张图跑一遍"
-      '/rerun': createRerunHandler({
+      '/rerun': post(createRerunHandler({
         client, workflowDir, settings, assertWritable, defaultOutputDir, runs,
         ...(logger === undefined ? {} : { logger }),
         ...(toggles === undefined ? {} : { toggles }),
         ...(index === undefined ? {} : { index }),
-      }),
-      '/free': async (_url: URL, res: ServerResponse) => {
+      })),
+      '/free': post(async (_url: URL, res: ServerResponse) => {
         try {
           if (driver !== undefined) await driver.runs.free()
           else await client.free()
@@ -378,17 +375,12 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
         } catch (error) {
           sendJson(res, 200, { ok: false, message: error instanceof Error ? error.message : String(error) })
         }
-      },
-      '/service': handleServiceStatus.bind(null, supervisor),
-      '/service/start': handleServiceStart.bind(null, supervisor),
-      '/service/stop': handleServiceStop.bind(null, supervisor),
+      }),
+      '/service': get(handleServiceStatus.bind(null, supervisor)),
+      '/service/start': post(handleServiceStart.bind(null, supervisor)),
+      '/service/stop': postOrDelete(handleServiceStop.bind(null, supervisor)),
       // 面板顶部控制条要的两样：显存（够不够）与活跃任务（卡住了没有）。
-      // 只读；服务没起来时仍然回活跃任务，面板据此显示"离线"而不是整块消失。
-      //
-      // **skipEnsure 是必须的**：这条会被面板每 5 秒轮询一次，走 `ensure` 的话
-      // 服务没起时会顺手拉起它（"停止托管服务"五秒后又被撤销），拉起失败还没有
-      // 失败记忆，每轮重试 —— 面板开着就等于一个拉起循环。
-      '/service/stats': async (_url: URL, res: ServerResponse) => {
+      '/service/stats': get(async (_url: URL, res: ServerResponse) => {
         let raw: unknown = null
         try {
           raw = driver !== undefined
@@ -397,12 +389,8 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
         } catch {
           raw = null
         }
-        // `list` 不按状态过滤，直接取前 5 条会把"最近跑完的 5 条"说成"5 个在跑"。
-        // 这里自己筛：只有 running / queued 才算活跃。
         const recent = (driver !== undefined ? driver.runs.list({ limit: 20 }) : runs.list({ limit: 20 })) as Array<{ state?: unknown }>
         const active = recent.filter(row => row.state === 'running' || row.state === 'queued').slice(0, 5)
-        // 外部实例关掉后要能自己回到 unknown：这条是面板每 5 秒的轮询入口，
-        // 在这里复查比只在终端页签复查覆盖得更全（supervisor 内部有单飞锁，重复调不贵）。
         const status = driver !== undefined ? driver.nodes.status() : supervisor.status()
         if (status.state === 'external') {
           if (driver !== undefined) await driver.nodes.recheckExternal()
@@ -414,11 +402,9 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           gpu: summarizeGpu(raw),
           active,
         })
-      },
-      // 中断当前任务。ComfyUI 那边是 `/interrupt`（取消正在跑的那次执行）。
-      // `client.interrupt()` 返回它到底发出去没有 —— 失败必须让面板看见，
-      // 否则"已中断"永远是假消息。
-      '/interrupt': async (_url: URL, res: ServerResponse) => {
+      }),
+      // 中断当前任务。
+      '/interrupt': post(async (_url: URL, res: ServerResponse) => {
         try {
           const sent = driver !== undefined ? await driver.runs.interrupt() : await client.interrupt()
           sendJson(res, 200, sent
@@ -427,13 +413,9 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
         } catch (error) {
           sendJson(res, 200, { ok: false, message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
       // 模板体检：与 `comfyui_workflow { audit: true }` 共用 shared/comfy/audit.ts。
-      // 面板要的是同一份结论 —— 两份实现必然漂，用户会看到互相矛盾的结果。
-      //
-      // objectInfo 显式给 skipEnsure：体检是面板上的一个按钮，服务没起时应当
-      // 立刻回"无法体检"，而不是把请求挂到冷启动结束（最多 readyTimeout）。
-      '/workflows/audit': async (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
+      '/workflows/audit': get(async (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '体检只接受 GET。' })
           return
@@ -454,7 +436,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
         } catch (error) {
           sendJson(res, 200, { ok: false, error: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
     },
     list: async (url, res) => {
       // 拿不到 object_info（ComfyUI 离线）就不标缺失，避免把"离线"说成"缺模型"；

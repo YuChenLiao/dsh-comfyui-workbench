@@ -28,9 +28,9 @@ async function call(routes, sub, url, method = 'GET') {
   const res = fakeRes()
   const req = Readable.from([Buffer.from('')])
   req.method = method
-  const handler = routes.exact[sub]
-  assert.ok(handler !== undefined, `没有注册 ${sub}`)
-  await handler(new URL(`http://x${url}`), res, req)
+  const def = routes.exact[sub]
+  assert.ok(def !== undefined, `没有注册 ${sub}`)
+  await def.handle(new URL(`http://x${url}`), res, req)
   return { status: res.status, body: JSON.parse(res.body) }
 }
 

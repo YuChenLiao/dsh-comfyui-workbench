@@ -19,37 +19,10 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { ALLOWED_DSH_EXTERNAL, CORE_ALLOWED, SHELL_ASSEMBLY, unitOf } from '../scripts/arch-boundaries.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.join(here, '..')
-
-/** `@cwb/core` 内部允许依赖的下层（与 eslint.config.mjs 保持严格一致）。 */
-const CORE_ALLOWED = {
-  'core/foundation': [],
-  'core/search': [],
-  'core/media': [],
-  'core/gallery': [],
-  'core/authz': ['core/foundation'],
-  'core/workflow': ['core/foundation'],
-  'core/materials': ['core/foundation', 'core/search'],
-  'core/assets': ['core/foundation', 'core/authz', 'core/media'],
-  'core/comfy': ['core/foundation', 'core/workflow'],
-  'core/run': ['core/foundation', 'core/comfy', 'core/workflow', 'core/media', 'core/assets'],
-  'core/driver': ['core/foundation', 'core/comfy', 'core/workflow', 'core/run', 'core/materials', 'core/authz'],
-  'core/tools': ['core/foundation', 'core/comfy', 'core/workflow', 'core/materials', 'core/driver', 'core/run', 'core/assets', 'core/search'],
-}
-
-/** 外壳里允许组装组件的文件（其余必须与组件无关）。 */
-const SHELL_ASSEMBLY = new Set([
-  'packages/dsh/src/client/index.tsx',
-  'packages/dsh/src/client/components/Workbench.tsx',
-])
-
-const ALLOWED_DSH_EXTERNAL = new Set([
-  'react',
-  'react-dom',
-  'react/jsx-runtime',
-])
 
 function sources(dir, out = []) {
   if (!fs.existsSync(dir)) return out
@@ -78,27 +51,6 @@ function importsOf(source) {
     for (const match of source.matchAll(pattern)) targets.push(match[1])
   }
   return targets
-}
-
-/** 源码路径 → 所属单元。 */
-function unitOf(rel) {
-  const parts = rel.split('/')
-  if (parts[0] !== 'packages' || parts[2] !== 'src') return null
-  if (parts[1] === 'core') {
-    return parts.length === 4 ? 'core/root' : `core/${parts[3]}`
-  }
-  if (parts[1] === 'dsh') {
-    if (parts[3] === 'components') {
-      return parts[5] === 'server' || parts[5] === 'client'
-        ? `dsh/components/${parts[4]}/${parts[5]}`
-        : `dsh/components/${parts[4]}`
-    }
-    if (parts[3] === 'host') return 'dsh/host'
-    if (parts[3] === 'client') return 'dsh/client'
-    if (parts[3] === 'http') return 'dsh/http'
-    return 'dsh/root'
-  }
-  return null
 }
 
 const coreFiles = sources(path.join(root, 'packages', 'core', 'src'))
@@ -252,26 +204,26 @@ assert.ok(Array.isArray(terminalMod.inject) && terminalMod.inject.includes('webS
 const coreMod = await import(pathToFileURL(path.join(root, 'lib', 'index.js')).href)
 assert.ok(coreMod.inject.includes('workspaceRegistry'), '包根 entry 的 inject 必须含 workspaceRegistry')
 
-// ── 页签与组件诊断表必须一一对应 ──
+// ── 页签与组件诊断表同源于 components-manifest.ts（SSOT） ──
+const manifestText = fs.readFileSync(path.join(root, 'packages', 'dsh', 'src', 'components-manifest.ts'), 'utf8')
+const tabComponents = [...manifestText.matchAll(/component:\s*'([^']+)'/g)].map(match => match[1])
+assert.ok(tabComponents.length >= 5, `components-manifest.ts 的 WORKBENCH_TABS 异常：仅 ${tabComponents.length} 个`)
 const workbenchText = fs.readFileSync(path.join(root, 'packages', 'dsh', 'src', 'client', 'components', 'Workbench.tsx'), 'utf8')
-const tabComponents = [...workbenchText.matchAll(/component:\s*'([^']+)'/g)].map(match => match[1])
+assert.match(workbenchText, /from ['"]\.\.\/\.\.\/components-manifest\.js['"]/, 'Workbench.tsx 必须消费 components-manifest.ts')
 const runtimeText = fs.readFileSync(path.join(root, 'packages', 'dsh', 'src', 'runtime.ts'), 'utf8')
-const stateStart = runtimeText.indexOf('export function componentStateOf')
-assert.ok(stateStart >= 0, '找不到 componentStateOf')
-const stateBody = runtimeText.slice(stateStart, runtimeText.indexOf('\n}', stateStart))
-const stateKeys = [...stateBody.matchAll(/^\s*'([^']+)':/gm)].map(match => match[1])
-
+assert.match(runtimeText, /buildComponentState\(/, 'runtime.ts 的 componentStateOf 必须消费 buildComponentState')
+const stateKeys = Object.keys(coreMod.componentStateOf({ settings: { disabledComponents: [] } }))
 const MATERIAL_SUB_PANELS = new Set(['panel.poses', 'panel.costumes', 'panel.characters', 'panel.atlas', 'panel.personal'])
 
 assert.deepEqual(
   tabComponents.filter(item => !stateKeys.includes(item)),
   [],
-  '这些页签在 Workbench 的 TABS 里，但 componentStateOf 没有对应的键 —— 关掉组件时页签不会消失',
+  '这些页签在 WORKBENCH_TABS 里，但 componentStateOf 没有对应的键 —— 关掉组件时页签不会消失',
 )
 assert.deepEqual(
   stateKeys.filter(item => item.startsWith('panel.') && !tabComponents.includes(item) && !MATERIAL_SUB_PANELS.has(item)),
   [],
-  '这些 panel.* 在 componentStateOf 里，但既不在 TABS 里也不属于素材库子包 —— 要么页签被漏了，要么诊断表残留',
+  '这些 panel.* 在 componentStateOf 里，但既不在 WORKBENCH_TABS 里也不属于素材库子包 —— 要么页签被漏了，要么诊断表残留',
 )
 
 // ── 图路径白名单：生产与导入脚本必须逐字一致 ──

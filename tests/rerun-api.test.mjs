@@ -115,7 +115,7 @@ function fakeRes() {
 /** 打一次 POST /rerun。 */
 async function post(routes, body) {
   const res = fakeRes()
-  await routes.exact['/rerun'](
+  await routes.exact['/rerun'].handle(
     new URL('http://x/rerun'),
     res,
     Readable.from([Buffer.from(JSON.stringify(body))]),

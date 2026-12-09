@@ -451,7 +451,7 @@ test('相册 roots 真的收到会话产物目录（接线不能断）', async (
       extraRoots: () => [...rt.sessionOutputDirs],
     })
     const handler = routes['/roots']
-    assert.equal(typeof handler, "function", "/roots 应当是个路由函数")
+    assert.equal(typeof handler?.handle, "function", "/roots 应当是个路由定义")
 
     let payload
     const res = {
@@ -459,7 +459,7 @@ test('相册 roots 真的收到会话产物目录（接线不能断）', async (
       writeHead: () => {},
       end: (body) => { payload = JSON.parse(body) },
     }
-    handler(new URL("http://x/comfyui-workbench/api/gallery/roots"), res)
+    handler.handle(new URL("http://x/comfyui-workbench/api/gallery/roots"), res)
     const paths = (payload?.roots ?? []).map(r => r.path.toLowerCase())
     // 上面证明的是 createGalleryRoutes 支持 extraRoots；还要证明 entries/gallery.ts 真的接上了。
     // 只测前者的话，把接线删掉测试依然全绿（复审实测过）。

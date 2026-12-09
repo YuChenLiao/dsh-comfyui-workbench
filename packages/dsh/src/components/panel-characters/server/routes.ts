@@ -11,8 +11,10 @@
  * `/characters/fetch` 是写接口，在 `src/http/router.ts` 里走 `selfManaged` 前缀
  * （与 `/poses/`、`/costumes/` 同处理）。
  */
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { ServerResponse } from 'node:http'
 
+import { get, post } from '../../../http/route-def.js'
+import type { RouteDef } from '../../../http/route-def.js'
 import { sendJson } from '../../../http/respond.js'
 import type { PoseImages } from '@cwb/core/materials'
 import type { CharactersIndex } from '@cwb/core/materials'
@@ -26,7 +28,7 @@ export interface CharacterRoutesDeps {
 }
 
 export interface CharacterRoutes {
-  exact: Record<string, (url: URL, res: ServerResponse, req: IncomingMessage) => Promise<void> | void>
+  exact: Record<string, RouteDef>
 }
 
 /** 槽位名只认这五个，别的一律 400（避免拼出任意路径）。 */
@@ -59,7 +61,7 @@ export function createCharacterRoutes(deps: CharacterRoutesDeps): CharacterRoute
 
   return {
     exact: {
-      '/characters': (url, res) => {
+      '/characters': get((url, res) => {
         const result = deps.index.search({
           query: url.searchParams.get('q') ?? '',
           brand: url.searchParams.get('brand') ?? '',
@@ -67,11 +69,11 @@ export function createCharacterRoutes(deps: CharacterRoutesDeps): CharacterRoute
           offset: Number(url.searchParams.get('offset') ?? 0),
         })
         sendJson(res, 200, { ok: true, ...result })
-      },
-      '/characters/stats': (_url, res) => {
+      }),
+      '/characters/stats': get((_url, res) => {
         sendJson(res, 200, { ok: true, ...deps.index.stats() })
-      },
-      '/characters/image': async (url, res) => {
+      }),
+      '/characters/image': get(async (url, res) => {
         const id = (url.searchParams.get('id') ?? '').trim()
         const slot = (url.searchParams.get('slot') ?? 'preview').trim()
         const rel = requireSlot(id, slot, res)
@@ -87,8 +89,8 @@ export function createCharacterRoutes(deps: CharacterRoutesDeps): CharacterRoute
         } catch (error) {
           sendJson(res, 502, { ok: false, error: 'fetch-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
-      '/characters/fetch': async (url, res, req) => {
+      }),
+      '/characters/fetch': post(async (url, res, req) => {
         if (req.method !== 'POST') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 POST。' })
           return
@@ -106,10 +108,10 @@ export function createCharacterRoutes(deps: CharacterRoutesDeps): CharacterRoute
         } catch (error) {
           sendJson(res, 502, { ok: false, error: 'fetch-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
-      '/characters/cache': (_url, res) => {
+      }),
+      '/characters/cache': get((_url, res) => {
         sendJson(res, 200, { ok: true, ...deps.images.stats() })
-      },
+      }),
     },
   }
 }

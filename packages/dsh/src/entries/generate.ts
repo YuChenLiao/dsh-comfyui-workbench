@@ -4,7 +4,7 @@
  * 提供 workflow_list / workflow_inspect / comfyui_run 三个工具。
  * 与面板无关 —— 关掉面板，模型照样能出图。
  */
-import { registerTools, TOOL_GROUPS } from '@cwb/core/tools'
+import { createToolDepsFromDriver, registerTools, TOOL_GROUPS } from '@cwb/core/tools'
 import type { ToolSpec } from '@cwb/core/tools'
 import { createHostToolRegistrar, onHostDispose } from '../host/adapter.js'
 import { createDeliverablesPresenter } from '../host/session.js'
@@ -47,8 +47,7 @@ export function apply(ctx: HostContext, config: unknown): void {
   }
 
   const presentDeliverables = createDeliverablesPresenter(ctx, err => rt.recordHostContractError(err, 'degraded'))
-  const report = registerTools(TOOL_GROUPS, {
-    driver: rt.driver,
+  const toolDeps = createToolDepsFromDriver(rt.driver, {
     client: rt.client,
     workflowsDir: rt.flowDir,
     outputDir: rt.outputDir,
@@ -64,16 +63,14 @@ export function apply(ctx: HostContext, config: unknown): void {
     presentDeliverables,
     // 组件 tool.sync-wait 关掉时，三个出图工具不再暴露 wait 参数。
     syncWait: !new Set(rt.settings.disabledComponents).has('tool.sync-wait'),
-    overrides: new Map(),
     runs: rt.runs,
     index: rt.index,
     assertWritable: rt.assertWritable,
-    // 惰性取：姿势库/衣装库的 apply 可能晚于本 entry
-    getMaterials: () => rt.materials,
     getMaterialRegistry: () => rt.materialRegistry,
     uploadsDir: () => rt.uploadsDir,
     logger: rt.logger,
-  }, {
+  })
+  const report = registerTools(TOOL_GROUPS, toolDeps, {
     enabled: TOOL_GROUPS.filter(group => group.component === 'tool.generate').map(group => group.name),
     register: spec => registerHost(wrapToolForDsh(spec as ToolSpec, {
       resolveSessionDirFor: rt.resolveSessionDirFor,

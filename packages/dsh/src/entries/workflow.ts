@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { createWorkflowRoutes } from '../components/panel-workflow/server/routes.js'
+import { route } from '../http/route-def.js'
 import { mountHostRoutes, onHostDispose } from '../host/adapter.js'
 import type { HostContext } from '../host/types.js'
 import { resolveSettings } from '@cwb/core/foundation'
@@ -81,7 +82,7 @@ function applyInner(ctx: HostContext, config: unknown): void {
 
   const table = {
     exact: routes.exact,
-    prefix: [{ base: '/workflows/', handle: routes.byId }],
+    prefix: [{ base: '/workflows/', ...route(['GET', 'POST', 'DELETE'], routes.byId) }],
   }
 
   mountHostRoutes(ctx, 'workflow: routes', () => mountRoutes(ctx, 'panel.workflow', table))

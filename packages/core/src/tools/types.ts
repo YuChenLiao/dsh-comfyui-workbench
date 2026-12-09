@@ -98,109 +98,66 @@ export interface RunRecordLike {
   stale?: boolean
 }
 
-/** 一件能塞进工作流的素材（姿势线稿 / 衣装图）。 */
+/** 一件能塞进工作流的素材（姿势线稿 / 衣装图 / 角色设定板 / 统一素材）。 */
 export interface MaterialItem {
-  /** 库 id（衣装 `SPR-0001`、姿势视角 `full_single_P012_front`、角色 `c01`）。 */
+  /** 库 id（衣装 `SPR-0001`、姿势视角 `full_single_P012_front`、角色 `c01` 或统一 `ref`）。 */
   id: string
   /** 中文名，给模型认人用。 */
   name: string
-  /** 可直接拼进提示词的关键词串（衣装有，姿势与角色通常没有）。 */
+  /** 可直接拼进提示词的关键词串（衣装与统一素材有，姿势与角色通常没有）。 */
   keywords?: string
 }
 
 /**
- * 素材取用面：三个素材库（姿势 / 衣装 / 角色）**各自注册自己那一半**。
+ * 工具执行需要的依赖。
  *
- * 为什么不直接 import 那几个组件：`components/*` 之间不该互相依赖（只有装配层可以）。
- * 这里只留一个接口，`Runtime.materials` 由各自 entry 在 apply 时填，工具侧通过
- * `getMaterials()` 惰性取 —— 不依赖 entry 的加载顺序。
- *
- * 每个半面都可缺省：关掉某个库时 compose 只少一种素材来源，不会整体失效。
+ * 按职责分为 5 段（驱动与直连、目录与会话、执行与等待策略、状态表与素材注册表、诊断），
+ * 生产装配推荐经 `createToolDepsFromDriver()` 构造；保持扁平字段以兼容现有单测 mock。
  */
-export interface MaterialSource {
-  pose?: (id: string) => MaterialItem | undefined
-  costume?: (id: string) => MaterialItem | undefined
-  /**
-   * 动画版衣装（`comfyui_costume { source: "anime" }` 那个库）。
-   *
-   * **必须与 `costume` 分开**：两个库的 id 都是 `SPR-xxxx`，共用一个函数的话，
-   * 「搜 anime 拿到 id、再交给 compose」会静默取到写实版同号图，不报错也不提示。
-   */
-  costumeAnime?: (id: string) => MaterialItem | undefined
-  /** 取素材图并落盘到 uploads，返回绝对路径；找不到素材时抛错。 */
-  fetchPose?: (id: string, size: 'full' | 'thumb') => Promise<string>
-  fetchCostume?: (id: string, size: 'full' | 'thumb') => Promise<string>
-  /** 动画版衣装的取图（落在 uploads/anime/ 下，不与写实版撞名）。 */
-  fetchCostumeAnime?: (id: string, size: 'full' | 'thumb') => Promise<string>
-  /**
-   * 角色库（AI 娘设定板）：一个角色挂五个固定槽位。
-   *
-   * 取图要 `id + view` 两个参数 —— 只给 id 不知道要三视图还是表情。
-   * 与衣装同理，落盘名是 `<id>_<view>.<ext>`：所有角色的切片 basename 相同，
-   * 不改名就会互相覆盖。
-   */
-  character?: (id: string) => MaterialItem | undefined
-  fetchCharacter?: (id: string, view: string) => Promise<string>
-}
-
-/** 工具执行需要的依赖。 */
 export interface ToolDeps {
+  // ── 驱动与后端连接 ──
   /** 统一工作台驱动：装配层注入，未传时各工具回退到本地直连依赖以保持单测兼容。 */
   driver?: WorkbenchDriver | undefined
   client?: ComfyClient | undefined
+
+  // ── 目录与会话边界 ──
   workflowsDir: string
   outputDir: string
   /** 按会话解析产物目录（多工作区）；拿不到会话信息就回退 outputDir。 */
   resolveOutputDirFor?: (agent: unknown) => string
   /** 按会话解析项目根目录（相对 outputPath 必须基于它解析，缺失则拒绝）。 */
   resolveSessionDirFor?: (agent: unknown) => string | undefined
+  /** 供 `comfyui_compose` 将注册表素材落盘到 uploads 目录。 */
+  uploadsDir?: () => string
+  /** 输出目录授权校验（注入，避免 tools 直接依赖 assets/authz）。 */
+  assertWritable: (dir: string, agent?: unknown) => void
+
+  // ── 执行与等待策略 ──
   timeoutMs: number
   pollIntervalMs: number
-  /**
-   * 出图默认同步还是异步（面板开关 > 配置 `runWait`）；每次调用时求值，改完立刻生效。
-   * 省略时按 `async`（提交完就还控制权）。
-   */
+  /** 出图默认同步还是异步（面板开关 > 配置 `runWait`）；每次调用时求值，省略按 `async`。 */
   runWait?: () => 'async' | 'sync'
-  /**
-   * 同步等待的上限（配置 `runWaitMaxMs`，默认 30 分钟）。省略时退回 `timeoutMs` ——
-   * 那是 HTTP 请求超时，语义上不对，只作兼容兜底。
-   */
+  /** 同步等待的上限（配置 `runWaitMaxMs`，默认 30 分钟）；省略时退回 `timeoutMs`。 */
   runWaitMaxMs?: number
-  /**
-   * 是否暴露 `wait` 参数（组件 `tool.sync-wait`）。关掉时三个出图工具不带这个参数、
-   * 一律异步；省略按开启处理。
-   */
+  /** 是否暴露 `wait` 参数（组件 `tool.sync-wait`）；关掉时三个出图工具一律异步，省略按开启。 */
   syncWait?: boolean
-  /**
-   * 是否订阅 `/ws` 进度与潜空间预览（面板开关 > 配置 `progressStream`）。
-   *
-   * 与 `runWait` 一样每次调用时求值。省略按关闭处理 ——
-   * 它是额外一条长连接，默认不开是既定行为。
-   */
+  /** 是否订阅 `/ws` 进度与潜空间预览（面板开关 > 配置 `progressStream`）；省略按关闭。 */
   progressStream?: () => boolean
-  /**
-   * 把产物登记成本轮交付物（`deliverables/presented`）。
-   *
-   * 由装配层注入：`shared/tools` 不认识 `sessionProjections` 那套宿主服务。
-   * 缺席时交付物卡片不出现，出图与索引登记都不受影响。
-   */
+  /** 把产物登记成本轮交付物（`deliverables/presented`）；宿主缺席时静默跳过。 */
   presentDeliverables?: (agent: unknown, files: ReadonlyArray<{ path: string; description?: string }>, callId?: string) => void
+
+  // ── 状态表与素材注册表 ──
   /** 运行注册表：提交后把状态写进去，供面板与 comfyui_runs 读。 */
   runs: RunsLike
   /** workflowId → 下一次运行要应用的节点级覆盖。进程内有效，重启即清。 */
   overrides: Map<string, Override[]>
-  /** 资产索引（运行成功后登记）。 */
-  /** 输出目录校验（注入，避免 tools 直接依赖 assets）。 */
   /** 资产索引：产物落盘后登记，相册面板据此列出。 */
   index?: AssetIndex | undefined
-  assertWritable: (dir: string, agent?: unknown) => void
-  logger?: LoggerLike | undefined
-  /** 素材取用面（惰性取：两条素材 entry 的 apply 可能晚于本工具注册）。 */
-  getMaterials?: () => MaterialSource | undefined
-  /** 统一素材注册表（惰性取：所有视觉素材包与个人库均注册在此）。 */
+  /** 统一素材注册表（惰性取：所有视觉素材包、老三库 Adapter 与个人库均注册在此）。 */
   getMaterialRegistry?: () => MaterialRegistry | undefined
-  /** 供 `comfyui_compose` 将注册表素材落盘到 uploads 目录。 */
-  uploadsDir?: () => string
+
+  // ── 诊断 ──
+  logger?: LoggerLike | undefined
 }
 
 /** 统一输出：结果按 JSON 文本渲染。 */

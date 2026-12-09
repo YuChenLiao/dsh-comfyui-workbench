@@ -125,9 +125,12 @@ export function posesPackAdapter(index: PosesIndex, images: PoseImages): Materia
     },
 
     fetchImage: async (id, slot, size) => {
-      const pose = index.get(id) ?? index.findView(id)?.pose
+      const direct = index.get(id)
+      const byView = direct === undefined ? index.findView(id) : undefined
+      const pose = direct ?? byView?.pose
       if (pose === undefined) throw new Error(`没有这个姿势：${id}`)
       const view = (slot !== '' ? pose.views.find(v => v.angleId === slot || v.id === slot) : undefined)
+        ?? byView?.view
         ?? pose.views.find(v => v.angleId === 'front')
         ?? pose.views[0]
       if (view === undefined) throw new Error(`姿势 ${id} 没有可用视角`)
@@ -136,9 +139,12 @@ export function posesPackAdapter(index: PosesIndex, images: PoseImages): Materia
     },
 
     materialize: async (id, slot, size, uploadsDir) => {
-      const pose = index.get(id) ?? index.findView(id)?.pose
+      const direct = index.get(id)
+      const byView = direct === undefined ? index.findView(id) : undefined
+      const pose = direct ?? byView?.pose
       if (pose === undefined) throw new Error(`没有这个姿势：${id}`)
       const view = (slot !== '' ? pose.views.find(v => v.angleId === slot || v.id === slot) : undefined)
+        ?? byView?.view
         ?? pose.views.find(v => v.angleId === 'front')
         ?? pose.views[0]
       if (view === undefined) throw new Error(`姿势 ${id} 没有可用视角`)

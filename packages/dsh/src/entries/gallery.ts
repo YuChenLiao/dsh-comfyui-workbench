@@ -111,7 +111,7 @@ export function apply(ctx: HostContext, config: unknown): void {
   // 批量导出的实现在这里，但路由归工作流组件（同一路径的 GET 是列表）。
   // 这里只把它交给 runtime，由工作流的 POST /workflows 转发，避免两边抢同一路径。
   const { ['/workflows']: exporter, ...exact } = table
-  rt.exportWorkflows = exporter
+  rt.exportWorkflows = exporter?.handle
 
   mountHostRoutes(ctx, 'gallery: routes', () => {
     // 工具侧出图完成后会写共享的 rt.index：订阅它的变更来清掉本 bundle 里的扫描缓存，

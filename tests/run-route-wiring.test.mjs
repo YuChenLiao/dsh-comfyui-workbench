@@ -98,10 +98,10 @@ test('生产路由 POST /run：产物落盘 + 注册表收敛 done', async () =>
     outputs: { 7: { images: [{ filename: 'o.png', subfolder: '', type: 'output' }] } },
   }))
   const run = routes.exact['/run']
-  assert.equal(typeof run, 'function', '/run 路由要存在')
+  assert.equal(typeof run?.handle, 'function', '/run 路由要存在')
 
   const res = fakeRes()
-  await run(new URL('http://x/run'), res, fakeReq({ workflowId: 'wf', vars: { seed: 1 } }))
+  await run.handle(new URL('http://x/run'), res, fakeReq({ workflowId: 'wf', vars: { seed: 1 } }))
   const payload = JSON.parse(res.body)
   assert.equal(payload.ok, true)
   assert.equal(payload.pending, true, '提交即返回')
@@ -128,7 +128,7 @@ test('生产路由：ComfyUI 报错时收敛 failed（不是永远 pending）', 
     },
   }))
   const res = fakeRes()
-  await routes.exact['/run'](new URL('http://x/run'), res, fakeReq({ workflowId: 'wf', vars: { seed: 1 } }))
+  await routes.exact['/run'].handle(new URL('http://x/run'), res, fakeReq({ workflowId: 'wf', vars: { seed: 1 } }))
   const promptId = JSON.parse(res.body).promptId
 
   const settled = await waitFor(() => runs.get(promptId)?.state === 'failed')
@@ -147,7 +147,7 @@ test('生产路由 POST /run：把有效盯守预算回给调用方（timeoutMs 
     outputs: { 7: { images: [{ filename: 'o.png', subfolder: '', type: 'output' }] } },
   }))
   const res = fakeRes()
-  await routes.exact['/run'](new URL('http://x/run'), res, fakeReq({ workflowId: 'wf', vars: { seed: 1 }, timeoutMs: 60_000 }))
+  await routes.exact['/run'].handle(new URL('http://x/run'), res, fakeReq({ workflowId: 'wf', vars: { seed: 1 }, timeoutMs: 60_000 }))
   const payload = JSON.parse(res.body)
   assert.equal(payload.ok, true)
   const notes = (payload.notes ?? []).join(' ')
@@ -156,7 +156,7 @@ test('生产路由 POST /run：把有效盯守预算回给调用方（timeoutMs 
 
   // 传得比下限大时照用
   const res2 = fakeRes()
-  await routes.exact['/run'](new URL('http://x/run'), res2, fakeReq({ workflowId: 'wf', vars: { seed: 2 }, timeoutMs: 3_600_000 }))
+  await routes.exact['/run'].handle(new URL('http://x/run'), res2, fakeReq({ workflowId: 'wf', vars: { seed: 2 }, timeoutMs: 3_600_000 }))
   const notes2 = (JSON.parse(res2.body).notes ?? []).join(' ')
   assert.match(notes2, /后台盯守 60 分钟/, `1 小时照用，实际：${notes2}`)
   assert.ok(!/只放宽不收紧/.test(notes2), `没被抬高时不该有那句，实际：${notes2}`)
@@ -188,7 +188,7 @@ test('生产路由：提交失败仍 ok:false', async () => {
     getExporter: () => undefined,
   })
   const res = fakeRes()
-  await failing.exact['/run'](new URL('http://x/run'), res, fakeReq({ workflowId: 'wf', vars: { seed: 1 } }))
+  await failing.exact['/run'].handle(new URL('http://x/run'), res, fakeReq({ workflowId: 'wf', vars: { seed: 1 } }))
   const payload = JSON.parse(res.body)
   assert.equal(payload.ok, false)
   assert.equal(payload.code, 'comfy_unreachable')
@@ -214,7 +214,7 @@ test('生产路由 POST /run：产物收完后进资产索引', async () => {
   }), { index })
 
   const res = fakeRes()
-  await routes.exact['/run'](new URL('http://x/run'), res, fakeReq({ workflowId: 'wf', vars: { seed: 1 } }))
+  await routes.exact['/run'].handle(new URL('http://x/run'), res, fakeReq({ workflowId: 'wf', vars: { seed: 1 } }))
   const promptId = JSON.parse(res.body).promptId
 
   const landed = await waitFor(() => added.length > 0)
@@ -248,7 +248,7 @@ test('生产路由 POST /rerun：同样把产物登记进索引', async () => {
   fs.writeFileSync(`${source}.json`, JSON.stringify({ workflowId: 'wf', workflowHash: 'h'.repeat(16), vars: { seed: 5 } }))
 
   const res = fakeRes()
-  await routes.exact['/rerun'](new URL('http://x/rerun'), res, fakeReq({ path: source }))
+  await routes.exact['/rerun'].handle(new URL('http://x/rerun'), res, fakeReq({ path: source }))
   const payload = JSON.parse(res.body)
   assert.equal(payload.ok, true, `/rerun 该成功，实际 ${res.body}`)
 

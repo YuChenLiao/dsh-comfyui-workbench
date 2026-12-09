@@ -13,13 +13,11 @@
  * `LogTail.locate` 只认 `<安装目录>/user/comfyui.log`；若用 `--user-directory` 或
  * `--base-directory` 改过位置，这里就找不到（能接受：找不到就是没日志，面板会说明）。
  */
-import type { IncomingMessage, ServerResponse } from 'node:http'
-
 import type { TerminalBuffer } from '@cwb/core/comfy'
 import type { ServiceStatus } from '@cwb/core/comfy'
+import { route } from '../../../http/route-def.js'
+import type { RouteDef } from '../../../http/route-def.js'
 import { sendJson } from '../../../http/respond.js'
-
-export type Route = (url: URL, res: ServerResponse, req: IncomingMessage) => void | Promise<void>
 
 /**
  * 一次最多回多少行。
@@ -72,9 +70,9 @@ export interface TerminalRouteDeps {
  * - `POST /terminal?action=start`：拉起服务（不等就绪，进度由轮询的 status 反映）
  * - `POST /terminal?action=stop`：停掉本插件拉起的进程
  */
-export function createTerminalRoutes(deps: TerminalRouteDeps): Record<string, Route> {
+export function createTerminalRoutes(deps: TerminalRouteDeps): Record<string, RouteDef> {
   return {
-    '/terminal': async (url, res, req) => {
+    '/terminal': route(['GET', 'POST'], async (url, res, req) => {
       // 这条路径在 router 里走 selfManaged（GET 读、POST 写），方法校验不经过通用层，
       // 所以这里自己挡：PUT/DELETE 之类不该落到"当 GET 处理"上。
       const method = req.method ?? 'GET'
@@ -130,6 +128,6 @@ export function createTerminalRoutes(deps: TerminalRouteDeps): Record<string, Ro
         busy,
         status,
       })
-    },
+    }),
   }
 }

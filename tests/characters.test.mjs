@@ -444,7 +444,7 @@ test('路由：六个槽位都能取，响应体与头一致，/fetch 落盘按 
 
   const callImage = async query => {
     const { box, res } = fakeRes()
-    await routes.exact['/characters/image'](new URL(`http://127.0.0.1/characters/image${query}`), res, {})
+    await routes.exact['/characters/image'].handle(new URL(`http://127.0.0.1/characters/image${query}`), res, {})
     return box
   }
 
@@ -466,7 +466,7 @@ test('路由：六个槽位都能取，响应体与头一致，/fetch 落盘按 
   // （工具那边是内联模板串）。同一角色两个槽位必须落成两个文件、内容不同。
   const post = async (id, slot) => {
     const { box, res } = fakeRes()
-    await routes.exact['/characters/fetch'](new URL(`http://127.0.0.1/characters/fetch?id=${id}&slot=${slot}`), res, { method: 'POST' })
+    await routes.exact['/characters/fetch'].handle(new URL(`http://127.0.0.1/characters/fetch?id=${id}&slot=${slot}`), res, { method: 'POST' })
     return JSON.parse(box.body)
   }
   const turn = await post('c01', 'turnaround')

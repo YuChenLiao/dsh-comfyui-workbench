@@ -13,6 +13,8 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
+import { get, post } from '../../../http/route-def.js'
+import type { RouteDef } from '../../../http/route-def.js'
 import { sendJson } from '../../../http/respond.js'
 import type { CostumeItem, CostumesIndex } from '@cwb/core/materials'
 import type { PoseImages } from '@cwb/core/materials'
@@ -47,7 +49,7 @@ function pickStore(deps: CostumeRoutesDeps, raw: string | null): Store | undefin
 }
 
 export interface CostumeRoutes {
-  exact: Record<string, (url: URL, res: ServerResponse, req: IncomingMessage) => Promise<void> | void>
+  exact: Record<string, RouteDef>
 }
 
 const MAX_BODY = 4 * 1024
@@ -89,7 +91,7 @@ export function createCostumeRoutes(deps: CostumeRoutesDeps): CostumeRoutes {
 
   return {
     exact: {
-      '/costumes': (url, res, req) => {
+      '/costumes': get((url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '服装库是只读的，只接受 GET。' })
           return
@@ -110,9 +112,9 @@ export function createCostumeRoutes(deps: CostumeRoutesDeps): CostumeRoutes {
         } catch (error) {
           sendJson(res, 500, { ok: false, error: 'index-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
 
-      '/costumes/stats': (_url, res, req) => {
+      '/costumes/stats': get((_url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 GET。' })
           return
@@ -124,9 +126,9 @@ export function createCostumeRoutes(deps: CostumeRoutesDeps): CostumeRoutes {
         } catch (error) {
           sendJson(res, 500, { ok: false, error: 'index-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
 
-      '/costumes/image': async (url, res, req) => {
+      '/costumes/image': get(async (url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 GET。' })
           return
@@ -151,9 +153,9 @@ export function createCostumeRoutes(deps: CostumeRoutesDeps): CostumeRoutes {
           // 上游读不到是正常的外部状态，不是本插件的 500
           sendJson(res, 502, { ok: false, error: 'upstream-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
 
-      '/costumes/fetch': async (_url, res, req) => {
+      '/costumes/fetch': post(async (_url, res, req) => {
         if (req.method !== 'POST') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 POST。' })
           return
@@ -184,9 +186,9 @@ export function createCostumeRoutes(deps: CostumeRoutesDeps): CostumeRoutes {
         } catch (error) {
           sendJson(res, 502, { ok: false, error: 'upstream-failed', message: error instanceof Error ? error.message : String(error) })
         }
-      },
+      }),
 
-      '/costumes/cache': (url, res, req) => {
+      '/costumes/cache': get((url, res, req) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '这条只接受 GET。' })
           return
@@ -194,7 +196,7 @@ export function createCostumeRoutes(deps: CostumeRoutesDeps): CostumeRoutes {
         const store = pickStore(deps, url.searchParams.get('source'))
         if (store === undefined) { missing(res); return }
         sendJson(res, 200, { ok: true, ...store.images.stats() })
-      },
+      }),
     },
   }
 }

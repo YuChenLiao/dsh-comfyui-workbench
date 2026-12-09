@@ -14,7 +14,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 
-import { buildPrompt, composeTool, planSlots } from '../lib/index.js'
+import { buildPrompt, composeTool, createMaterialRegistry, planSlots } from '../lib/index.js'
 
 // ── 槽位匹配 ──
 
@@ -186,7 +186,31 @@ const LABELED_IMAGE = {
   16: { class_type: 'SaveImage', inputs: { images: ['14', 0], filename_prefix: 'x' } },
 }
 
-function makeDeps() {
+function mockPack(id, defaultRole, entries, materialize) {
+  return {
+    id,
+    manifest: () => ({
+      id,
+      name: id,
+      version: '1',
+      kind: 'remote',
+      writable: false,
+      defaultRole,
+      count: Object.keys(entries).length,
+      adultCount: 0,
+      safeCount: Object.keys(entries).length,
+      collectionCount: 0,
+      facets: [],
+      roles: { [defaultRole]: Object.keys(entries).length },
+    }),
+    search: () => ({ items: [], total: 0 }),
+    get: entryId => entries[entryId],
+    fetchImage: async () => ({ buffer: Buffer.alloc(0), mediaType: 'image/png', from: 'local' }),
+    materialize,
+  }
+}
+
+function makeDeps(options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'compose-'))
   const workflowsDir = path.join(dir, 'workflows')
   fs.mkdirSync(workflowsDir, { recursive: true })
@@ -202,21 +226,77 @@ function makeDeps() {
     fs.writeFileSync(path.join(workflowsDir, `${name}.meta.json`), JSON.stringify({ enabled: true }))
   }
 
-  const materials = {
-    costume: id => (id === 'SPR-0001' ? { id, name: '象牙白荷叶边针织衫', keywords: 'ivory frill knit' } : undefined),
-    pose: id => (id === 'full_single_P012_front' ? { id, name: '坐姿' } : undefined),
-    character: id => (id === 'c01' ? { id, name: '智谱 GLM 娘' } : undefined),
-    fetchCostume: async id => `/uploads/${id}.webp`,
-    fetchPose: async id => `/uploads/${id}.png`,
-    // 落盘名带 view：所有角色的切片 basename 相同，不改名会互相覆盖
-    fetchCharacter: async (id, view) => `/uploads/${id}_${view}.jpg`,
+  const registry = createMaterialRegistry()
+  registry.register(mockPack(
+    'costumes-real',
+    'costume',
+    {
+      'SPR-0001': {
+        id: 'SPR-0001',
+        role: 'costume',
+        name: '象牙白荷叶边针织衫',
+        taxonomy: ['上装'],
+        tags: [],
+        prompt: 'ivory frill knit',
+        media: [{ slot: 'default', label: '默认', thumb: 'a.webp', full: 'a.webp' }],
+      },
+    },
+    async id => ({ file: `/uploads/${id}.webp`, mediaType: 'image/webp' }),
+  ))
+  registry.register(mockPack(
+    'costumes-anime',
+    'costume',
+    {
+      'SPR-0001': {
+        id: 'SPR-0001',
+        role: 'costume',
+        name: '二次元水手服',
+        taxonomy: ['制服'],
+        tags: [],
+        prompt: 'anime sailor uniform',
+        media: [{ slot: 'default', label: '默认', thumb: 'a.png', full: 'a.png' }],
+      },
+    },
+    async id => ({ file: `/uploads/costumes-anime/${id}.png`, mediaType: 'image/png' }),
+  ))
+  registry.register(mockPack(
+    'poses',
+    'pose',
+    {
+      full_single_P012_front: {
+        id: 'full_single_P012_front',
+        role: 'pose',
+        name: '坐姿',
+        taxonomy: ['全身'],
+        tags: [],
+        media: [{ slot: 'front', label: '正面', thumb: 'p.png', full: 'p.png' }],
+      },
+    },
+    async id => ({ file: `/uploads/${id}.png`, mediaType: 'image/png' }),
+  ))
+  if (options.includeCharacter !== false) {
+    registry.register(mockPack(
+      'characters',
+      'character',
+      {
+        c01: {
+          id: 'c01',
+          role: 'character',
+          name: '智谱 GLM 娘',
+          taxonomy: ['GLM'],
+          tags: [],
+          media: [{ slot: 'turnaround', label: '三视图', thumb: 'c.jpg', full: 'c.jpg' }],
+        },
+      },
+      async (id, slot) => ({ file: `/uploads/${id}_${slot || 'turnaround'}.jpg`, mediaType: 'image/jpeg' }),
+    ))
   }
-  return { dir, workflowsDir, materials }
+  return { dir, workflowsDir, registry }
 }
 
 test('工具：两个素材按语义落槽，提示词写进正向槽', async () => {
-  const { dir, workflowsDir, materials } = makeDeps()
-  const tool = composeTool({ workflowsDir, getMaterials: () => materials, outputDir: dir })
+  const { dir, workflowsDir, registry } = makeDeps()
+  const tool = composeTool({ workflowsDir, getMaterialRegistry: () => registry, outputDir: dir })
   const result = await tool.execute({
     costumeId: 'SPR-0001',
     poseId: 'full_single_P012_front',
@@ -241,9 +321,25 @@ test('工具：两个素材按语义落槽，提示词写进正向槽', async ()
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
+test('工具：costumeSource=anime 隔离命中 costumes-anime，不与写实库同号串库', async () => {
+  const { dir, workflowsDir, registry } = makeDeps()
+  const tool = composeTool({ workflowsDir, getMaterialRegistry: () => registry, outputDir: dir })
+  const result = await tool.execute({
+    workflowId: 'two-image',
+    costumeId: 'SPR-0001',
+    costumeSource: 'anime',
+  })
+  assert.equal(result.ok, true)
+  assert.equal(result.costumeSource, 'anime')
+  const costumeSlot = result.filled.find(item => item.from.startsWith('costume:'))?.slot
+  assert.equal(result.call.vars[costumeSlot], '/uploads/costumes-anime/SPR-0001.png')
+  assert.match(String(result.call.vars.prompt), /anime sailor uniform/)
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
 test('工具：正向提示词绝不写进 negative 槽', async () => {
-  const { dir, workflowsDir, materials } = makeDeps()
-  const tool = composeTool({ workflowsDir, getMaterials: () => materials, outputDir: dir })
+  const { dir, workflowsDir, registry } = makeDeps()
+  const tool = composeTool({ workflowsDir, getMaterialRegistry: () => registry, outputDir: dir })
   const result = await tool.execute({ workflowId: 'img2img', prompt: '一个女孩站在雨中' })
 
   assert.equal(result.ok, true)
@@ -253,8 +349,8 @@ test('工具：正向提示词绝不写进 negative 槽', async () => {
 })
 
 test('工具：只有负向槽时宁可不写，并在 assumptions 里说出来', async () => {
-  const { dir, workflowsDir, materials } = makeDeps()
-  const tool = composeTool({ workflowsDir, getMaterials: () => materials, outputDir: dir })
+  const { dir, workflowsDir, registry } = makeDeps()
+  const tool = composeTool({ workflowsDir, getMaterialRegistry: () => registry, outputDir: dir })
   const result = await tool.execute({ workflowId: 'negative-only', prompt: '一个女孩站在雨中' })
 
   assert.equal(result.ok, true)
@@ -268,8 +364,8 @@ test('工具：只有负向槽时宁可不写，并在 assumptions 里说出来'
 })
 
 test('工具：只给 prompt 时选没有图槽的文生图模板', async () => {
-  const { dir, workflowsDir, materials } = makeDeps()
-  const tool = composeTool({ workflowsDir, getMaterials: () => materials, outputDir: dir })
+  const { dir, workflowsDir, registry } = makeDeps()
+  const tool = composeTool({ workflowsDir, getMaterialRegistry: () => registry, outputDir: dir })
   const result = await tool.execute({ prompt: '一个女孩站在雨中' })
   assert.equal(result.ok, true)
   assert.equal(result.call.workflow.id, 'txt2img', '不该挑一个等着默认 LoadImage 的 img2img')
@@ -277,8 +373,8 @@ test('工具：只给 prompt 时选没有图槽的文生图模板', async () => 
 })
 
 test('工具：给素材但工作流没有对应语义槽时报错，不硬塞', async () => {
-  const { dir, workflowsDir, materials } = makeDeps()
-  const tool = composeTool({ workflowsDir, getMaterials: () => materials, outputDir: dir })
+  const { dir, workflowsDir, registry } = makeDeps()
+  const tool = composeTool({ workflowsDir, getMaterialRegistry: () => registry, outputDir: dir })
   // 只有 mask 角色，而 fixture 的图槽里没有 label/默认文件名指向蒙版的
   const result = await tool.execute({ maskImage: '/tmp/mask.png' })
   assert.equal(result.ok, false, '没有任何工作流能语义匹配上时应当明确失败')
@@ -286,8 +382,8 @@ test('工具：给素材但工作流没有对应语义槽时报错，不硬塞',
 })
 
 test('工具：extraVars 覆盖任何推断', async () => {
-  const { dir, workflowsDir, materials } = makeDeps()
-  const tool = composeTool({ workflowsDir, getMaterials: () => materials, outputDir: dir })
+  const { dir, workflowsDir, registry } = makeDeps()
+  const tool = composeTool({ workflowsDir, getMaterialRegistry: () => registry, outputDir: dir })
   const result = await tool.execute({
     workflowId: 'two-image',
     costumeId: 'SPR-0001',
@@ -300,8 +396,8 @@ test('工具：extraVars 覆盖任何推断', async () => {
 })
 
 test('工具：素材 id 不存在时给出下一步，不猜', async () => {
-  const { dir, workflowsDir, materials } = makeDeps()
-  const tool = composeTool({ workflowsDir, getMaterials: () => materials, outputDir: dir })
+  const { dir, workflowsDir, registry } = makeDeps()
+  const tool = composeTool({ workflowsDir, getMaterialRegistry: () => registry, outputDir: dir })
   await assert.rejects(() => tool.execute({ costumeId: 'NO-SUCH-0001' }), /comfyui_costume/)
   fs.rmSync(dir, { recursive: true, force: true })
 })
@@ -309,8 +405,8 @@ test('工具：素材 id 不存在时给出下一步，不猜', async () => {
 // ── 角色设定板接入 compose ──
 
 test('角色 + 姿势 + 衣装：三个槽靠语义各归各位，不按顺序硬塞', async () => {
-  const { dir, workflowsDir, materials } = makeDeps()
-  const tool = composeTool({ workflowsDir, getMaterials: () => materials, outputDir: dir })
+  const { dir, workflowsDir, registry } = makeDeps()
+  const tool = composeTool({ workflowsDir, getMaterialRegistry: () => registry, outputDir: dir })
   const result = await tool.execute({ characterId: 'c01', poseId: 'full_single_P012_front', costumeId: 'SPR-0001' })
 
   assert.equal(result.ok, true)
@@ -336,8 +432,8 @@ test('角色 + 姿势 + 衣装：三个槽靠语义各归各位，不按顺序�
 })
 
 test('角色视图：默认三视图，显式 characterView 透到落盘名', async () => {
-  const { dir, workflowsDir, materials } = makeDeps()
-  const tool = composeTool({ workflowsDir, getMaterials: () => materials, outputDir: dir })
+  const { dir, workflowsDir, registry } = makeDeps()
+  const tool = composeTool({ workflowsDir, getMaterialRegistry: () => registry, outputDir: dir })
 
   const byDefault = await tool.execute({ characterId: 'c01' })
   assert.equal(byDefault.ok, true)
@@ -353,8 +449,8 @@ test('角色视图：默认三视图，显式 characterView 透到落盘名', as
 })
 
 test('槽位不够时角色进 dropped，而不是顶掉姿势或衣装', async () => {
-  const { dir, workflowsDir, materials } = makeDeps()
-  const tool = composeTool({ workflowsDir, getMaterials: () => materials, outputDir: dir })
+  const { dir, workflowsDir, registry } = makeDeps()
+  const tool = composeTool({ workflowsDir, getMaterialRegistry: () => registry, outputDir: dir })
   // two-image 只有两个图槽（costume_ref / pose_ref），角色放不下
   const result = await tool.execute({
     workflowId: 'two-image',
@@ -372,16 +468,18 @@ test('槽位不够时角色进 dropped，而不是顶掉姿势或衣装', async 
 })
 
 test('角色素材的错误路径：库没启用 / id 不存在 / view 非法，都给可读错误', async () => {
-  const { dir, workflowsDir, materials } = makeDeps()
-  const tool = composeTool({ workflowsDir, getMaterials: () => materials, outputDir: dir })
+  const { dir, workflowsDir, registry } = makeDeps()
+  const tool = composeTool({ workflowsDir, getMaterialRegistry: () => registry, outputDir: dir })
 
   // 1) 角色库被关掉。素材解析失败沿用 compose 的既有语义：抛错（与 pose / costume 一致）
+  const noChar = makeDeps({ includeCharacter: false })
   const withoutCharacter = composeTool({
-    workflowsDir,
-    getMaterials: () => ({ ...materials, character: undefined, fetchCharacter: undefined }),
-    outputDir: dir,
+    workflowsDir: noChar.workflowsDir,
+    getMaterialRegistry: () => noChar.registry,
+    outputDir: noChar.dir,
   })
   await assert.rejects(() => withoutCharacter.execute({ characterId: 'c01' }), /角色设定参考库没有启用/)
+  fs.rmSync(noChar.dir, { recursive: true, force: true })
 
   // 2) id 不存在：指向搜索工具，而不是让人去试
   await assert.rejects(() => tool.execute({ characterId: 'c99' }), /comfyui_character/)
@@ -401,13 +499,13 @@ test('角色视图对账：compose 的枚举与 comfyui_character 的 view enum 
   const toolViews = tool.parameters.properties.view.enum
   assert.deepEqual([...CHARACTER_VIEWS].sort(), [...toolViews].sort(), '两处手写清单漂了：多一个视图会被 compose 硬拒，少一个则静默')
   // 工具的 schema 也必须是同一份（而不是第三份）
-  const composeSchema = composeTool({ workflowsDir: '', getMaterials: () => ({}), outputDir: '' }).parameters.properties.characterView.enum
+  const composeSchema = composeTool({ workflowsDir: '', outputDir: '' }).parameters.properties.characterView.enum
   assert.deepEqual([...composeSchema].sort(), [...toolViews].sort(), 'compose 的 schema enum 也要跟着走')
 })
 
 test('词表回归：「服装设定图」不能被角色词表吃掉（否则两张参考图静默对调）', async () => {
-  const { dir, workflowsDir, materials } = makeDeps()
-  const tool = composeTool({ workflowsDir, getMaterials: () => materials, outputDir: dir })
+  const { dir, workflowsDir, registry } = makeDeps()
+  const tool = composeTool({ workflowsDir, getMaterialRegistry: () => registry, outputDir: dir })
   const result = await tool.execute({ workflowId: 'labeled-image', characterId: 'c01', costumeId: 'SPR-0001' })
 
   assert.equal(result.ok, true)
@@ -424,8 +522,8 @@ test('词表回归：「服装设定图」不能被角色词表吃掉（否则�
 })
 
 test('统一素材注册表接入 compose：纯提示词卡、style 槽位匹配与未裁切拼图板防误塞', async () => {
-  const { createMaterialRegistry, createPersonalMaterialsStore, planSlots } = await import('../lib/index.js')
-  const { dir, workflowsDir, materials } = makeDeps()
+  const { createPersonalMaterialsStore } = await import('../lib/index.js')
+  const { dir, workflowsDir } = makeDeps()
   const TINY_PNG = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
     'base64',
@@ -497,7 +595,6 @@ test('统一素材注册表接入 compose：纯提示词卡、style 槽位匹配
 
   const tool = composeTool({
     workflowsDir,
-    getMaterials: () => materials,
     getMaterialRegistry: () => registry,
     uploadsDir: () => path.join(dir, 'uploads'),
     outputDir: dir,

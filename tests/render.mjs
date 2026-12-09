@@ -563,9 +563,11 @@ assert.match(detailHtml, /materialsDesignTip/, '图鉴详情应展示设计要�
 assert.match(detailHtml, /materialsCollectAll/, '多槽位外部素材详情应支持收藏全部槽位')
 
 const materialsPanelSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-materials/client/MaterialsPanel.tsx'), 'utf8')
+const collectionGridSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-materials/client/CollectionGrid.tsx'), 'utf8')
+const deleteConfirmSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-materials/client/DeleteConfirmModal.tsx'), 'utf8')
 assert.doesNotMatch(materialsPanelSource, /window\.confirm/, '素材库删除应使用内置确认弹层，不用原生 window.confirm')
-assert.match(materialsPanelSource, /cma-ref-btn/, '组合卡成员引用应可点击预览')
-assert.match(materialsPanelSource, /cma-confirm-card/, '素材库应包含内置删除确认弹层')
+assert.match(collectionGridSource, /cma-ref-btn/, '组合卡成员引用应可点击预览')
+assert.match(deleteConfirmSource, /cma-confirm-card/, '素材库应包含内置删除确认弹层')
 
 // 空列表：给出导入指引而不是一片空白
 const panel = renderToStaticMarkup(React.createElement(WorkflowAdmin, {
@@ -878,9 +880,12 @@ const adminHtml = renderToStaticMarkup(React.createElement(WorkflowAdmin, {
 assert.match(adminHtml, /loadingWorkflows/, '首帧仍应是加载中')
 assert.doesNotMatch(adminHtml, /class="cwa-doctor"/, '自检弹窗默认关闭')
 const adminSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-workflow/client/WorkflowAdmin.tsx'), 'utf8')
-assert.match(adminSource, /doctorRun/, '状态条要有环境自检入口')
+const stripSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-workflow/client/ServiceStrip.tsx'), 'utf8')
+assert.match(adminSource, /<ServiceStrip\b/, '工作流面板应挂载 ServiceStrip 状态条')
+assert.match(stripSource, /doctorRun/, '状态条要有环境自检入口')
 assert.match(adminSource, /runBootstrap/, '空态要有一键生成模板入口')
 assert.match(adminSource, /bootstrapWorkflowTemplates/, '生成动作要真的调接口')
-assert.match(adminSource, /startService/, '工作流状态条离线时应能直接拉起 ComfyUI')
-assert.match(adminSource, /cwa-confirm-bar/, '工作流同名覆盖导入应使用内联确认条')
+assert.match(stripSource, /startService/, '工作流状态条离线时应能直接拉起 ComfyUI')
+const importSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-workflow/client/ImportModal.tsx'), 'utf8')
+assert.match(importSource, /cwa-confirm-bar/, '工作流同名覆盖导入应使用内联确认条')
 assert.match(mod.__test.WORKBENCH_CSS, /\.cwf-ghost\{[^}]*display:inline-flex[^}]*align-items:center/, '.cwf-ghost 必须使用 inline-flex 居中对齐，防止内部 block 图标与文字换行')

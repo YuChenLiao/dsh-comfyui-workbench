@@ -15,7 +15,9 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 test('旧衣装 API 与新统一素材 API 都必须显式带库标识，杜绝同号串库', () => {
-  const api = fs.readFileSync(path.join(ROOT, 'packages/dsh/src/client/api.ts'), 'utf8')
+  const apiBarrel = fs.readFileSync(path.join(ROOT, 'packages/dsh/src/client/api.ts'), 'utf8')
+  assert.match(apiBarrel, /export \* from '\.\/api\/materials\.js'/, 'api.ts 必须 re-export api/materials.js')
+  const api = fs.readFileSync(path.join(ROOT, 'packages/dsh/src/client/api/materials.ts'), 'utf8')
 
   assert.match(api, /export function costumeImageUrl\([^)]*source\?: CostumeSource\)/, 'costumeImageUrl 必须接 source')
   assert.match(api, /source === 'anime' \? '&source=anime' : ''/, '要把 source 拼进 URL')

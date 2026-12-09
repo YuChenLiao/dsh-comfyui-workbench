@@ -23,6 +23,7 @@
  * - Node 20 没有全局 `WebSocket`（engines 写的是 >=20），那时会静默不生效。
  */
 
+import { getProcessSlot } from '../foundation/process-state.js'
 import { bytesOfMessage, parsePreviewFrame } from './preview-frame.js'
 import type { PreviewFrame } from './preview-frame.js'
 
@@ -62,16 +63,8 @@ interface SharedWsConnection {
   subscribers: Map<string, Set<ProgressSubscriber>>
 }
 
-const HUB_KEY = Symbol.for('dsh-comfyui-workbench:progress-ws-hub')
-
 function getHub(): Map<string, SharedWsConnection> {
-  const bag = globalThis as Record<PropertyKey, unknown>
-  let hub = bag[HUB_KEY] as Map<string, SharedWsConnection> | undefined
-  if (hub === undefined) {
-    hub = new Map<string, SharedWsConnection>()
-    bag[HUB_KEY] = hub
-  }
-  return hub
+  return getProcessSlot('progress-ws-hub', () => new Map<string, SharedWsConnection>())
 }
 
 function closeConnection(hub: Map<string, SharedWsConnection>, key: string, conn: SharedWsConnection): void {

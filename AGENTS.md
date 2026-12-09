@@ -11,15 +11,25 @@
 
 ---
 
+## 模块粒度与代码显而易见性约定
+
+1. **双向体积红线（防巨石，也防碎片）**：
+   - **禁止无上限堆砌**：单个源码文件超过 ~500 行（或单组件出现 >8 个互相独立的 `useState`）时，停止追加，按“独立变化原因”拆出深模块；
+   - **禁止过度拆碎**：禁止为单次调用的辅助逻辑单独建 <30 行的小文件；只在本模块使用的私有辅助函数，直接留在当前文件底部，保持控制流“上下滚动即可读通”。
+2. **按“正交职责”拆，不按“语法/步骤”拆**：
+   - 优先把拥有独立异步状态、独立失败边界或独立持久化契约的子单元拆出；不要拆出纯透传 props 的浅包装文件，也不要强行把每个功能的 `types` / `constants` / `utils` 拆散成多文件。
+3. **两步式动刀（涉及新增功能或跨模块改动时）**：
+   - 先输出一份极简的**结构草案**（拟改/建文件列表 + 每个文件的唯一职责与对外窄接口 + 为什么不拆得更碎），确认边界后再写实现代码。
+
 ## 一、不可违背的架构红线
 
 1. **轻量化 Monorepo 与零依赖**
    - 根 `package.json` 与 `packages/core/package.json` 的 `dependencies` 必须为空，严禁引入重型后端依赖（独立后端 `comfyui-workbench-server` 在独立仓库演进）。
-   - `packages/core` 仅允许导入 `node:*` 内置模块，严格遵守 [eslint.config.mjs](eslint.config.mjs) 的 12 域 `CORE_ALLOWED` 单向 DAG，严禁反向依赖 `@cwb/dsh` 或 Cordis / DSH 宿主对象。
+   - `packages/core` 仅允许导入 `node:*` 内置模块，严格遵守 [scripts/arch-boundaries.mjs](scripts/arch-boundaries.mjs) 定义的 12 域 `CORE_ALLOWED` 单向 DAG（由 `eslint.config.mjs` 与 `tests/arch.mjs` 共用），严禁反向依赖 `@cwb/dsh` 或 Cordis / DSH 宿主对象。
 2. **宿主双向防腐层与显式报错**
    - 服务端仅 `packages/dsh/src/host/`、客户端仅 `packages/dsh/src/client/host/` 允许调用宿主 API（`ctx.get` / `ctx.effect` / `slots.*` / `betterSidebar` / `.followup` 等）。
    - 区分“可选插件未安装（允许缺席）”与“宿主契约破坏性变更（必抛结构化 `HostContractError` 并汇总到 `rt.hostContractErrors` / `/doctor`，禁静默吞错）”。单测假 `ctx` 必须显式调用 `markTestContext(ctx)`。
-   - **跨 esbuild 多 bundle 判错禁止仅靠 `instanceof`**：`lib/index.js`、`lib/entries/*.js`、`lib/client.js` 各自打包内联，判别错误须走结构化守卫（如 `isHostContractError`）或 `codeOf()`。
+   - **跨 esbuild 多 bundle 判错与共享槽位**：`lib/index.js`、`lib/entries/*.js`、`lib/client.js` 各自打包内联，判别错误须走结构化守卫（如 `isHostContractError`）或 `codeOf()`；跨 bundle 进程级共享状态须通过 [process-state.ts](packages/core/src/foundation/process-state.ts) 的 `getProcessSlot()` 登记，不直接裸写模块级单例。
 3. **产品边界与 UI 约束**
    - 不做手动调参/生图表单（`input.dock` 已永久取消），不内置强绑定特定模型的生图技法/多人分区教程；客户端走官方 `slots` / `deliverables`，不篡改宿主 DOM 或全局 CSS。
    - 样式必须写在独立 `.css` 文件中，禁止在 `.ts` / `.tsx` 内声明样式字符串常量。
@@ -43,7 +53,7 @@
    - 主动投递通知（`pendingDeliver` / `deliverNotice`）必须包 `try/catch`；注意 DSH 侧底层是 `agent.followup`，会触发新一轮模型回复，改动通知时机时需审慎评估体验。
 4. **对话卡片进度与 `render` 契约**：`comfyui_run`、`comfyui_run_batch`、`comfyui_rerun` 的 `output.render` 均须返回 `JSON.stringify(value)`；`ToolRunCard.parseToolResult` 强依赖 `{` 开头提取 `promptId` 才能轮询 `/run-status` 展示进度与潜空间预览帧（`progressStream` 默认已开启，排查时以源码而非旧注释为准）。
 5. **路由、路径与工作流细节**：
-   - 同路径兼具 GET 与 POST 的路由（如 `/terminal`、`/workflows`、`/config`）必须在 [router.ts](packages/dsh/src/http/router.ts) 走 `selfManaged`，不可误塞 `WRITABLE`（会把 GET 拦成 405）；所有写路由都必须在 `tests/api.test.mjs` 存在走 `applyAll()` + 真实 `fetch` 的端到端用例（`tests/arch-write-routes.mjs` 强校验）。
+   - 路由采用自描述契约（[route-def.ts](packages/dsh/src/http/route-def.ts) 的 `get()` / `post()` / `postOrDelete()` / `route(methods, handle)`），方法白名单由各组件在注册路由时直接声明，[router.ts](packages/dsh/src/http/router.ts) 统一按 `RouteDef.methods` 校验 405 与 `Allow` 头；所有写路由都必须在 `tests/api.test.mjs` 存在走 `applyAll()` + 真实 `fetch` 的端到端用例（`tests/arch-write-routes.mjs` 动态扫描 `applyAll()` + `mergedRoutes` 强校验）。
    - `resolveOutputDir` 传入相对路径时只按会话 `sessionDir` 解析，无会话根直接拒绝，避免落到 profile `cwd` 产生双份产物。
    - IO 反推引擎 v2 支持 `bind: string | string[]`（统一用 `matchesBind`）；`buildSurface` 保持离线同步，在线元数据通过 `enrichSurfaceWithObjectInfo` 渐进增强；新增 LoRA/模型提交被拒时会自动刷新一次 `/object_info` 缓存。
    - esbuild 并发构建偶发在 `lib/entries/*.js` 的 `__esm` 包装中增减单行 `"use strict";`，提交前务必检查 `git diff` 避免夹带无关构建抖动。
@@ -61,7 +71,9 @@ npm run check       # lint + typecheck + test（提交/发版前必过）
 ```
 
 高频联动速查（完整表见 [docs/development.md](docs/development.md)）：
+
 - **新增配置项**：`config.ts`（`Settings` & `resolveSettings`）→ `cordis.patch.yml`（`&cwf`）→（如需前端可见）`config-api.ts` → `docs/configuration.md`。
-- **新增写路由**：`router.ts`（`WRITABLE` / `POST_ONLY` / `selfManaged`）→ `tests/api.test.mjs` 补真入口用例。
+- **新增写路由**：在组件 `routes.ts` 用 `post()` / `postOrDelete()` / `route([...], handle)` 自描述声明 → `tests/api.test.mjs` 补真入口用例。
+- **新增/修改组件或页签**：仅改 [components-manifest.ts](packages/dsh/src/components-manifest.ts)（`runtime.ts` 与 `Workbench.tsx` 共用）。
 - **修改内嵌 Skill**：`workbench.skill.md` / `skill.ts` → 核对 `tests/components.test.mjs` 关键字与数字断言 → `npm run build`。
 - **提交规范**：遵循现有中文 commit 风格（`feat:` / `fix:` / `docs:` / `refactor:`），提交前保持 `.githooks/pre-commit`（lint + typecheck + arch）全绿。

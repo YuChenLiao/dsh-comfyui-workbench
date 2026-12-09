@@ -1,6 +1,7 @@
 import { watchProgress } from '../comfy/progress.js'
 import type { ComfyClient } from '../comfy/index.js'
 import type { LoggerLike } from '../foundation/logger.js'
+import { getProcessSlot } from '../foundation/process-state.js'
 import { codeOf, finalStateOf, giveUpMessage, isFatalRunError, TRANSIENT_LIMIT } from './policy.js'
 import { checkRun, collectArtifacts, recallRun } from './runner.js'
 import type { PendingContext, RunOutcome } from './runner.js'
@@ -35,8 +36,8 @@ interface Watcher {
   startedAt: number
 }
 
-/** 活跃的等待者：promptId → watcher。插件卸载时统一清掉。 */
-const watchers = new Map<string, Watcher>()
+/** 活跃的等待者：promptId → watcher（跨 bundle 共享，插件卸载或续查可统一感知）。 */
+const watchers = getProcessSlot('run-watchers', () => new Map<string, Watcher>())
 
 /** 查询某条运行是否已有活跃后台 watcher（续查路径避免重复替换带 BatchCollector 的 watcher）。 */
 export function hasWatcher(promptId: string): boolean {
@@ -675,8 +676,8 @@ export function sweepRun(options: {
 }
 
 /** 停掉全部等待者（插件卸载时调用）。 */
-/** 所有活着的进度订阅；插件卸载时要一起断。 */
-const progressStops = new Set<() => void>()
+/** 所有活着的进度订阅（跨 bundle 共享）；插件卸载时要一起断。 */
+const progressStops = getProcessSlot('run-progress-stops', () => new Set<() => void>())
 
 export function stopAllWatchers(): void {
   for (const [, watcher] of watchers) clearInterval(watcher.timer)
