@@ -16,6 +16,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   assertPublishExportsAndSpecifiers,
+  cleanStageDir,
   packStagedPackage,
   parseStageArgs,
   resolvePackageVersion,
@@ -40,8 +41,7 @@ const rootPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf
 const corePkg = JSON.parse(fs.readFileSync(path.join(CORE_ROOT, 'package.json'), 'utf8'))
 const version = resolvePackageVersion(corePkg.version, args)
 
-fs.rmSync(args.out, { recursive: true, force: true })
-fs.mkdirSync(args.out, { recursive: true })
+cleanStageDir(args.out)
 
 fs.cpSync(CORE_DIST, path.join(args.out, 'dist'), { recursive: true })
 fs.cpSync(DATA_DIR, path.join(args.out, 'data'), { recursive: true })

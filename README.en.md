@@ -2,61 +2,120 @@
 
 [中文](README.md) · **English**
 
+[![npm version](https://img.shields.io/npm/v/dsh-plugin-comfyui-workbench?color=cb3837&label=npm)](https://www.npmjs.com/package/dsh-plugin-comfyui-workbench)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20%7C%200.2.3--alpha.2-blue)
+![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+Let AI chat drive your local ComfyUI workflows: watch live sampling progress and latent previews right inside the conversation, with automatic gallery indexing, comparison, and one-click variants. Switch back to ComfyUI whenever you want to wire nodes by hand — no parallel canvas UI is duplicated here.
+
 ![dsh-comfyui-workbench](docs/screenshots/hero-banner.webp)
 
-A ComfyUI workbench for [DSH](https://github.com/deepseek-ai): **hand your local ComfyUI workflows to the model**, with native in-conversation progress, latent previews, and artifact delivery. The user-facing UI converges into five top-level tabs — **Assets, Workflows, Materials (unifying My Materials, Female Appearance Atlas, Costumes, Poses, and Characters), Tags, and ComfyUI Terminal** — with no parallel generation UI; open ComfyUI directly whenever you want to tweak nodes by hand.
-
-Starting in `v0.10`, the repository uses a **lightweight Monorepo architecture**: the root publishing shell remains **zero-runtime-dependency** and 100% backwards-compatible, decoupling the pure-Node core `@cwb/core` (`packages/core`) from the DSH host shell `@cwb/dsh` (`packages/dsh`) behind the `WorkbenchDriver` dual-mode boundary and explicit `HostContractError` anti-corruption guards.
-
-> This plugin is the successor to [`dsh-comfyui-album`](https://github.com/YuChenLiao/dsh-comfyui-album). Uninstall the legacy album plugin to avoid duplicate entries; migration notes are in [docs/configuration.md](docs/configuration.md#五配套插件与迁移指南).
-
----
-
-## 3-Minute High-Frequency Quickstart (`run / batch / rerun / workflow / materials / assets`)
-
-| Scenario | Primary calls / entry points | Key rules & boundaries |
-| --- | --- | --- |
-| **Pick workflow / Audit / Schema** (`workflow`) | `comfyui_workflow` · `workflowId` · `audit: true` · `models: true \| 'lora'` · `comfyui_workflow_edit { schema, expectHash }` | IO Inference v2 prunes dead unreachable nodes, traces `CFGGuider`/`FluxGuidance`/video graphs and 1:N `bind` arrays, and enriches `enum`/`min`/`max`/`step`/`hint` via `/object_info` (30 s TTL + hot-refresh on missing model/LoRA errors). `audit` & `Doctor` check both `CheckpointLoaderSimple` and `UNETLoader`/`DiffusionModelLoader` while skipping `{{...}}` placeholders; supports hash-guarded `.schema.json` persistence |
-| **Single generation** (`run`) | `comfyui_run { workflow: { id }, preset?, vars?, outputPath?, tags?, wait? }` | Prefer template `id` + `vars`. Auto-starts ComfyUI lazily (picks a free loopback port if occupied by a non-ComfyUI process). Relative `outputPath` requires `sessionDir` and rejects when absent. Always emits JSON for `ToolRunCard` live `/ws` progress & latent previews; host `AbortSignal` or sync `output_timeout` detaches into background collection and delivers notice on completion |
-| **Batch / Grid sweep** (`batch`) | `comfyui_run_batch { workflow: { id }, grid: { cfg: [5, 7], ... } }` or `runs: [...]` | Groups consecutive runs by workflow to avoid reloading base models; up to 20 items with fault isolation; abort stops remaining submissions immediately and shrinks batch summary target |
-| **Rerun / Variants** (`rerun`) | `comfyui_rerun { from: "<image or sidecar>", vars?, seed?, count? }` | Reads `workflowId` / `vars` / `seed` from the adjacent `<file>.json` sidecar (matching `seed` or `noise_seed`). Path / custom output nodes with `/history` outputs are fetched via `/view` with sidecars completed; abort halts further submissions |
-| **Search & write materials** (`materials`) | `comfyui_material` · `pack` · `query` · `ref` · `action: 'schema' \| 'create' \| 'update' \| 'upsert_collection' \| 'import_bundle'` | Cross-pack search, 246 Atlas collections, and controlled writes/ZIP imports to Personal Library (enforces ID/slot allowlists, 16 MB + magic bytes, authorized roots, and untrusted-text notices); supports `customMaterialPackDirs` |
-| **Assets & Multi-Root Governance** (`assets`) | Assets panel · `GET /items` · `excludeRoots` / `autoRoots` | Supports images, videos, audio, trash recovery with thumbnails, A/B compare, and mask brush. Configure `excludeRoots` (e.g. DSH profile `cwd`, `**/QQ/**`), `autoRoots` toggles, canonical path folding, and optional `?contentDedupe=1` SHA-256 deduplication |
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/02-gallery-panel.webp" alt="Assets Gallery Panel" width="460" /><br /><sub><b>Assets & Multi-Root Gallery</b>: browse, filter, bulk-export, and deduplicate outputs</sub></td>
+    <td align="center"><img src="docs/screenshots/04-image-detail.webp" alt="Image Lightbox & Rerun" width="460" /><br /><sub><b>Detail Lightbox & Variants</b>: inspect full prompts, A/B compare, paint masks, or rerun</sub></td>
+  </tr>
+</table>
 
 ---
 
-## Install & Core Configuration
+## 30-Second Install
+
+### Recommended: One-Line npm Install (Zero Runtime Dependencies)
 
 ```sh
-# from the repository
-dsh plugin --profile desktop add github:YuChenLiao/dsh-comfyui-workbench
-
-# local development
-dsh plugin --profile desktop add link:D:/dsh/dsh-comfyui-workbench
+dsh plugin --profile desktop add dsh-plugin-comfyui-workbench
 ```
 
-Restart DSH afterwards. `cordis.patch.yml` mounts 13 individually toggleable entries (`core` + 12 components) and surfaces host breaking changes via `HostContractError` (`GET /doctor` & top workbench banner). Key settings (full 38-field reference in [docs/configuration.md](docs/configuration.md)):
+<details>
+<summary>Alternative Installs (GitHub Source / Local Dev / Lossless Migration)</summary>
+
+- **Install from GitHub repository**:
+  ```sh
+  dsh plugin --profile desktop add github:YuChenLiao/dsh-comfyui-workbench
+  ```
+- **Mount local source for development**:
+  ```sh
+  dsh plugin --profile desktop add link:D:/dsh/dsh-comfyui-workbench
+  ```
+- **Switch from GitHub version to npm version (keeps your data)**:
+  Both packages share `~/.dsh-comfyui-workbench`, so **do not enable both in the same profile**. Remove the GitHub entry first and install the npm package — your settings, workflows, and personal materials stay intact:
+  ```sh
+  dsh plugin --profile desktop remove dsh-comfyui-workbench
+  dsh plugin --profile desktop add dsh-plugin-comfyui-workbench
+  ```
+- **Migrating from `dsh-comfyui-album`**: This plugin supersedes `dsh-comfyui-album`. Uninstall the legacy plugin to avoid duplicate sidebar entries; see [docs/configuration.md](docs/configuration.md#五配套插件与迁移指南).
+
+</details>
+
+Restart DSH after installing.
+
+### Host Compatibility Matrix
+
+| Plugin Version | Verified DSH / Cordis Versions | ComfyUI Ecosystems | Node | Notes |
+| --- | --- | --- | --- | --- |
+| `0.10.x` | DSH `0.2.2-rc.5` (Cordis `4.0.2`) / `0.2.3-alpha.2` (Cordis `4.2.0-alpha.1`) | Checkpoint / UNET / Flux / Video | `>= 20` | Current release; single-package npm install; requires host `slots`, `dsh-better-sidebar` optional |
+| `0.9.x` | DSH `0.2.2-rc.5` / `0.2.3-alpha.2` | Checkpoint | `>= 20` | Legacy line (supports both `Symbol.for('cordis.root')` and `ctx.root`) |
+
+---
+
+## What You Get
+
+- **In-Conversation Generation & Live Previews**: Follow queue position, step percentage, and in-memory latent preview frames right in chat, run batch parameter sweeps, or create variants from any existing output in one call.
+- **Zero-Config Workflow Understanding**: Import API JSON, UI JSON, or ComfyUI-embedded PNGs. Automatically detects prompts, models, dimensions, and image/mask slots across Checkpoint, Flux, UNET, and video graphs.
+- **Built-In Creative Material Libraries**: Ships with 99,372 Chinese Danbooru tags, 7,539 Female Appearance Atlas entries (246 character collections), real/anime costumes, pose line-art, and character sheets, plus a writable Personal Library with ZIP import/export.
+- **Multi-Root Asset Gallery & Image Tools**: Unified browsing for images, videos, and audio with trash recovery, A/B compare, inpaint mask brush, path/SHA-256 deduplication, and `excludeRoots` filtering.
+- **Lightweight & Non-Intrusive**: Zero external runtime dependencies; lazy-starts local ComfyUI only when needed and never stops instances you launched manually.
+
+---
+
+## Common Settings & Quick Reference
+
+Works out of the box with defaults. Full 38-field reference is in [docs/configuration.md](docs/configuration.md):
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `baseUrl` | `http://127.0.0.1:8188` | ComfyUI address; auto-switches to a free loopback port if a non-ComfyUI process occupies it |
-| `outputDir` | `null` | Falls back to `<session workspace>/comfyui-output`; relative `outputPath` requires `sessionDir` |
-| `excludeRoots` / `autoRoots` | `[]` / all `true` | Exclude `cwd`, `QQ`, etc.; toggle `cwd` / `workspaces` / `comfyOutput` auto-roots |
-| `autoStart` / `idleShutdownMs` | `true` / `0` | Lazy auto-start; `0` disables idle reclaim; external instances are never stopped |
-| `viewTimeoutMs` | `120000` | Per-artifact `/view` download timeout (`10s–600s`; classified as `output_timeout`) |
-| `progressStream` / `runWait` | `true` / `'async'` | `/ws` step progress + in-memory latent previews and default async execution (live-toggleable in Workflow Admin) |
-| `mode` | `'local'` | Driver mode (`local` default; `remote` reserved for standalone `comfyui-workbench-server`) |
-| `disabledComponents` | `[]` | Disable individual `panel.*` / `tool.*` units (14 component IDs; `tool.sync-wait` can only be disabled here) |
+| `baseUrl` | `http://127.0.0.1:8188` | ComfyUI server URL; automatically picks another free loopback port on non-ComfyUI conflicts |
+| `outputDir` | `null` | Defaults to `comfyui-output` inside the active session workspace |
+| `autoStart` / `idleShutdownMs` | `true` / `0` | Lazy-starts managed ComfyUI; `0` disables idle shutdown; external instances are untouched |
+| `progressStream` / `runWait` | `true` / `'async'` | Live step progress & latent previews, plus default async execution (toggleable in Workflow Admin) |
+| `excludeRoots` | `[]` | Directories to exclude from asset scanning (e.g. `**/QQ/**` or profile directories) |
 
----
+<details>
+<summary>Expand: Five Panels · Fourteen Model Tools · 3-Minute Quickstart</summary>
 
-## Five Panels & Fourteen Model Tools
+### Five Panels & Fourteen Model Tools
 
-- **5 Top-Level Panels**: **Assets** · **Workflows** (with `Doctor`, host contract banner & one-click bootstrap templates) · **Materials** (Personal Library + Female Appearance Atlas 7,539 entries / 246 collections + Costumes 1,407 + 1,320 + Poses 288 + Characters 20) · **Tags** (Danbooru 99,372 tags) · **ComfyUI Terminal**
+- **5 Top-Level Panels**: **Assets** · **Workflows** (with `Doctor`, host alerts & one-click bootstrap templates) · **Materials** (Personal Library + Female Appearance Atlas 7,539 entries / 246 collections + Costumes 1,407 + 1,320 + Poses 288 + Characters 20) · **Tags** (Danbooru 99,372 tags) · **ComfyUI Terminal**
 - **14 Model Tools**:
   - Generation & workflow: `comfyui_workflow`, `comfyui_run`, `comfyui_run_batch`, `comfyui_rerun`, `comfyui_runs`, `comfyui_node_search`, `comfyui_compose`, `comfyui_workflow_edit`
   - Materials & tags: `comfyui_material`, `comfyui_character`, `comfyui_costume`, `comfyui_pose`, `danbooru_lookup`, `danbooru_sync`
-  - `@cwb/core` also exposes host-agnostic `createCoreTools(driver, options)` for standalone Node / MCP and future harness adapters.
+
+### 3-Minute High-Frequency Quickstart
+
+| Scenario | Primary calls / entry points | Key rules & boundaries |
+| --- | --- | --- |
+| **Pick workflow / Audit / Schema** (`workflow`) | `comfyui_workflow` · `workflowId` · `audit: true` · `models: true \| 'lora'` · `comfyui_workflow_edit { schema, expectHash }` | Prunes dead unreachable nodes, traces `CFGGuider`/`FluxGuidance`/video graphs and 1:N `bind` arrays, enriches options/ranges from `/object_info`, and supports hash-guarded `.schema.json` persistence |
+| **Single generation** (`run`) | `comfyui_run { workflow: { id }, preset?, vars?, outputPath?, tags?, wait? }` | Prefer template `id` + `vars`; relative `outputPath` resolves against `sessionDir`; abort or sync download timeout detaches cleanly into background collection |
+| **Batch / Grid sweep** (`batch`) | `comfyui_run_batch { workflow: { id }, grid: { cfg: [5, 7], ... } }` or `runs: [...]` | Groups consecutive runs by workflow to avoid reloading base models; up to 20 items with per-item fault isolation |
+| **Rerun / Variants** (`rerun`) | `comfyui_rerun { from: "<image or sidecar>", vars?, seed?, count? }` | Reads `workflowId` / `vars` / `seed` from the adjacent `<file>.json` sidecar; completes sidecars even for custom output nodes |
+| **Search & write materials** (`materials`) | `comfyui_material` · `pack` · `query` · `ref` · `action: 'schema' \| 'create' \| 'update' \| 'upsert_collection' \| 'import_bundle'` | Cross-pack search, Atlas collections, controlled writes & `.zip` imports to Personal Library, plus `customMaterialPackDirs` |
+| **Assets & Multi-Root Governance** (`assets`) | Assets panel · `GET /items` · `excludeRoots` / `autoRoots` | Supports images, videos, audio, trash recovery, A/B compare, mask brush, and optional `?contentDedupe=1` SHA-256 deduplication |
+
+</details>
+
+---
+
+## Architecture & Secondary Development
+
+Building an **MCP Server, CLI, or custom Agent host** on top of the pure-Node core engine? Install the standalone core package:
+
+```sh
+npm install agent-comfyui-workbench-core
+```
+
+See [docs/architecture.md](docs/architecture.md) and [docs/README.md](docs/README.md) for the Monorepo layout, 12-domain DAG, and driver/tool extension guides.
 
 ---
 
@@ -65,9 +124,9 @@ Restart DSH afterwards. `cordis.patch.yml` mounts 13 individually toggleable ent
 - **[docs/README.md](docs/README.md)**: Documentation index & reading paths (Chinese)
 - **[docs/panels-and-materials.md](docs/panels-and-materials.md)**: Five panels, `cwb-material-pack/v1` open contract & write guardrails, Danbooru, terminal & artifacts (Chinese)
 - **[docs/configuration.md](docs/configuration.md)**: Full 38-field configuration reference, env vars, 13 entries, 14 components & migration (Chinese)
-- **[docs/architecture.md](docs/architecture.md)**: `v0.10` lightweight Monorepo topology, 12-domain DAG, `HostContractError`, `WorkbenchDriver` & standalone `@cwb/core` (Chinese)
-- **[docs/execution-and-workflows.md](docs/execution-and-workflows.md)**: IO Inference v2, live progress, `AbortSignal` handoff & `output_timeout` state machine (Chinese)
-- **[docs/development.md](docs/development.md)**: Directory layout, scripts, ESLint/arch/route gate matrix & engineering rules (Chinese)
+- **[docs/architecture.md](docs/architecture.md)**: Lightweight Monorepo topology, 12-domain DAG, anti-corruption boundaries & standalone `@cwb/core` (Chinese)
+- **[docs/execution-and-workflows.md](docs/execution-and-workflows.md)**: Workflow IO inference, live progress, cancellation & timeout state machine (Chinese)
+- **[docs/development.md](docs/development.md)**: Directory layout, scripts, gate matrix & npm publishing workflow (Chinese)
 - **[docs/roadmap-v0.9-v1.x.md](docs/roadmap-v0.9-v1.x.md)** · **[CHANGELOG.md](CHANGELOG.md)** · **[Archive](docs/archive/)**
 
 ---

@@ -57,6 +57,25 @@ export function runNpm(npmArgs, cwd) {
   })
 }
 
+export function cleanStageDir(dir) {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true })
+    return
+  }
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+    fs.mkdirSync(dir, { recursive: true })
+  } catch (err) {
+    if (err && typeof err === 'object' && 'code' in err && (err.code === 'EPERM' || err.code === 'EBUSY')) {
+      for (const entry of fs.readdirSync(dir)) {
+        fs.rmSync(path.join(dir, entry), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+      }
+      return
+    }
+    throw err
+  }
+}
+
 export function walkFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)

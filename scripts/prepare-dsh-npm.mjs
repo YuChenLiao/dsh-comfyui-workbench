@@ -18,6 +18,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   assertPublishExportsAndSpecifiers,
+  cleanStageDir,
   packStagedPackage,
   parseStageArgs,
   resolvePackageVersion,
@@ -79,7 +80,7 @@ const rootPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf
 const dshPkg = JSON.parse(fs.readFileSync(path.join(DSH_ROOT, 'package.json'), 'utf8'))
 const version = resolvePackageVersion(dshPkg.version, args)
 
-fs.rmSync(args.out, { recursive: true, force: true })
+cleanStageDir(args.out)
 fs.mkdirSync(path.join(args.out, 'lib', 'entries'), { recursive: true })
 
 const jobs = [
@@ -157,7 +158,7 @@ for (const entry of ENTRY_NAMES) {
 const publishPkg = {
   name: PKG_NAME,
   version,
-  description: rootPkg.description ?? 'DSH 的 ComfyUI 工作台插件：零外部依赖、单包开箱即用。',
+  description: 'ComfyUI workbench plugin for DSH: drive local ComfyUI workflows from AI chat with live latent previews, asset gallery, and built-in material packs.',
   type: 'module',
   main: 'lib/index.js',
   exports: exportsMap,
@@ -175,7 +176,12 @@ const publishPkg = {
   ...(rootPkg.dsh === undefined ? {} : { dsh: rootPkg.dsh }),
   ...(rootPkg.meta === undefined ? {} : { meta: rootPkg.meta }),
   icon: './icon.svg',
-  keywords: rootPkg.keywords ?? ['dsh', 'dsh-plugin', 'deepseek-harness', 'comfyui', 'workbench'],
+  keywords: [
+    ...(rootPkg.keywords ?? ['dsh', 'dsh-plugin', 'deepseek-harness', 'comfyui', 'workbench']),
+    'comfyui-workbench',
+    'ai-art',
+    'image-generation',
+  ],
   repository: rootPkg.repository ?? { type: 'git', url: 'git+https://github.com/YuChenLiao/dsh-comfyui-workbench.git' },
   homepage: rootPkg.homepage ?? 'https://github.com/YuChenLiao/dsh-comfyui-workbench#readme',
   bugs: rootPkg.bugs ?? { url: 'https://github.com/YuChenLiao/dsh-comfyui-workbench/issues' },
@@ -197,6 +203,13 @@ assertPublishExportsAndSpecifiers(args.out, publishPkg, [
 assert.match(fs.readFileSync(path.join(args.out, 'lib', 'client.js'), 'utf8'), new RegExp(`id:\\s*"${PKG_NAME}"`))
 assert.match(fs.readFileSync(path.join(args.out, 'cordis.patch.yml'), 'utf8'), new RegExp(`^\\s*name:\\s*${PKG_NAME}$`, 'm'))
 assert.ok(fs.existsSync(path.join(args.out, 'data', 'atlas', 'pack.json')), '随包 data/atlas/pack.json 缺失')
+
+// npmjs 页面不含仓库 docs/ 目录，防止 README 里残留相对路径图片导致线上裂图
+const readmeText = fs.readFileSync(path.join(args.out, 'README.md'), 'utf8')
+for (const match of readmeText.matchAll(/!\[[^\]]*\]\(([^)]+)\)|<img\b[^>]*\bsrc=["']([^"']+)["']/gi)) {
+  const imgUrl = (match[1] ?? match[2] ?? '').trim()
+  assert.match(imgUrl, /^https?:\/\//, `packages/dsh/README.md 禁止使用相对路径图片（npm 页面会裂图）: ${imgUrl}`)
+}
 
 console.log(`[prepare-dsh-npm] staged ${publishPkg.name}@${publishPkg.version} -> ${args.out}`)
 

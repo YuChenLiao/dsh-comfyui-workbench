@@ -2,61 +2,120 @@
 
 **中文** · [English](README.en.md)
 
+[![npm version](https://img.shields.io/npm/v/dsh-plugin-comfyui-workbench?color=cb3837&label=npm)](https://www.npmjs.com/package/dsh-plugin-comfyui-workbench)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20%7C%200.2.3--alpha.2-blue)
+![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+让 AI 对话直接驱动你本机的 ComfyUI 工作流：在聊天流里直接看实时采样进度与潜空间预览，成图自动入库、支持对比与一键重跑；需要手动连节点时随时回 ComfyUI，不在插件里套壳复制画布。
+
 ![dsh-comfyui-workbench](docs/screenshots/hero-banner.webp)
 
-给 [DSH](https://github.com/deepseek-ai) 的 ComfyUI 工作台：**把本机的 ComfyUI 工作流交给模型调用**，并在对话流原生呈现进度、潜空间预览与产物交付。面向用户的界面收口为五大顶层面板：**资产库、工作流管理、素材库（统一聚合个人素材 / 外观图鉴 / 衣装 / 姿势 / 角色）、标签库、ComfyUI 终端** —— 不内置平行生图前端，想手动出图直接回 ComfyUI。
-
-自 `v0.10` 起采用**轻量化 Monorepo 架构**：根发布壳保持**零运行时依赖**与 100% 向后兼容；纯 Node 核心包 `@cwb/core`（`packages/core`）与 DSH 适配壳 `@cwb/dsh`（`packages/dsh`）解耦，并抽离 `WorkbenchDriver` 双模式驱动边界与 `HostContractError` 显式契约防护。
-
-> 本插件是 [`dsh-comfyui-album`](https://github.com/YuChenLiao/dsh-comfyui-album) 的继任者，建议卸载旧相册以避免重复入口；迁移指南见 [配置参考](docs/configuration.md#五配套插件与迁移指南)。
-
----
-
-## 3 分钟高频速查（`run / batch / rerun / workflow / materials / assets`）
-
-| 场景 | 高频调用 / 入口 | 关键规则与边界 |
-| --- | --- | --- |
-| **挑模板 / 体检 / 固化 Schema** (`workflow`) | `comfyui_workflow` · `workflowId` · `audit: true` · `models: true \| 'lora'` · `comfyui_workflow_edit { schema, expectHash }` | IO 反推 v2 自动裁剪孤立僵尸节点、支持 `CFGGuider`/`FluxGuidance`/视频图与 1:N `bind` 联动，联机时用 `/object_info`（30s 短 TTL + 报错热刷新）补全 `enum`/`min`/`max`/`step`/`hint`；`audit` 与 `Doctor` 覆盖 `CheckpointLoaderSimple` 与 `UNETLoader`/`DiffusionModelLoader` 并跳过 `{{...}}` 占位符；支持受控写入 `<id>.schema.json` |
-| **执行单次出图** (`run`) | `comfyui_run { workflow: { id }, preset?, vars?, outputPath?, tags?, wait? }` | 优先用模板 `id` + `vars`；服务未起时懒拉起（撞非 ComfyUI 端口自动顺延换端口并全链路跟随）；相对 `outputPath` 强制按 `sessionDir` 解析，无会话根直接拒绝；统一输出 JSON 驱动对话卡片 `/ws` 实时进度与潜空间预览；宿主取消（`AbortSignal`）或同步期 `output_timeout` 自动保留活跃态转后台收图并通知 |
-| **批量 / 网格扫参** (`batch`) | `comfyui_run_batch { workflow: { id }, grid: { cfg: [5, 7], ... } }` 或 `runs: [...]` | 同工作流分组连跑避免反复重载底模；最多 20 条，单条失败不连累整批；取消时立即停止后续提交并缩减汇总预期，已提交条目仍转后台并汇总通知一次 |
-| **基于产物重跑 / 变体** (`rerun`) | `comfyui_rerun { from: "<图片或sidecar>", vars?, seed?, count? }` | 从产物旁 `<文件>.json` sidecar 读 `workflowId` / `vars` / `seed`，自动匹配 `seed` / `noise_seed` 槽位；自定义输出节点/路径工作流只要 `/history` 有输出一律经 `/view` 拉回并补齐 sidecar，取消时停止后续提交 |
-| **检索与写入素材库** (`materials`) | `comfyui_material` · `pack` · `query` · `ref` · `action: 'schema' \| 'create' \| 'update' \| 'upsert_collection' \| 'import_bundle'` | 支持跨库检索、图鉴 246 套搭配与个人库受控写入/ZIP 导入（校验白名单、16 MB、magic bytes 与授权根，外部文本附带安全提示）；支持 `customMaterialPackDirs` 外挂本地包 |
-| **资产浏览与多根治理** (`assets`) | 资产库面板 · `GET /items` · `excludeRoots` / `autoRoots` | 支持图片/视频/音频、回收站（缩略图 + 恢复/清空）、双图对比与涂蒙版；支持 `excludeRoots`（排除 profile `cwd`、`QQ` 等）、`autoRoots` 开关、规范路径折叠及 `?contentDedupe=1` SHA-256 去重 |
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/02-gallery-panel.webp" alt="资产库面板" width="460" /><br /><sub><b>资产库与多根治理</b>：按生成参数浏览、筛选、批量导出与去重</sub></td>
+    <td align="center"><img src="docs/screenshots/04-image-detail.webp" alt="成图详情与蒙版" width="460" /><br /><sub><b>详情灯箱与重跑</b>：查看完整提示词、双图对比、涂蒙版或一键变体</sub></td>
+  </tr>
+</table>
 
 ---
 
-## 安装与基础配置
+## 30 秒安装
+
+### 推荐：通过 npm 一键安装（单包零依赖、开箱即用）
 
 ```sh
-# 发布态
-dsh plugin --profile desktop add github:YuChenLiao/dsh-comfyui-workbench
-
-# 本地开发
-dsh plugin --profile desktop add link:D:/dsh/dsh-comfyui-workbench
+dsh plugin --profile desktop add dsh-plugin-comfyui-workbench
 ```
 
-装完重启 DSH。`cordis.patch.yml` 挂载 13 条可独立开关的 entry（`core` + 12 个组件），并在宿主接口破坏时通过 `HostContractError` 主动暴露告警（`GET /doctor` 与工作台顶部告警条）。常用配置如下（全部 38 项字段见 [配置参考](docs/configuration.md)）：
+<details>
+<summary>备用安装方式（GitHub 源码安装 / 本地开发 / 老用户无损迁移）</summary>
+
+- **GitHub 源码安装**：
+  ```sh
+  dsh plugin --profile desktop add github:YuChenLiao/dsh-comfyui-workbench
+  ```
+- **本地源码开发挂载**：
+  ```sh
+  dsh plugin --profile desktop add link:D:/dsh/dsh-comfyui-workbench
+  ```
+- **从旧 GitHub 版切换为 npm 版（无损保留数据）**：
+  两个包共用 `~/.dsh-comfyui-workbench` 数据目录，但**不能在同一个 profile 同时启用**。先移除旧插件再装 npm 版，既有配置、工作流与个人素材库会自动继承：
+  ```sh
+  dsh plugin --profile desktop remove dsh-comfyui-workbench
+  dsh plugin --profile desktop add dsh-plugin-comfyui-workbench
+  ```
+- **从旧版 `dsh-comfyui-album` 迁移**：本插件已全量吸收其能力，建议卸载旧相册以避免重复入口；迁移步骤见 [配置参考](docs/configuration.md#五配套插件与迁移指南)。
+
+</details>
+
+安装后重启 DSH 即可使用。
+
+### 宿主版本兼容矩阵
+
+| 插件版本 | 已验证 DSH / Cordis 版本 | 支持的 ComfyUI 生态 | Node | 说明 |
+| --- | --- | --- | --- | --- |
+| `0.10.x` | DSH `0.2.2-rc.5`（Cordis `4.0.2`） / `0.2.3-alpha.2`（Cordis `4.2.0-alpha.1`） | Checkpoint / UNET / Flux / 视频图 | `>= 20` | 当前主线；提供 npm 单包开箱安装；需宿主 `slots`，`dsh-better-sidebar` 可选 |
+| `0.9.x` | DSH `0.2.2-rc.5` / `0.2.3-alpha.2` | Checkpoint | `>= 20` | 上一版兼容线（已适配新版 `Symbol.for('cordis.root')` 与旧版 `ctx.root`） |
+
+---
+
+## 你能得到什么
+
+- **对话里直接出图与实时预览**：在聊天流里查看排队位次、采样百分比与内存潜空间预览帧，支持批量网格扫参，以及基于任意成图一键重跑变体。
+- **自动读懂工作流输入输出**：支持导入 API / UI 格式 JSON 或 ComfyUI 原图 PNG，自动识别提示词、模型、尺寸与图像/蒙版槽位（含 Checkpoint / Flux / UNET / 视频图），无需手写复杂配置。
+- **开箱自带中文创意素材库**：随包提供 99,372 条 Danbooru 中文标签、7,539 条外观图鉴（含 246 套角色搭配）、写实/二次元衣装、姿势线稿与角色设定板，并支持在本地可写个人库收藏、建卡与导入导出 ZIP。
+- **多根资产治理与图片工具**：统一浏览图片、视频与音频产物，支持回收站恢复、双图对比、涂抹局部重绘蒙版、按路径或 SHA-256 去重，并可排除无关自动目录。
+- **轻量安全、零外部运行时依赖**：按需懒拉起本机 ComfyUI 且永不关闭你手动启动的外部实例；不篡改宿主全局布局，可按组件 ID 单独开关 14 个面板与工具。
+
+---
+
+## 常用配置与高阶速查
+
+默认开箱可用；如需自定义地址、目录或开关，可修改插件配置（全部 38 项字段见 [docs/configuration.md](docs/configuration.md)）：
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `baseUrl` | `http://127.0.0.1:8188` | ComfyUI 地址；本机回环撞非 ComfyUI 端口时启动自动换端口并动态跟随 |
-| `outputDir` | `null` | 留空落到 `<会话工作区>/comfyui-output`；相对 `outputPath` 强制按会话项目根解析 |
-| `excludeRoots` / `autoRoots` | `[]` / 全开 | 排除 `cwd` / `QQ` 等自动根；可按需关闭 `cwd` / `workspaces` / `comfyOutput` |
-| `autoStart` / `idleShutdownMs` | `true` / `0` | 按需懒拉起；默认 `0` 不空闲回收；只管理自己拉起的进程，外部实例永不动 |
-| `viewTimeoutMs` | `120000` | 单次 `/view` 取产物下载上限（`10s~600s`；超时独立归为 `output_timeout`） |
-| `progressStream` / `runWait` | `true` / `'async'` | `/ws` 实时进度与潜空间预览、默认异步等待（可在工作流管理面板实时切换） |
-| `mode` | `'local'` | 驱动模式（`local` 默认本机；`remote` 预留对接独立后端 `comfyui-workbench-server`） |
-| `disabledComponents` | `[]` | 单独停用指定面板或工具（14 个组件 ID；`tool.sync-wait` 仅能通过此项关闭） |
+| `baseUrl` | `http://127.0.0.1:8188` | ComfyUI 服务地址；本机回环撞非 ComfyUI 端口时自动顺延换端口 |
+| `outputDir` | `null` | 留空默认落到当前会话工作区下的 `comfyui-output` |
+| `autoStart` / `idleShutdownMs` | `true` / `0` | 按需拉起本机 ComfyUI；默认 `0` 不空闲回收，外部实例永不干涉 |
+| `progressStream` / `runWait` | `true` / `'async'` | 实时进度与潜空间预览开关、默认异步等待（均可在工作流面板免重启切换） |
+| `excludeRoots` | `[]` | 排除不想扫描进资产库的目录（如 `**/QQ/**` 或 profile 目录） |
 
----
+<details>
+<summary>展开查看：五大面板 · 十四项模型工具 · 3 分钟高频速查</summary>
 
-## 五大面板与十四个工具导航
+### 五大顶层面板与十四个工具
 
-- **五大顶层面板**：`资产库` · `工作流管理`（含 `Doctor` 自检、契约告警与一键基础模板）· `素材库`（个人素材库 + 外观图鉴 7,539 词条/246 组合卡 + 衣装 1,407+1,320 + 姿势 288 组 + 角色 20 设定板）· `标签库`（Danbooru 99,372 条）· `ComfyUI 终端`
+- **五大面板**：`资产库` · `工作流管理`（含环境自检与一键基础模板）· `素材库`（个人素材库 + 外观图鉴 7,539 词条/246 组合卡 + 衣装 1,407+1,320 + 姿势 288 组 + 角色 20 设定板）· `标签库`（Danbooru 99,372 条）· `ComfyUI 终端`
 - **十四个模型工具**：
   - 生图与执行：`comfyui_workflow`、`comfyui_run`、`comfyui_run_batch`、`comfyui_rerun`、`comfyui_runs`、`comfyui_node_search`、`comfyui_compose`、`comfyui_workflow_edit`
   - 素材与标签：`comfyui_material`、`comfyui_character`、`comfyui_costume`、`comfyui_pose`、`danbooru_lookup`、`danbooru_sync`
-  - `@cwb/core` 另提供裸 Node 无关宿主工具工厂 `createCoreTools(driver, options)`，供未来 MCP 等多 Harness 薄壳直接复用。
+
+### 3 分钟高频速查
+
+| 场景 | 高频调用 / 入口 | 关键规则与边界 |
+| --- | --- | --- |
+| **挑模板 / 体检 / 固化 Schema** (`workflow`) | `comfyui_workflow` · `workflowId` · `audit: true` · `models: true \| 'lora'` · `comfyui_workflow_edit { schema, expectHash }` | 自动裁剪孤立僵尸节点、支持 `CFGGuider`/`FluxGuidance`/视频图与一对多 `bind` 联动；联机时自动补全枚举与参数范围，支持受控写入 `<id>.schema.json` |
+| **执行单次出图** (`run`) | `comfyui_run { workflow: { id }, preset?, vars?, outputPath?, tags?, wait? }` | 优先用模板 `id` + `vars`；相对 `outputPath` 按会话项目根解析；取消或下载超时时自动保留活跃态转后台收图并通知 |
+| **批量 / 网格扫参** (`batch`) | `comfyui_run_batch { workflow: { id }, grid: { cfg: [5, 7], ... } }` 或 `runs: [...]` | 同工作流分组连跑避免反复重载底模；单批上限 20 条，单条失败不连累整批 |
+| **基于产物重跑 / 变体** (`rerun`) | `comfyui_rerun { from: "<图片或sidecar>", vars?, seed?, count? }` | 自动读取产物旁 sidecar 里的 `workflowId` / `vars` / `seed`，并支持自定义输出节点回拉补全 sidecar |
+| **检索与写入素材库** (`materials`) | `comfyui_material` · `pack` · `query` · `ref` · `action: 'schema' \| 'create' \| 'update' \| 'upsert_collection' \| 'import_bundle'` | 支持跨库检索、图鉴组合卡、个人库创建编辑、授权目录 `.zip` 导入与 `customMaterialPackDirs` 外挂本地包 |
+| **资产浏览与多根治理** (`assets`) | 资产库面板 · `GET /items` · `excludeRoots` / `autoRoots` | 支持图片/视频/音频、回收站、双图对比、涂蒙版，以及按路径或内容 SHA-256（`?contentDedupe=1`）去重 |
+
+</details>
+
+---
+
+## 架构与二次开发
+
+如果你想脱离 DSH，将工作流反推、执行状态机、ComfyUI 客户端与素材检索接入自己的 **MCP Server / CLI / Agent 宿主**，请直接安装核心引擎 npm 包：
+
+```sh
+npm install agent-comfyui-workbench-core
+```
+
+更多工程架构、12 域依赖规范与门禁清单见 [docs/architecture.md](docs/architecture.md) 与 [docs/README.md](docs/README.md)。
 
 ---
 
@@ -65,9 +124,9 @@ dsh plugin --profile desktop add link:D:/dsh/dsh-comfyui-workbench
 - **[docs/README.md](docs/README.md)**：文档中心与按角色阅读路线
 - **[docs/panels-and-materials.md](docs/panels-and-materials.md)**：五大面板、统一素材中心开放契约（`cwb-material-pack/v1`）与产物机制
 - **[docs/configuration.md](docs/configuration.md)**：全部 38 项配置参考、环境变量、13 条 entry、14 组件与迁移指南
-- **[docs/architecture.md](docs/architecture.md)**：`v0.10` 轻量化 Monorepo 拓扑、12 域 DAG、`HostContractError`、`WorkbenchDriver` 与 `@cwb/core` 独立复用
-- **[docs/execution-and-workflows.md](docs/execution-and-workflows.md)**：工作流 IO 反推引擎 v2、取消信号、实时进度与下载超时状态机
-- **[docs/development.md](docs/development.md)**：目录速查、开发命令、ESLint/架构/写路由门禁矩阵与踩坑红线
+- **[docs/architecture.md](docs/architecture.md)**：轻量化 Monorepo 拓扑、12 域 DAG、防腐层契约与 `@cwb/core` 独立复用
+- **[docs/execution-and-workflows.md](docs/execution-and-workflows.md)**：工作流 IO 反推、取消信号、实时进度与下载超时状态机
+- **[docs/development.md](docs/development.md)**：目录速查、开发命令、门禁矩阵与双包发布流程
 - **[docs/roadmap-v0.9-v1.x.md](docs/roadmap-v0.9-v1.x.md)** · **[CHANGELOG.md](CHANGELOG.md)** · **[历史归档](docs/archive/)**
 
 ---
