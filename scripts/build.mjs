@@ -11,6 +11,7 @@
  * 使老用户 `dsh plugin add` 与测试脚本按稳定路径加载零破坏。
  */
 import { build, context } from 'esbuild'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -245,6 +246,24 @@ function verifyBuiltBundles() {
   }
 }
 
+/** 生成 @cwb/core 的 `.d.ts` 类型声明到 `packages/core/dist/`，供外部 TS 二开消费。 */
+function emitCoreDeclarations() {
+  const tscBin = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc')
+  execFileSync(
+    process.execPath,
+    [
+      tscBin,
+      '-p', path.join(CORE_ROOT, 'tsconfig.json'),
+      '--noEmit', 'false',
+      '--declaration',
+      '--emitDeclarationOnly',
+      '--outDir', path.join(CORE_ROOT, 'dist'),
+      '--rootDir', CORE_SRC,
+    ],
+    { cwd: ROOT, stdio: 'inherit' },
+  )
+}
+
 fs.mkdirSync(path.join(ROOT, 'lib'), { recursive: true })
 fs.mkdirSync(path.join(CORE_ROOT, 'dist'), { recursive: true })
 
@@ -257,6 +276,7 @@ if (watch) {
   }
 } else {
   for (const job of jobs) await build(job)
+  emitCoreDeclarations()
   ensureCoreWorkspaceLink()
   verifyBuiltBundles()
 }

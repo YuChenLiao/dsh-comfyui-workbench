@@ -60,7 +60,9 @@
 | --- | --- |
 | `npm install` | 安装开发依赖（运行时零依赖） |
 | `npm run hooks:install` | 可选：安装 `.githooks/`（纯 Node 跨平台脚本，无 `.git` 时安全退出 `0`） |
-| `npm run build` | 运行 [scripts/build.mjs](../scripts/build.mjs)：生成 `packages/core/dist/**` 与 `lib/**`，重建 `node_modules/@cwb/core` 链接并校验零依赖 |
+| `npm run build` | 运行 [scripts/build.mjs](../scripts/build.mjs)：生成 `packages/core/dist/**`（含 `.js` 与 `.d.ts`）与 `lib/**`，重建 `node_modules/@cwb/core` 链接并校验零依赖 |
+| `npm run core:pack` | 构建并组装可独立发布到 npm 的 `agent-comfyui-workbench-core` 包（含 `dist/`、`data/`、`README.md`、`LICENSE`），打包 `.tgz` 并执行洁净安装冒烟验证 |
+| `npm run dsh:pack` | 构建并组装可独立发布到 npm 的开箱即用插件包 `dsh-plugin-comfyui-workbench`（完全内联 `@cwb/core` + `data/` + `samples/` + `cordis.patch.yml`，零外部依赖），打包 `.tgz` 并执行洁净安装与 `applyAll` 冒烟验证 |
 | `npm run watch` | 监听源码变化增量构建 |
 | `npm run lint` | 运行 ESLint（校验 `@cwb/core` 12 域 DAG、前后端/外壳隔离与宿主 AST 边界） |
 | `npm run typecheck` | 运行 `tsc -p packages/core/tsconfig.json --noEmit && tsc -p packages/dsh/tsconfig.json --noEmit` |
@@ -79,6 +81,18 @@
 | `npm run costumes:import` / `costumes-anime:import` | 同步写实/二次元衣装库目录（均配 `:check`） |
 | `npm run characters:import` / `characters:verify` | 同步并逐条校验角色库 20 套设定板 |
 | `npm run atlas:import` / `atlas:check` | 同步并校验外观图鉴元数据 |
+
+### 2.3 发布核心包与 DSH 插件包到 npm
+
+两个包相互独立、按定位区分受众，仓内 `@cwb/core` 与 `@cwb/dsh` 工作区边界保持不变：
+
+- `agent-comfyui-workbench-core`（面向二次开发）：[.github/workflows/publish-core.yml](../.github/workflows/publish-core.yml) + [scripts/prepare-core-npm.mjs](../scripts/prepare-core-npm.mjs)（`core-v<version>` 标签或手动触发，含 `.d.ts` 与 `data/`）
+- `dsh-plugin-comfyui-workbench`（面向终端用户开箱即用）：[.github/workflows/publish-dsh.yml](../.github/workflows/publish-dsh.yml) + [scripts/prepare-dsh-npm.mjs](../scripts/prepare-dsh-npm.mjs)（`dsh-v<version>` 标签或手动触发，完全内联 `core` 且 `dependencies: {}`）
+
+触发步骤：
+1. 在仓库 Settings 配置 `NPM_TOKEN` secret（或在 npmjs.com 分别为两个包配置 GitHub OIDC Trusted Publishing）。
+2. 更新对应 `packages/{core,dsh}/package.json` 的 `version` 并提交。
+3. 推送标签 `core-v<version>` / `dsh-v<version>`，或在 Actions 页面手动触发（均支持 `dry_run` / `dist_tag`）。
 
 ---
 

@@ -4,22 +4,68 @@
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./dist/index.js",
-    "./foundation": "./dist/foundation/index.js",
-    "./foundation/prefs": "./dist/foundation/prefs.js",
-    "./foundation/contract-error": "./dist/foundation/contract-error.js",
-    "./workflow": "./dist/workflow/index.js",
-    "./comfy": "./dist/comfy/index.js",
-    "./run": "./dist/run/index.js",
-    "./materials": "./dist/materials/index.js",
-    "./assets": "./dist/assets/index.js",
-    "./authz": "./dist/authz/index.js",
-    "./driver": "./dist/driver/index.js",
-    "./tools": "./dist/tools/index.js",
-    "./media": "./dist/media/index.js",
-    "./search": "./dist/search/index.js",
-    "./gallery": "./dist/gallery/index.js"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./foundation": {
+      "types": "./dist/foundation/index.d.ts",
+      "import": "./dist/foundation/index.js"
+    },
+    "./foundation/prefs": {
+      "types": "./dist/foundation/prefs.d.ts",
+      "import": "./dist/foundation/prefs.js"
+    },
+    "./foundation/contract-error": {
+      "types": "./dist/foundation/contract-error.d.ts",
+      "import": "./dist/foundation/contract-error.js"
+    },
+    "./workflow": {
+      "types": "./dist/workflow/index.d.ts",
+      "import": "./dist/workflow/index.js"
+    },
+    "./comfy": {
+      "types": "./dist/comfy/index.d.ts",
+      "import": "./dist/comfy/index.js"
+    },
+    "./run": {
+      "types": "./dist/run/index.d.ts",
+      "import": "./dist/run/index.js"
+    },
+    "./materials": {
+      "types": "./dist/materials/index.d.ts",
+      "import": "./dist/materials/index.js"
+    },
+    "./assets": {
+      "types": "./dist/assets/index.d.ts",
+      "import": "./dist/assets/index.js"
+    },
+    "./authz": {
+      "types": "./dist/authz/index.d.ts",
+      "import": "./dist/authz/index.js"
+    },
+    "./driver": {
+      "types": "./dist/driver/index.d.ts",
+      "import": "./dist/driver/index.js"
+    },
+    "./tools": {
+      "types": "./dist/tools/index.d.ts",
+      "import": "./dist/tools/index.js"
+    },
+    "./media": {
+      "types": "./dist/media/index.d.ts",
+      "import": "./dist/media/index.js"
+    },
+    "./search": {
+      "types": "./dist/search/index.d.ts",
+      "import": "./dist/search/index.js"
+    },
+    "./gallery": {
+      "types": "./dist/gallery/index.d.ts",
+      "import": "./dist/gallery/index.js"
+    }
   },
   "dependencies": {}
 }

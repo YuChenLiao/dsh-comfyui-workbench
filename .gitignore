@@ -7,3 +7,4 @@ Thumbs.db
 .vscode/
 *.tgz
 packages/*/dist/
+dist-npm/

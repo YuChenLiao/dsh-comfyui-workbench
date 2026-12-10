@@ -1,0 +1,111 @@
+name: Publish DSH Plugin Package to npm
+
+on:
+  push:
+    tags:
+      - 'dsh-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '覆盖发布版本号（留空则使用 packages/dsh/package.json 中的 version）'
+        required: false
+        default: ''
+      dist_tag:
+        description: 'npm dist-tag'
+        required: true
+        type: choice
+        default: 'latest'
+        options:
+          - latest
+          - next
+          - beta
+      dry_run:
+        description: '仅执行校验与 npm publish --dry-run，不实际推送到 npm'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-dsh-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-dsh:
+    name: Build, Verify & Publish dsh-plugin-comfyui-workbench
+    runs-on: ubuntu-latest
+    env:
+      STAGE_DIR: dist-npm/dsh-plugin-comfyui-workbench
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run full lint, typecheck, build & test gates
+        run: npm run check
+
+      - name: Prepare, pack & verify standalone npm tarball
+        shell: bash
+        run: |
+          ARGS=(--out "$STAGE_DIR" --pack --verify-install)
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG_VERSION="${GITHUB_REF_NAME#dsh-v}"
+            ARGS+=(--expect-version "$TAG_VERSION")
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            ARGS+=(--version "${{ inputs.version }}")
+          fi
+          node scripts/prepare-dsh-npm.mjs "${ARGS[@]}"
+
+      - name: Upload packed tarball artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-plugin-comfyui-workbench-tgz
+          path: ${{ env.STAGE_DIR }}/*.tgz
+          retention-days: 14
+
+      - name: Ensure npm CLI supports OIDC when NPM_TOKEN is unset
+        if: ${{ secrets.NPM_TOKEN == '' && inputs.dry_run != true }}
+        run: npm install -g npm@latest
+
+      - name: Publish to npm
+        working-directory: ${{ env.STAGE_DIR }}
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            # 未配置 NPM_TOKEN 时清理空 _authToken 占位，让 npm OIDC Trusted Publishing 正常接管
+            npm config delete //registry.npmjs.org/:_authToken || true
+            unset NODE_AUTH_TOKEN
+          fi
+
+          DIST_TAG="${{ inputs.dist_tag || 'latest' }}"
+          if [[ "${{ github.ref_type }}" == "tag" && "$GITHUB_REF_NAME" == *-* ]]; then
+            if [[ "$GITHUB_REF_NAME" =~ ^dsh-v[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc) ]]; then
+              DIST_TAG="${BASH_REMATCH[1]}"
+            fi
+          fi
+
+          PUBLISH_ARGS=(--access public --tag "$DIST_TAG")
+          if [[ "${{ github.event.repository.private }}" == "false" ]]; then
+            PUBLISH_ARGS+=(--provenance)
+          fi
+
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+            npm publish --dry-run "${PUBLISH_ARGS[@]}"
+          else
+            npm publish "${PUBLISH_ARGS[@]}"
+          fi
