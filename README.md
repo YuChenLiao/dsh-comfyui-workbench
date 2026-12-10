@@ -11,12 +11,29 @@
 
 ![dsh-comfyui-workbench](docs/screenshots/hero-banner.webp)
 
+### 对话流实时出图演示（5× 加速）
+
+![对话流实时出图与潜空间预览演示](docs/screenshots/demo-chat-gen.webp)
+
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/02-gallery-panel.webp" alt="资产库面板" width="460" /><br /><sub><b>资产库与多根治理</b>：按生成参数浏览、筛选、批量导出与去重</sub></td>
-    <td align="center"><img src="docs/screenshots/04-image-detail.webp" alt="成图详情与蒙版" width="460" /><br /><sub><b>详情灯箱与重跑</b>：查看完整提示词、双图对比、涂蒙版或一键变体</sub></td>
+    <td align="center"><img src="docs/screenshots/01-gallery-panel.webp" alt="资产库面板" width="300" /><br /><sub><b>资产库与多根去重</b>：按生成参数筛选、合并同图副本</sub></td>
+    <td align="center"><img src="docs/screenshots/03-workflow-admin.webp" alt="工作流管理面板" width="300" /><br /><sub><b>工作流管理与自检</b>：按底模分组、<code>Doctor</code> 体检与一键启停</sub></td>
+    <td align="center"><img src="docs/screenshots/04-materials-hub.webp" alt="统一素材库面板" width="300" /><br /><sub><b>统一素材库</b>：个人库、图鉴、衣装、姿势与角色设定</sub></td>
   </tr>
 </table>
+
+<details>
+<summary>查看更多界面截图：详情灯箱 · 99,372 条 Danbooru 中文标签库</summary>
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/02-lightbox-detail.webp" alt="资产详情灯箱" width="450" /><br /><sub><b>详情灯箱与重跑</b>：完整正负向提示词、同图副本、涂蒙版与一键变体</sub></td>
+    <td align="center"><img src="docs/screenshots/05-tags-library.webp" alt="Danbooru 中文标签库" width="450" /><br /><sub><b>Danbooru 中文标签库</b>：99,372 条中英标签、语义大类筛选与一键发进对话</sub></td>
+  </tr>
+</table>
+
+</details>
 
 ---
 

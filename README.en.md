@@ -11,12 +11,29 @@ Let AI chat drive your local ComfyUI workflows: watch live sampling progress and
 
 ![dsh-comfyui-workbench](docs/screenshots/hero-banner.webp)
 
+### In-Chat Generation Demo (5× Speed)
+
+![In-chat live progress and latent preview demo](docs/screenshots/demo-chat-gen.webp)
+
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/02-gallery-panel.webp" alt="Assets Gallery Panel" width="460" /><br /><sub><b>Assets & Multi-Root Gallery</b>: browse, filter, bulk-export, and deduplicate outputs</sub></td>
-    <td align="center"><img src="docs/screenshots/04-image-detail.webp" alt="Image Lightbox & Rerun" width="460" /><br /><sub><b>Detail Lightbox & Variants</b>: inspect full prompts, A/B compare, paint masks, or rerun</sub></td>
+    <td align="center"><img src="docs/screenshots/01-gallery-panel.webp" alt="Assets Gallery Panel" width="300" /><br /><sub><b>Assets & Deduplication</b>: filter by parameters and collapse duplicates</sub></td>
+    <td align="center"><img src="docs/screenshots/03-workflow-admin.webp" alt="Workflow Admin Panel" width="300" /><br /><sub><b>Workflows & Doctor</b>: grouped by base model with health checks</sub></td>
+    <td align="center"><img src="docs/screenshots/04-materials-hub.webp" alt="Unified Materials Hub" width="300" /><br /><sub><b>Unified Materials Hub</b>: personal library, atlas, costumes, poses & characters</sub></td>
   </tr>
 </table>
+
+<details>
+<summary>More screenshots: Detail Lightbox · 99,372 Chinese Danbooru Tags</summary>
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/02-lightbox-detail.webp" alt="Asset Detail Lightbox" width="450" /><br /><sub><b>Detail Lightbox & Variants</b>: full prompts, duplicate paths, mask brush & rerun</sub></td>
+    <td align="center"><img src="docs/screenshots/05-tags-library.webp" alt="Danbooru Tag Library" width="450" /><br /><sub><b>Danbooru Tag Library</b>: 99,372 bilingual tags with semantic categories</sub></td>
+  </tr>
+</table>
+
+</details>
 
 ---
 
