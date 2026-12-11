@@ -1,3 +1,4 @@
+import { discoverComfyInstances } from '@cwb/core/comfy'
 import type { ComfySupervisor } from '@cwb/core/comfy'
 import { sendJson } from '../../../http/respond.js'
 
@@ -53,4 +54,14 @@ export function handleServiceStop(
     service: supervisor.status(),
     ...(stopped ? {} : { message: '没有本插件拉起的进程，未停止任何东西。' }),
   })
+}
+
+/** `POST /comfyui-workbench/api/service/discover`：只读探测本机 ComfyUI 端口与安装位置。 */
+export async function handleServiceDiscover(
+  supervisor: ComfySupervisor,
+  _url: URL,
+  res: import('node:http').ServerResponse,
+): Promise<void> {
+  const found = await discoverComfyInstances({ currentBaseUrl: supervisor.status().baseUrl })
+  sendJson(res, 200, { ok: true, ...found })
 }

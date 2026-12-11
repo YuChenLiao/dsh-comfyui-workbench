@@ -10,7 +10,8 @@ import { rootsOf } from '../authz/roots.js'
 import type { HostRootDirs } from '../authz/roots.js'
 import { auditWorkflows } from '../comfy/audit.js'
 import type { ComfyClient } from '../comfy/client.js'
-import { bootstrapWorkflows, enumOf, runDoctor } from '../comfy/doctor.js'
+import { bootstrapWorkflows, diffusionModelsOf, enumOf, runDoctor } from '../comfy/doctor.js'
+import { discoverComfyInstances } from '../comfy/discover.js'
 import { availableModels, missingModels, suggestModels } from '../comfy/models.js'
 import type { TerminalBuffer } from '../comfy/output-buffer.js'
 import type { ComfySupervisor } from '../comfy/supervisor.js'
@@ -342,6 +343,9 @@ export function createLocalDriver(deps: LocalDriverDeps): WorkbenchDriver {
         return bootstrapWorkflows({
           dir: workflowsDir,
           checkpoints: enumOf(info, 'CheckpointLoaderSimple', 'ckpt_name'),
+          diffusionModels: diffusionModelsOf(info),
+          clips: enumOf(info, 'CLIPLoader', 'clip_name'),
+          vaes: enumOf(info, 'VAELoader', 'vae_name'),
           ...(options?.kinds === undefined ? {} : { kinds: options.kinds }),
         })
       },
@@ -496,6 +500,7 @@ export function createLocalDriver(deps: LocalDriverDeps): WorkbenchDriver {
       },
       terminalSince: since => terminal.since(since),
       clearTerminal: () => terminal.clear(),
+      discover: () => discoverComfyInstances({ currentBaseUrl: supervisor.status().baseUrl }),
     },
   }
 }

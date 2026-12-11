@@ -255,3 +255,14 @@
 .cwa-bundle-models{display:flex;flex-direction:column;gap:6px}
 .cwa-bundle-model-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .cwa-bundle-model-row>.cwa-mono{flex:1;min-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 新手引导与动作化 Doctor */
+.cwa-onboard{display:flex;flex-direction:column;gap:8px;padding:10px 12px}
+.cwa-onboard-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.cwa-onboard-tabs{display:flex;align-items:center;gap:5px}
+.cwa-onboard-steps{display:flex;flex-direction:column;gap:7px}
+.cwa-onboard-step{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.86em}
+.cwa-onboard-step.ok .cwa-onboard-label{color:var(--w-muted)}
+.cwa-onboard-label{font-weight:500}
+.cwa-onboard-btns{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.cwa-onboard-probe{padding-left:22px}
+.cwa-doctor-action{margin-left:auto;font-size:11px;padding:2px 8px}

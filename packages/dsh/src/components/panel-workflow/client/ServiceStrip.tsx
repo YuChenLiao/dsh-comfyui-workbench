@@ -23,6 +23,7 @@ export interface ServiceStripProps {
   onRunDoctor: () => Promise<void>
   onNotice: (message: string) => void
   onError: (message: string) => void
+  onServiceState?: (online: boolean) => void
 }
 
 /**
@@ -39,6 +40,7 @@ export function ServiceStrip({
   onRunDoctor,
   onNotice,
   onError,
+  onServiceState,
 }: ServiceStripProps): React.ReactElement {
   /** 控制条：显存与活跃任务。`null` = 首帧还没取到。 */
   const [strip, setStrip] = useState<ServiceStats | null>(null)
@@ -67,7 +69,12 @@ export function ServiceStrip({
       }
       inflight = true
       void fetchServiceStats()
-        .then(value => { if (alive) setStrip(value) })
+        .then(value => {
+          if (!alive) return
+          setStrip(value)
+          const st = (value.service as { state?: string } | undefined)?.state
+          onServiceState?.(st === 'ready' || st === 'external')
+        })
         .catch(() => { if (alive) setStrip(previous => previous) })
         .finally(() => {
           inflight = false

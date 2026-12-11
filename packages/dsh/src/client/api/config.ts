@@ -52,6 +52,9 @@ export interface ServiceStats {
   }>
 }
 
+/** 诊断项可执行的一步动作。 */
+export type DoctorActionKind = 'discover' | 'start-service' | 'open-settings' | 'bootstrap' | 'copy-report'
+
 /** 一条环境自检结论（与服务端 `DoctorItem` 同形）。 */
 export interface DoctorItem {
   id: string
@@ -59,6 +62,15 @@ export interface DoctorItem {
   level: 'ok' | 'warn' | 'fail'
   detail: string
   fix?: string
+  action?: { kind: DoctorActionKind; label: string }
+}
+
+/** 本机端口与安装目录自动探测结果。 */
+export interface DiscoverResult {
+  probedEndpoints: Array<{ baseUrl: string; label: string; reachable: boolean; gpuSummary?: string }>
+  recommendedBaseUrl?: string
+  installDir?: string
+  installCandidates: string[]
 }
 
 /** 一次自检的结论。 */
@@ -91,6 +103,12 @@ export async function fetchConfig(): Promise<HostConfig> {
   const bag = data.config !== null && typeof data.config === 'object' ? (data.config as HostConfig) : null
   if (bag === null) throw new Error('宿主没有返回配置。')
   return bag
+}
+
+/** 只读探测本机 ComfyUI 端口与安装目录。 */
+export async function discoverService(): Promise<DiscoverResult> {
+  const bag = await apiPost('/service/discover', undefined, { errorLabel: '探测失败', requireHttpOk: false })
+  return bag as unknown as DiscoverResult
 }
 
 /** 让 ComfyUI 释放显存。 */

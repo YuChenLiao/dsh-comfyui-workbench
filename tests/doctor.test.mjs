@@ -13,10 +13,12 @@ import { after, test } from 'node:test'
 const {
   runDoctor,
   bootstrapWorkflows,
+  discoverComfyInstances,
   diffusionModelsOf,
   txt2imgWorkflow,
   img2imgWorkflow,
   inpaintWorkflow,
+  unetTxt2imgWorkflow,
   enumOf,
   gpuSummary,
 } = await import('../lib/index.js')
@@ -231,4 +233,69 @@ test('runDoctor：存在 hostContractErrors 时追加 host 诊断项并按致命
   }))
   assert.equal(fatalReport.ok, false, 'fatal 级宿主契约破坏必须令自检 fail')
   assert.equal(fatalReport.items.find(item => item.id === 'host')?.level, 'fail')
+  assert.equal(fatalReport.items.find(item => item.id === 'host')?.action?.kind, 'copy-report')
+})
+
+test('A4：bootstrap 写 description 与基础 skill.md、支持 UNET 模板并校准缺 CLIP/VAE；Doctor 输出可点 action', async () => {
+  // Bug 1 + starter skill
+  const ckptDir = tmpDir()
+  const ckptRes = bootstrapWorkflows({ dir: ckptDir, checkpoints: ['sdxl.safetensors'] })
+  assert.deepEqual(ckptRes.created.sort(), ['quick-img2img', 'quick-inpaint', 'quick-txt2img'])
+  const meta = JSON.parse(fs.readFileSync(path.join(ckptDir, 'quick-txt2img.meta.json'), 'utf8'))
+  assert.equal(typeof meta.description, 'string')
+  assert.ok(meta.description.length > 0)
+  assert.equal('note' in meta, false, '应写 description 而非旧 note 字段')
+  assert.equal(fs.existsSync(path.join(ckptDir, 'quick-txt2img.skill.md')), true)
+
+  // Bug 2: 仅 UNET 缺少 CLIP/VAE 精准报错；补齐后生成 quick-unet-txt2img
+  const unetMissing = bootstrapWorkflows({
+    dir: tmpDir(),
+    checkpoints: [],
+    diffusionModels: ['flux1-dev.safetensors'],
+    clips: [],
+    vaes: ['ae.safetensors'],
+  })
+  assert.deepEqual(unetMissing.created, [])
+  assert.match(unetMissing.blocked ?? '', /CLIP/)
+
+  const unetDir = tmpDir()
+  const unetOk = bootstrapWorkflows({
+    dir: unetDir,
+    checkpoints: [],
+    diffusionModels: ['flux1-dev.safetensors'],
+    clips: ['t5xxl.safetensors'],
+    vaes: ['ae.safetensors'],
+  })
+  assert.deepEqual(unetOk.created, ['quick-unet-txt2img'])
+  const unetFlow = JSON.parse(fs.readFileSync(path.join(unetDir, 'quick-unet-txt2img.json'), 'utf8'))
+  assert.equal(unetFlow['1'].class_type, 'UNETLoader')
+  assert.equal(unetFlow['1'].inputs.unet_name, 'flux1-dev.safetensors')
+  assert.equal(unetFlow['2'].inputs.clip_name, 't5xxl.safetensors')
+  assert.equal(unetFlow['3'].inputs.vae_name, 'ae.safetensors')
+  assert.equal(fs.existsSync(path.join(unetDir, 'quick-unet-txt2img.skill.md')), true)
+  assert.equal(typeof unetTxt2imgWorkflow, 'function')
+
+  // Doctor action 生成
+  const downReport = await runDoctor(healthyDeps({
+    systemStats: async () => { throw new Error('down') },
+    workflowCount: () => 0,
+  }))
+  assert.equal(downReport.items.find(i => i.id === 'service')?.action?.kind, 'discover')
+  assert.equal(downReport.items.find(i => i.id === 'workflows')?.action?.kind, 'bootstrap')
+
+  // discoverComfyInstances 只读端口与安装目录探测
+  const fakeComfyDir = tmpDir()
+  fs.writeFileSync(path.join(fakeComfyDir, 'main.py'), '# fake')
+  fs.mkdirSync(path.join(fakeComfyDir, 'models'), { recursive: true })
+  const disc = await discoverComfyInstances({
+    currentBaseUrl: 'http://127.0.0.1:8188',
+    fetchStats: async url => (url.endsWith(':8000')
+      ? { system: { os: 'nt' }, devices: [{ name: 'RTX 4090', vram_total: 24 * 1024 ** 3 }] }
+      : null),
+    detectDir: () => fakeComfyDir,
+  })
+  assert.equal(disc.recommendedBaseUrl, 'http://127.0.0.1:8000')
+  assert.equal(disc.installDir, fakeComfyDir)
+  assert.equal(disc.probedEndpoints.find(p => p.baseUrl.endsWith(':8000'))?.reachable, true)
+  assert.equal(disc.probedEndpoints.find(p => p.baseUrl.endsWith(':8188'))?.reachable, false)
 })

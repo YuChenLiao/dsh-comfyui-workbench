@@ -188,7 +188,7 @@ export { isNsfw, nsfwVerdictOf } from '@cwb/core/gallery'
 export { ComfySupervisor, isComfySystemStats, rewritePortArgs } from '@cwb/core/comfy'
 export { LogTail, readTail } from '@cwb/core/comfy'
 export { createTerminalRoutes } from './components/panel-terminal/server/routes.js'
-export { bootstrapWorkflows, diffusionModelsOf, enumOf, gpuSummary, img2imgWorkflow, inpaintWorkflow, runDoctor, txt2imgWorkflow } from '@cwb/core/comfy'
+export { bootstrapWorkflows, diffusionModelsOf, discoverComfyInstances, enumOf, gpuSummary, img2imgWorkflow, inpaintWorkflow, runDoctor, txt2imgWorkflow, unetTxt2imgWorkflow } from '@cwb/core/comfy'
 export { availableModels, missingModels, suggestModels } from '@cwb/core/comfy'
 export function runTool(deps: ToolDeps): DshToolSpec {
   return wrapToolForDsh(coreRunTool(deps), deps)

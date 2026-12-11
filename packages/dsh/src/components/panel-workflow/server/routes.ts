@@ -8,7 +8,7 @@ import type { WorkbenchDriver } from '@cwb/core/driver'
 import type { Toggles } from '@cwb/core/foundation'
 import type { LoggerLike } from '@cwb/core/foundation'
 import type { ComfyClient, ComfySupervisor } from '@cwb/core/comfy'
-import { availableModels, bootstrapWorkflows, enumOf, runDoctor } from '@cwb/core/comfy'
+import { availableModels, bootstrapWorkflows, diffusionModelsOf, enumOf, runDoctor } from '@cwb/core/comfy'
 import { auditWorkflows } from '@cwb/core/comfy'
 import { get, post, postOrDelete, route } from '../../../http/route-def.js'
 import type { RouteDef, RouteHandler } from '../../../http/route-def.js'
@@ -16,7 +16,7 @@ import { sendJson } from '../../../http/respond.js'
 import { removeWorkflow } from '@cwb/core/workflow'
 import { createRerunHandler, createRunHandler } from './run-api.js'
 import type { ArtifactIndexSink } from './run-api.js'
-import { handleServiceStart, handleServiceStatus, handleServiceStop } from './service-api.js'
+import { handleServiceDiscover, handleServiceStart, handleServiceStatus, handleServiceStop } from './service-api.js'
 import { exportBundleIdFromPath, handleWorkflowBundleExport, handleWorkflowBundleImport } from './bundle-api.js'
 import { handleWorkflowDetail, handleWorkflowImport, handleWorkflowList, handleWorkflowUpdate, workflowIdFromPath } from './workflows-api.js'
 
@@ -212,6 +212,9 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
         const result = bootstrapWorkflows({
           dir: workflowDir,
           checkpoints: enumOf(objectInfo, 'CheckpointLoaderSimple', 'ckpt_name'),
+          diffusionModels: diffusionModelsOf(objectInfo),
+          clips: enumOf(objectInfo, 'CLIPLoader', 'clip_name'),
+          vaes: enumOf(objectInfo, 'VAELoader', 'vae_name'),
           ...(kinds === undefined ? {} : { kinds }),
         })
         sendJson(res, 200, { ok: true, ...result })
@@ -391,6 +394,13 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
       '/service': get(handleServiceStatus.bind(null, supervisor)),
       '/service/start': post(handleServiceStart.bind(null, supervisor)),
       '/service/stop': postOrDelete(handleServiceStop.bind(null, supervisor)),
+      '/service/discover': post(async (_url: URL, res: ServerResponse) => {
+        if (driver?.nodes.discover !== undefined) {
+          sendJson(res, 200, { ok: true, ...((await driver.nodes.discover()) as Record<string, unknown>) })
+          return
+        }
+        await handleServiceDiscover(supervisor, _url, res)
+      }),
       // 面板顶部控制条要的两样：显存（够不够）与活跃任务（卡住了没有）。
       '/service/stats': get(async (_url: URL, res: ServerResponse) => {
         let raw: unknown = null

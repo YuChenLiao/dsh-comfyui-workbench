@@ -2,15 +2,17 @@ import { useEffect, useState } from 'react'
 
 import {
   bootstrapWorkflowTemplates,
+  discoverService,
   fetchConfig,
   fetchDoctor,
   fetchWorkflowAudit,
   fetchWorkflowDetail,
   fetchWorkflowList,
   removeWorkflow,
+  startService,
   updateWorkflow,
 } from '../../../client/api.js'
-import type { TogglesView, WorkflowAudit } from '../../../client/api.js'
+import type { DoctorActionKind, TogglesView, WorkflowAudit } from '../../../client/api.js'
 import { sendTextToComposer } from '../../../client/conversation.js'
 import type { WorkflowListItem, WorkflowSurface } from '../../../client/types.js'
 import type { Translate } from '../../../client/i18n.js'
@@ -24,6 +26,7 @@ import { groupWorkflows, groupsToExpandForAudit, isFiltering, resolveExpanded } 
 import type { WorkflowFilter, WorkflowGroup } from './grouping.js'
 import { handleWorkflowFileDrop, ImportModal } from './ImportModal.js'
 import type { DroppedJsonDraft } from './ImportModal.js'
+import { OnboardingStrip } from './OnboardingStrip.js'
 import { ServiceStrip } from './ServiceStrip.js'
 import { SettingsDrawer } from './SettingsDrawer.js'
 import { WorkflowRow } from './WorkflowRow.js'
@@ -89,6 +92,7 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [openCard, setOpenCard] = useState<string>('')
   const [details, setDetails] = useState<Record<string, WorkflowSurface>>({})
+  const [serviceOnline, setServiceOnline] = useState(false)
   /** 整面拖放高亮与批量导入逐条报告。 */
   const [dropActive, setDropActive] = useState(false)
   const [batchReport, setBatchReport] = useState<string[]>([])
@@ -223,6 +227,26 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
     } finally {
       setAuditBusy(false)
     }
+  }
+
+  const runDoctorAction = async (kind: DoctorActionKind): Promise<void> => {
+    if (kind === 'bootstrap') { await runBootstrap(); return }
+    if (kind === 'open-settings') { setSettingsOpen(true); return }
+    if (kind === 'start-service') {
+      await startService()
+      setNotice(t('serviceStarting'))
+      return
+    }
+    if (kind === 'discover') {
+      const res = await discoverService()
+      setNotice(res.recommendedBaseUrl !== undefined
+        ? t('onboardFoundEndpoint').replace('{url}', res.recommendedBaseUrl)
+        : (res.installDir !== undefined ? t('onboardFoundDir').replace('{dir}', res.installDir) : t('onboardNotFound')))
+      return
+    }
+    const text = (doctor?.items ?? []).map(i => `[${i.level}] ${i.title}: ${i.detail}${i.fix ? ` (${i.fix})` : ''}`).join('\n')
+    void navigator.clipboard?.writeText(text).catch(() => {})
+    setNotice(t('doctorReportCopied'))
   }
 
   const removeTemplate = async (id: string): Promise<void> => {
@@ -363,6 +387,19 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
         onRunDoctor={runDoctorCheck}
         onNotice={setNotice}
         onError={setError}
+        onServiceState={setServiceOnline}
+      />
+
+      <OnboardingStrip
+        t={t}
+        serviceOnline={serviceOnline}
+        workflowCount={enabledCount}
+        bootstrapNote={bootstrapNote}
+        {...(goToConversation === undefined ? {} : { goToConversation })}
+        onBootstrap={runBootstrap}
+        onOpenImport={() => setImportOpen(true)}
+        onNotice={setNotice}
+        onError={setError}
       />
 
       {doctor !== null ? (
@@ -372,6 +409,7 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
           showBootstrap={items.length === 0}
           onClose={() => setDoctor(null)}
           onBootstrap={runBootstrap}
+          onAction={runDoctorAction}
         />
       ) : null}
 

@@ -20,6 +20,9 @@ import type { HostContractIssue } from '../foundation/contract-error.js'
 /** 单项结论。 */
 export type DoctorLevel = 'ok' | 'warn' | 'fail'
 
+/** 诊断项可执行的一步动作。 */
+export type DoctorActionKind = 'discover' | 'start-service' | 'open-settings' | 'bootstrap' | 'copy-report'
+
 /** 一条诊断项。 */
 export interface DoctorItem {
   /** 稳定的机器可读 id（面板据此跳转/排序）。 */
@@ -30,6 +33,8 @@ export interface DoctorItem {
   detail: string
   /** 可执行的下一步；`ok` 时通常没有。 */
   fix?: string
+  /** 面板可渲染的一键交互动作。 */
+  action?: { kind: DoctorActionKind; label: string }
 }
 
 /** 一次自检的结论。 */
@@ -149,7 +154,8 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       title: 'ComfyUI 服务',
       level: 'fail',
       detail: `连不上 ${baseUrl}`,
-      fix: '确认 ComfyUI 已启动（或工作台配置里 autoStart / startCommand 正确），再点「启动 ComfyUI」。',
+      fix: '确认 ComfyUI 已启动（或工作台配置里 autoStart / startCommand 正确），再点「启动 ComfyUI」或自动探测本机端口。',
+      action: { kind: 'discover', label: '自动探测服务' },
     })
 
   // 2. 本机模型（同时覆盖 checkpoints 与 UNET / diffusion_models）
@@ -190,7 +196,8 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       title: '工作流模板',
       level: 'warn',
       detail: '工作流库是空的',
-      fix: '用「一键生成基础模板」按本机模型生成文生图 / 图生图 / 局部重绘，或从 ComfyUI 导出一份导入。',
+      fix: '用「一键生成基础模板」按本机模型生成基础工作流，或从 ComfyUI 导出一份导入。',
+      action: { kind: 'bootstrap', label: '一键生成基础模板' },
     })
 
   // 4. 输出目录
@@ -208,6 +215,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       level: 'fail',
       detail: `${deps.outputDir} 不可写`,
       fix: '改配置里的 outputDir，或给它写权限。',
+      action: { kind: 'open-settings', label: '查看配置' },
     })
 
   // 5. 显存（拿不到不算错）
@@ -237,6 +245,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       level: hasFatal ? 'fail' : 'warn',
       detail: `检测到 ${hostErrors.length} 项宿主契约异常：${summary}`,
       fix: '宿主或可选扩展接口与工作台预期不一致，请核对宿主版本或更新插件。',
+      action: { kind: 'copy-report', label: '复制契约报告' },
     })
   }
 
@@ -331,39 +340,108 @@ export function inpaintWorkflow(checkpoint: string): Record<string, unknown> {
   }
 }
 
+/**
+ * 造一份适配 UNETLoader / DiffusionModelLoader（Flux / SD3.5 / Anima 等）的最小文生图工作流。
+ */
+export function unetTxt2imgWorkflow(unet: string, clip: string, vae: string): Record<string, unknown> {
+  return {
+    1: { class_type: 'UNETLoader', inputs: { unet_name: unet, weight_dtype: 'default' } },
+    2: { class_type: 'CLIPLoader', inputs: { clip_name: clip, type: 'stable_diffusion' } },
+    3: { class_type: 'VAELoader', inputs: { vae_name: vae } },
+    4: { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['2', 0] } },
+    5: { class_type: 'CLIPTextEncode', inputs: { text: '', clip: ['2', 0] } },
+    6: { class_type: 'EmptyLatentImage', inputs: { width: 1024, height: 1024, batch_size: 1 } },
+    7: {
+      class_type: 'KSampler',
+      inputs: {
+        seed: 0, steps: 20, cfg: 3.5, sampler_name: 'euler', scheduler: 'simple',
+        denoise: 1, model: ['1', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['6', 0],
+      },
+    },
+    8: { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['3', 0] } },
+    9: { class_type: 'SaveImage', inputs: { filename_prefix: 'ComfyUI', images: ['8', 0] } },
+  }
+}
+
 /** 模板清单：id、标题、用途说明与生成器。 */
 const TEMPLATES: Array<{
   kind: BootstrapKind
   id: string
   title: string
-  note: string
+  description: string
+  skill: string
   build: (checkpoint: string) => Record<string, unknown>
 }> = [
-  { kind: 'txt2img', id: 'quick-txt2img', title: '快速文生图', note: '最小可用文生图：填 vars.prompt 就能跑。', build: txt2imgWorkflow },
-  { kind: 'img2img', id: 'quick-img2img', title: '快速图生图', note: '带一张参考图重绘（denoise 0.6）。vars.image 要填 ComfyUI 里的输入图名。', build: img2imgWorkflow },
-  { kind: 'inpaint', id: 'quick-inpaint', title: '快速局部重绘', note: '图 + 蒙版重绘（denoise 0.85）。vars.image / vars.mask 都要填。', build: inpaintWorkflow },
+  {
+    kind: 'txt2img',
+    id: 'quick-txt2img',
+    title: '快速文生图',
+    description: '最小可用文生图：填 vars.prompt 就能跑。',
+    skill: '## 使用说明\n- 通过 `vars.prompt` 传入英文描述词或 tag，`vars.negative_prompt` 可填反向词。\n- 默认 832×1216、20 步、CFG 7。\n',
+    build: txt2imgWorkflow,
+  },
+  {
+    kind: 'img2img',
+    id: 'quick-img2img',
+    title: '快速图生图',
+    description: '带一张参考图重绘（denoise 0.6）。vars.image 要填 ComfyUI 里的输入图名。',
+    skill: '## 使用说明\n- `vars.image` 传参考图（建议直接传图片文件名或 uploads 路径），`denoise` 默认 `0.6`。\n',
+    build: img2imgWorkflow,
+  },
+  {
+    kind: 'inpaint',
+    id: 'quick-inpaint',
+    title: '快速局部重绘',
+    description: '图 + 蒙版重绘（denoise 0.85）。vars.image / vars.mask 都要填。',
+    skill: '## 使用说明\n- 需同时提供 `vars.image` 原图与 `vars.mask` 黑白遮罩（白色区域重绘），默认 `denoise` 为 `0.85`。\n',
+    build: inpaintWorkflow,
+  },
 ]
 
+function writeTemplateSet(
+  dir: string,
+  id: string,
+  workflow: Record<string, unknown>,
+  meta: { title: string; description: string },
+  skillText: string,
+): 'created' | 'skipped' | 'failed' {
+  const file = path.join(dir, `${id}.json`)
+  if (fs.existsSync(file)) return 'skipped'
+  try {
+    fs.writeFileSync(file, `${JSON.stringify(workflow, null, 2)}\n`, 'utf8')
+    fs.writeFileSync(
+      path.join(dir, `${id}.meta.json`),
+      `${JSON.stringify({ title: meta.title, description: meta.description, enabled: true }, null, 2)}\n`,
+      'utf8',
+    )
+    const skillFile = path.join(dir, `${id}.skill.md`)
+    if (!fs.existsSync(skillFile) && skillText.trim() !== '') {
+      fs.writeFileSync(skillFile, skillText, 'utf8')
+    }
+    return 'created'
+  } catch {
+    return 'failed'
+  }
+}
+
 /**
- * 按本机模型生成基础模板。
+ * 按本机模型生成基础模板（优先 checkpoint，无 checkpoint 时适配 UNET/Diffusion 模型）。
  *
  * 已存在的同名模板**跳过**，绝不覆盖 —— 用户可能已经改过或导入过同 id 的模板。
- *
- * @param options - 目标目录、可用 checkpoint 与要生成的种类。
  */
 export function bootstrapWorkflows(options: {
   dir: string
   checkpoints: readonly string[]
+  diffusionModels?: readonly string[]
+  clips?: readonly string[]
+  vaes?: readonly string[]
   kinds?: readonly BootstrapKind[]
 }): BootstrapResult {
   const checkpoint = options.checkpoints[0]
-  if (checkpoint === undefined || checkpoint === '') {
-    return { created: [], skipped: [], blocked: '没有可用的 checkpoint，先放一个模型进 models/checkpoints。' }
+  const unet = options.diffusionModels?.[0]
+  if ((checkpoint === undefined || checkpoint === '') && (unet === undefined || unet === '')) {
+    return { created: [], skipped: [], blocked: '没有可用的 checkpoint 或 diffusion_models，请先放一个底模进 ComfyUI。' }
   }
-
-  const wanted = typeof options.kinds === 'undefined' ? undefined : new Set(options.kinds)
-  const created: string[] = []
-  const skipped: string[] = []
 
   try {
     fs.mkdirSync(options.dir, { recursive: true })
@@ -371,24 +449,54 @@ export function bootstrapWorkflows(options: {
     return { created: [], skipped: [], blocked: `工作流目录不可写：${options.dir}` }
   }
 
-  for (const template of TEMPLATES) {
-    if (wanted !== undefined && !wanted.has(template.kind)) continue
-    const file = path.join(options.dir, `${template.id}.json`)
-    if (fs.existsSync(file)) {
-      skipped.push(template.id)
-      continue
-    }
-    try {
-      fs.writeFileSync(file, `${JSON.stringify(template.build(checkpoint), null, 2)}\n`, 'utf8')
-      fs.writeFileSync(
-        path.join(options.dir, `${template.id}.meta.json`),
-        `${JSON.stringify({ title: template.title, note: template.note, enabled: true }, null, 2)}\n`,
-        'utf8',
+  const wanted = typeof options.kinds === 'undefined' ? undefined : new Set(options.kinds)
+  const created: string[] = []
+  const skipped: string[] = []
+
+  if (checkpoint !== undefined && checkpoint !== '') {
+    for (const template of TEMPLATES) {
+      if (wanted !== undefined && !wanted.has(template.kind)) continue
+      const outcome = writeTemplateSet(
+        options.dir,
+        template.id,
+        template.build(checkpoint),
+        { title: template.title, description: template.description },
+        template.skill,
       )
-      created.push(template.id)
-    } catch {
-      // 单个写失败不连累其余
+      if (outcome === 'created') created.push(template.id)
+      else if (outcome === 'skipped') skipped.push(template.id)
     }
+    return { created, skipped }
+  }
+
+  // 仅 UNET / diffusion_models 环境：校验配对的 CLIP 与 VAE
+  const clip = options.clips?.[0]
+  const vae = options.vaes?.[0]
+  if (clip === undefined || clip === '' || vae === undefined || vae === '') {
+    const missingParts = [
+      ...(clip === undefined || clip === '' ? ['CLIP（models/clip）'] : []),
+      ...(vae === undefined || vae === '' ? ['VAE（models/vae）'] : []),
+    ]
+    return {
+      created: [],
+      skipped: [],
+      blocked: `检测到 UNET/Diffusion 模型「${unet}」，但缺少配套的 ${missingParts.join('、')}，无法生成独立 UNET 文生图模板。`,
+    }
+  }
+
+  if (wanted === undefined || wanted.has('txt2img')) {
+    const outcome = writeTemplateSet(
+      options.dir,
+      'quick-unet-txt2img',
+      unetTxt2imgWorkflow(unet!, clip, vae),
+      {
+        title: '快速 UNET 文生图',
+        description: `基于 ${unet} 的独立 UNET/Diffusion 文生图：填 vars.prompt 就能跑。`,
+      },
+      `## 使用说明\n- 当前底模：\`${unet}\`（CLIP: \`${clip}\`，VAE: \`${vae}\`）。\n- 默认 1024×1024、20 步、CFG 3.5（euler / simple）。\n`,
+    )
+    if (outcome === 'created') created.push('quick-unet-txt2img')
+    else if (outcome === 'skipped') skipped.push('quick-unet-txt2img')
   }
 
   return { created, skipped }

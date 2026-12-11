@@ -718,7 +718,15 @@ test('GET /doctor：返回五项自检结论；服务不可用时 service=fail �
     assert.deepEqual(body.report.items.map(item => item.id), ['service', 'models', 'workflows', 'output', 'gpu'])
     // 测试环境里 ComfyUI 没起：service 必须如实说 fail，而不是含糊的 warn
     assert.equal(body.report.items.find(item => item.id === 'service').level, 'fail')
+    assert.equal(body.report.items.find(item => item.id === 'service').action?.kind, 'discover')
     assert.equal(body.report.ok, false)
+
+    // POST /service/discover 只读探测入口（非 POST 返回 405）
+    const discGet = await fetch(`${app.origin}/comfyui-workbench/api/service/discover`)
+    assert.equal(discGet.status, 405)
+    const disc = await (await fetch(`${app.origin}/comfyui-workbench/api/service/discover`, { method: 'POST' })).json()
+    assert.equal(disc.ok, true)
+    assert.equal(Array.isArray(disc.probedEndpoints), true)
   } finally {
     await app.close()
   }
