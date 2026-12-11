@@ -40,13 +40,31 @@ export interface BootstrapResult {
   blocked?: string
 }
 
-/** 改工作流设置（是否可用 / 备注 / 标题），返回服务端确认后的值。 */
+/** 改工作流设置（是否可用 / 备注 / 标题 / Skill），返回服务端确认后的值。 */
 export async function updateWorkflow(
   id: string,
-  body: { enabled?: boolean; description?: string; title?: string; removePreset?: string },
-): Promise<{ enabled: boolean; description: string; title: string; presets?: string[] }> {
+  body: { enabled?: boolean; description?: string; title?: string; removePreset?: string; skill?: string; expectSkillHash?: string },
+): Promise<{
+  enabled: boolean
+  description: string
+  title: string
+  presets?: string[]
+  hasSkill?: boolean
+  skill?: string
+  skillHash?: string
+  skillSummary?: string
+}> {
   const data = await apiPost(`/workflows/${encodeURIComponent(id)}`, body, { errorLabel: '保存失败', requireHttpOk: false })
-  return data as unknown as { enabled: boolean; description: string; title: string; presets: string[] }
+  return data as unknown as {
+    enabled: boolean
+    description: string
+    title: string
+    presets: string[]
+    hasSkill?: boolean
+    skill?: string
+    skillHash?: string
+    skillSummary?: string
+  }
 }
 
 /** 查一条运行的状态。 */
@@ -122,7 +140,12 @@ export async function fetchWorkflowDetail(workflowId: string): Promise<WorkflowS
   const data = await apiJson(`/workflows/${encodeURIComponent(workflowId)}`)
   const surface = data.surface
   if (surface === null || typeof surface !== 'object') throw new Error('宿主没有返回 IO 面。')
-  return surface as WorkflowSurface
+  return {
+    ...(surface as WorkflowSurface),
+    ...(typeof data.hasSkill === 'boolean' ? { hasSkill: data.hasSkill } : {}),
+    ...(typeof data.skill === 'string' ? { skill: data.skill } : {}),
+    ...(typeof data.skillHash === 'string' ? { skillHash: data.skillHash } : {}),
+  }
 }
 
 async function postDirectRun(body: Record<string, unknown>, label: string): Promise<DirectRunResult> {

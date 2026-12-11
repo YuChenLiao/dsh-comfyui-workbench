@@ -21,6 +21,7 @@ import type { ToolDeps } from '../types.js'
 import type { ToolSpec } from '../types.js'
 import { resolveOutputDir } from '../../foundation/paths.js'
 import { watchRun } from '../../run/notify.js'
+import { getSharedSkillReadGate } from '../../workflow/index.js'
 import type { IOSlot } from '../../workflow/types.js'
 
 /** 一次最多提交几个。 */
@@ -76,6 +77,7 @@ interface RunResultItem {
   workflowId?: string
   error?: string
   code?: string
+  skillHash?: string
   /** wait=true 且到时仍未出图。已挂后台通知，不会丢。 */
   pending?: boolean
   /** wait=true 且已出图时的产物路径。 */
@@ -298,6 +300,21 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
 
           const workflowArg = mergeWorkflow(args.workflow, item.workflow)
           const loaded = await loadForBatch(deps, workflowArg)
+          if (loaded.fromLibrary) {
+            const gateCheck = (deps.skillGate ?? getSharedSkillReadGate()).check({
+              mode: deps.workflowSkillGate?.() ?? 'with-skill',
+              sessionId: exec?.sessionId,
+              workflowId: loaded.workflowId,
+              currentHash: loaded.skillHash,
+            })
+            if (!gateCheck.allowed) {
+              const err = new Error(gateCheck.message) as Error & { code?: string; workflowId?: string; skillHash?: string }
+              err.code = gateCheck.code
+              err.workflowId = gateCheck.workflowId
+              if (gateCheck.skillHash !== undefined) err.skillHash = gateCheck.skillHash
+              throw err
+            }
+          }
 
           // 顶层 vars 铺底，grid 点或单条 runs[i].vars 覆盖同名键。
           const mergedItemVars: Record<string, unknown> = { ...sharedVars, ...asRecord(item.vars) }
@@ -457,7 +474,15 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
           // 单条失败不中断：把错误记在这一条上，继续下一条
           const code = codeOf(error) === '' ? 'run_failed' : codeOf(error)
           const message = error instanceof Error ? error.message : String(error)
-          items.push({ index, ok: false, code, error: message })
+          const bag = error as { workflowId?: unknown; skillHash?: unknown } | null
+          items.push({
+            index,
+            ok: false,
+            code,
+            ...(typeof bag?.workflowId === 'string' ? { workflowId: bag.workflowId } : {}),
+            ...(typeof bag?.skillHash === 'string' ? { skillHash: bag.skillHash } : {}),
+            error: message,
+          })
           collector?.settle({ promptId: activePromptId ?? `failed-${index}`, index, ok: false, text: message })
 
           // 批次路径同样要收敛终态。原来只 push 一条 item，注册表那条记录会永远停在

@@ -6,6 +6,8 @@ import { detectFormat, formatHint } from './detect.js'
 import { convertUiToApi } from './from-ui.js'
 import type { UiWorkflow } from './from-ui.js'
 import { buildSurface } from './surface.js'
+import { readWorkflowSkill, skillPathOf } from './skill.js'
+import type { WorkflowSkill } from './skill.js'
 import type { ApiWorkflow, WorkflowIOSurface, WorkflowMeta, WorkflowSchema } from './types.js'
 
 /** 格式不合法：带用户可执行的指引。 */
@@ -22,6 +24,7 @@ export interface WorkflowEntry {
   workflow: ApiWorkflow
   schema: WorkflowSchema | undefined
   meta: WorkflowMeta | undefined
+  skill: WorkflowSkill | undefined
   surface: WorkflowIOSurface
 }
 
@@ -44,11 +47,12 @@ export function sanitizeId(name: string): string {
 }
 
 /** 仓库路径。 */
-export function pathsOf(dir: string, id: string): { workflow: string; schema: string; meta: string } {
+export function pathsOf(dir: string, id: string): { workflow: string; schema: string; meta: string; skill: string } {
   return {
     workflow: path.join(dir, `${id}.json`),
     schema: path.join(dir, `${id}.schema.json`),
     meta: path.join(dir, `${id}.meta.json`),
+    skill: skillPathOf(dir, id),
   }
 }
 
@@ -91,7 +95,8 @@ export function readEntry(dir: string, id: string): WorkflowEntry | undefined {
   if (detectFormat(workflow) !== 'api') return undefined
   const schema = readJson<WorkflowSchema>(files.schema)
   const meta = readJson<WorkflowMeta>(files.meta)
-  return { id, workflow, schema, meta, surface: buildSurface({ workflowId: id, workflow, schema, meta }) }
+  const skill = readWorkflowSkill(dir, id)
+  return { id, workflow, schema, meta, skill, surface: buildSurface({ workflowId: id, workflow, schema, meta }) }
 }
 
 /** 列出全部工作流（坏条目跳过，并在返回值里报数量）。 */
@@ -283,7 +288,7 @@ export function removeWorkflow(dir: string, id: string): boolean {
   if (isSafeWorkflowId(id) === false) return false
   const files = pathsOf(dir, id)
   let removed = false
-  for (const file of [files.workflow, files.schema, files.meta]) {
+  for (const file of [files.workflow, files.schema, files.meta, files.skill]) {
     try {
       fs.unlinkSync(file)
       removed = true

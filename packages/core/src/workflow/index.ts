@@ -12,6 +12,26 @@ export { inferSurface } from './infer.js'
 export type { Inferred } from './infer.js'
 export { buildSurface, enrichSurfaceWithObjectInfo, hashWorkflow } from './surface.js'
 export {
+  extractSkillSummary,
+  getSharedSkillReadGate,
+  readWorkflowSkill,
+  SKILL_GATE_MAX_SESSIONS,
+  SKILL_MAX_BYTES,
+  skillHashOf,
+  skillPathOf,
+  SkillReadGate,
+  WorkflowSkillHashError,
+  WorkflowSkillTooLargeError,
+  writeWorkflowSkill,
+} from './skill.js'
+export type {
+  SkillGateCheckResult,
+  WorkflowSkill,
+  WorkflowSkillGateMode,
+  WriteWorkflowSkillOptions,
+  WriteWorkflowSkillResult,
+} from './skill.js'
+export {
   importWorkflowFile,
   importWorkflowValue,
   listEntries,

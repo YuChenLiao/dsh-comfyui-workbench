@@ -1,7 +1,19 @@
 import { availableModels, missingModels, suggestModels } from '@cwb/core/comfy'
-import { importWorkflowValue, isSafeWorkflowId, listEntries, normalizedPresets, readEntry, WorkflowExistsError, WorkflowFormatError, writeMeta } from '@cwb/core/workflow'
-import { detectFormat } from '@cwb/core/workflow'
-import type { WorkflowIOSurface } from '@cwb/core/workflow'
+import {
+  detectFormat,
+  importWorkflowValue,
+  isSafeWorkflowId,
+  listEntries,
+  normalizedPresets,
+  readEntry,
+  WorkflowExistsError,
+  WorkflowFormatError,
+  WorkflowSkillHashError,
+  WorkflowSkillTooLargeError,
+  writeMeta,
+  writeWorkflowSkill,
+} from '@cwb/core/workflow'
+import type { WorkflowIOSurface, WorkflowSkill } from '@cwb/core/workflow'
 import { readPngTextChunksFromBuffer } from '@cwb/core/media'
 import { readJsonBody, readRawBody, sendJson } from '../../../http/respond.js'
 
@@ -20,16 +32,21 @@ export function toPanelItem(
   surface: WorkflowIOSurface,
   available: ReadonlySet<string> | null,
   meta?: { presets?: unknown },
+  skill?: Pick<WorkflowSkill, 'hash' | 'summary'>,
 ): Record<string, unknown> {
   const primary = surface.models.find(model => model.primary === true) ?? surface.models[0]
   // 预设名列表：面板据此展示"这套模板能套哪几组常用参数"。
   // 与运行侧共用 normalizedPresets —— 各写一份会出现"面板列着、点了却说没有"。
   const presets = Object.keys(normalizedPresets(meta?.presets))
+  const hasSkill = skill !== undefined
+  const skillSummary = typeof skill?.summary === 'string' ? skill.summary : ''
   return {
     workflowId: surface.workflowId,
     title: surface.title,
     description: surface.description,
     undescribed: surface.description === '',
+    hasSkill,
+    ...(skillSummary === '' ? {} : { skillSummary }),
     model: primary?.name ?? '',
     modelKind: primary?.kind ?? '',
     otherModels: surface.models.filter(model => model !== primary).map(model => model.name),
@@ -80,7 +97,7 @@ export async function handleWorkflowList(
   sendJson(res, 200, {
     ok: true,
     count: filtered.length,
-    workflows: filtered.map(entry => toPanelItem(entry.surface, available, entry.meta)),
+    workflows: filtered.map(entry => toPanelItem(entry.surface, available, entry.meta, entry.skill)),
     ...(broken.length > 0 ? { broken } : {}),
     ...(wantInput !== '' && filtered.length === 0
       ? { hint: `本机没有需要 ${wantInput} 输入的工作流。` }
@@ -100,7 +117,14 @@ export function handleWorkflowDetail(dir: string, id: string, res: import('node:
     return
   }
   const presets = Object.keys(normalizedPresets(entry.meta?.presets))
-  sendJson(res, 200, { ok: true, surface: entry.surface, presets })
+  sendJson(res, 200, {
+    ok: true,
+    surface: entry.surface,
+    presets,
+    hasSkill: entry.skill !== undefined,
+    skill: entry.skill?.content ?? '',
+    skillHash: entry.skill?.hash ?? '',
+  })
 }
 
 /** `/workflows` 的后缀是否是"取单份"（`/workflows/{id}`）。 */
@@ -165,16 +189,45 @@ export async function handleWorkflowUpdate(
     delete presetsAfterDelete[removePreset]
   }
 
-  const next = {
-    ...(entry.meta ?? {}),
-    ...(typeof bag.title === 'string' ? { title: bag.title.trim() } : {}),
-    ...(typeof bag.description === 'string' ? { description: bag.description.trim() } : {}),
-    ...(typeof bag.enabled === 'boolean' ? { enabled: bag.enabled } : {}),
-    ...(presetsAfterDelete === undefined ? {} : { presets: presetsAfterDelete }),
-    updatedAt: new Date().toISOString(),
-    updatedBy: 'user' as const,
+  if (typeof bag.skill === 'string') {
+    const expectSkillHash = typeof bag.expectSkillHash === 'string' && bag.expectSkillHash.trim() !== ''
+      ? bag.expectSkillHash.trim()
+      : undefined
+    try {
+      writeWorkflowSkill(dir, id, bag.skill, {
+        mode: 'replace',
+        ...(expectSkillHash === undefined ? { requireExpectHashWhenReplacing: false } : { expectSkillHash }),
+      })
+    } catch (error) {
+      if (error instanceof WorkflowSkillHashError) {
+        sendJson(res, 409, { ok: false, error: error.code, currentSkillHash: error.currentSkillHash, message: error.message })
+        return
+      }
+      if (error instanceof WorkflowSkillTooLargeError) {
+        sendJson(res, 413, { ok: false, error: error.code, bytes: error.bytes, message: error.message })
+        return
+      }
+      sendJson(res, 400, { ok: false, error: 'skill-write-failed', message: error instanceof Error ? error.message : String(error) })
+      return
+    }
   }
-  writeMeta(dir, id, next)
+
+  const hasMetaPatch = typeof bag.title === 'string'
+    || typeof bag.description === 'string'
+    || typeof bag.enabled === 'boolean'
+    || presetsAfterDelete !== undefined
+  if (hasMetaPatch) {
+    const next = {
+      ...(entry.meta ?? {}),
+      ...(typeof bag.title === 'string' ? { title: bag.title.trim() } : {}),
+      ...(typeof bag.description === 'string' ? { description: bag.description.trim() } : {}),
+      ...(typeof bag.enabled === 'boolean' ? { enabled: bag.enabled } : {}),
+      ...(presetsAfterDelete === undefined ? {} : { presets: presetsAfterDelete }),
+      updatedAt: new Date().toISOString(),
+      updatedBy: 'user' as const,
+    }
+    writeMeta(dir, id, next)
+  }
 
   const updated = readEntry(dir, id)
   sendJson(res, 200, {
@@ -183,6 +236,10 @@ export async function handleWorkflowUpdate(
     enabled: updated?.surface.enabled ?? true,
     title: updated?.surface.title ?? '',
     description: updated?.surface.description ?? '',
+    hasSkill: updated?.skill !== undefined,
+    skill: updated?.skill?.content ?? '',
+    skillHash: updated?.skill?.hash ?? '',
+    ...(updated?.skill?.summary === undefined || updated.skill.summary === '' ? {} : { skillSummary: updated.skill.summary }),
     // **无条件**给数组（空就是 `[]`）：前端用对象展开合并，缺键的话删掉最后一个预设后
     // 旧数组会原样留在 state 里，卡片继续显示已经删掉的名字。
     presets: Object.keys(normalizedPresets(updated?.meta?.presets)),

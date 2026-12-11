@@ -63,6 +63,7 @@ export function apply(ctx: HostContext, config: unknown): void {
     presentDeliverables,
     // 组件 tool.sync-wait 关掉时，三个出图工具不再暴露 wait 参数。
     syncWait: !new Set(rt.settings.disabledComponents).has('tool.sync-wait'),
+    workflowSkillGate: () => rt.settings.workflowSkillGate,
     runs: rt.runs,
     index: rt.index,
     assertWritable: rt.assertWritable,

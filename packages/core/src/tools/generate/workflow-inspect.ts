@@ -1,9 +1,9 @@
 import type { ComfyClient } from '../../comfy/client.js'
 import { availableModels, missingModels, suggestModels } from '../../comfy/index.js'
-import { enrichSurfaceWithObjectInfo, matchesBind, readEntry } from '../../workflow/index.js'
+import { enrichSurfaceWithObjectInfo, getSharedSkillReadGate, matchesBind, readEntry } from '../../workflow/index.js'
 import type { ApiNode, IOSlot, ModelRef, WorkflowIOSurface } from '../../workflow/types.js'
 import { asString } from '../types.js'
-import type { ToolDeps } from '../types.js'
+import type { ToolDeps, ToolExec } from '../types.js'
 
 /** 敏感字段：展示时打码，日志与工具输出里不出现原值。 */
 const SECRET_KEY = /(api_?key|token|secret|passw(or)?d|credential|auth)/i
@@ -88,12 +88,17 @@ function surfaceView(surface: WorkflowIOSurface, missing: string[]): Record<stri
  * @param deps - 依赖。
  * @param args - `workflowId`（必填）/ `nodeId`。
  */
-export async function inspectWorkflow(deps: ToolDeps, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+export async function inspectWorkflow(
+  deps: ToolDeps,
+  args: Record<string, unknown>,
+  exec?: ToolExec,
+): Promise<Record<string, unknown>> {
   const workflowId = asString(args.workflowId).trim()
   if (workflowId === '') return { ok: false, mode: 'inspect', message: '需要 workflowId。' }
 
   const nodeId = asString(args.nodeId).trim()
   const explicitRefresh = args.refresh === true
+  const gate = deps.skillGate ?? getSharedSkillReadGate()
 
   if (deps.driver !== undefined && nodeId === '') {
     const inspected = await deps.driver.workflows.inspect(workflowId, { refresh: explicitRefresh })
@@ -101,6 +106,7 @@ export async function inspectWorkflow(deps: ToolDeps, args: Record<string, unkno
       return { ok: false, mode: 'inspect', message: `没有这个工作流：${workflowId}。先用同一个工具（不带 workflowId）看有哪些。` }
     }
     const { entry, surface, missingNodes: missing, missingModels: absentModels, suggestModels: suggested, schemaStale } = inspected
+    gate.markRead(exec?.sessionId, workflowId, entry.skill?.hash)
     const primary = surface.models.find(model => model.primary === true) ?? surface.models[0]
     const modelHint = absentModels.length > 0
       ? `本机没有：${absentModels.join('、')}。可用的替代：${suggested.join('、') || `（${primary?.kind ?? 'checkpoint'} 一个都没有）`}`
@@ -109,6 +115,8 @@ export async function inspectWorkflow(deps: ToolDeps, args: Record<string, unkno
       ok: true,
       mode: 'inspect',
       ...surfaceView(surface, missing),
+      hasSkill: entry.skill !== undefined,
+      ...(entry.skill === undefined ? {} : { skillHash: entry.skill.hash, skill: entry.skill.content }),
       ...(schemaStale ? { schemaStale: true } : {}),
       ...(absentModels.length === 0 ? {} : { missingModels: absentModels, modelHint }),
       nodes: nodeList(entry.workflow),
@@ -161,10 +169,14 @@ export async function inspectWorkflow(deps: ToolDeps, args: Record<string, unkno
     deps.logger?.warn?.(`[${workflowId}] 预检跳过：${error instanceof Error ? error.message : String(error)}`)
   }
 
+  gate.markRead(exec?.sessionId, workflowId, entry.skill?.hash)
+
   return {
     ok: true,
     mode: 'inspect',
     ...surfaceView(surface, missing),
+    hasSkill: entry.skill !== undefined,
+    ...(entry.skill === undefined ? {} : { skillHash: entry.skill.hash, skill: entry.skill.content }),
     ...(entry.schema?.workflowHash !== undefined && entry.schema.workflowHash !== surface.workflowHash
       ? { schemaStale: true }
       : {}),

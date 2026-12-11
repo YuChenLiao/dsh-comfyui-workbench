@@ -55,6 +55,8 @@ export interface Settings {
   assetRoots: string[]
   /** 未绑定变量是否报错（默认报错）。 */
   strictVars: boolean
+  /** 工作流 Skill 必读门禁策略：with-skill（默认，仅含 Skill 的工作流先 inspect 后运行）| always | off。 */
+  workflowSkillGate: 'with-skill' | 'always' | 'off'
   /** 点生成时走哪条路：conversation（发进对话）| direct（UI 直连）。 */
   runMode: 'conversation' | 'direct'
   /** 已弃用：工具响应只给路径；该字段仅为兼容旧配置而解析。 */
@@ -218,6 +220,7 @@ export function resolveSettings(input: unknown, env: NodeJS.ProcessEnv = process
       : [],
     assetRoots: listOf(raw.assetRoots),
     strictVars: raw.strictVars !== false,
+    workflowSkillGate: oneOf(raw.workflowSkillGate, ['with-skill', 'always', 'off'] as const, 'with-skill'),
     runMode: oneOf(raw.runMode, ['conversation', 'direct'] as const, 'conversation'),
     returnImages: oneOf(raw.returnImages, ['first', 'all', 'none'] as const, 'first'),
     autoDetect: raw.autoDetect !== false,

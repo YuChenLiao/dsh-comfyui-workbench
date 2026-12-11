@@ -137,6 +137,30 @@ test('GET /workflows/{id}：返回完整输入槽位；不存在时 404', async 
     const missing = await fetch(`${app.origin}/comfyui-workbench/api/workflows/nope`)
     assert.equal(missing.status, 404)
     assert.equal((await missing.json()).error, 'no-workflow')
+
+    // 读写工作流专属 Skill（<id>.skill.md）与 16 KB 上限拦截
+    const saveSkill = await fetch(`${app.origin}/comfyui-workbench/api/workflows/text2img-basic`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ skill: '# 基础文生图规范\n- 默认 20 步' }),
+    })
+    assert.equal(saveSkill.status, 200)
+    const savedBag = await saveSkill.json()
+    assert.equal(savedBag.hasSkill, true)
+    assert.equal(savedBag.skillSummary, '基础文生图规范')
+    assert.ok(savedBag.skillHash.length === 12)
+
+    const detailWithSkill = await (await fetch(`${app.origin}/comfyui-workbench/api/workflows/text2img-basic`)).json()
+    assert.equal(detailWithSkill.hasSkill, true)
+    assert.equal(detailWithSkill.skillHash, savedBag.skillHash)
+    assert.ok(detailWithSkill.skill.includes('默认 20 步'))
+
+    const tooLarge = await fetch(`${app.origin}/comfyui-workbench/api/workflows/text2img-basic`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ skill: 'x'.repeat(17 * 1024) }),
+    })
+    assert.equal(tooLarge.status, 413)
   } finally {
     await app.close()
   }

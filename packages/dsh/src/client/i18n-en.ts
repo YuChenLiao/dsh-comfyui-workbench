@@ -492,4 +492,10 @@ export const EN = {
   materialsColDeleted: 'Deleted collection: ',
   materialsColDeleteConfirm: 'Delete collection "{name}"?',
   materialsDeleteTitle: 'Confirm delete',
+  addSkill: '+ Add workflow Skill',
+  editSkill: 'Edit workflow Skill (Markdown)',
+  hideSkill: 'Hide Skill editor',
+  insertSkillSkeleton: 'Insert template',
+  skillPlaceholder: 'Document prompt conventions, recommended sampler/steps, or workflow caveats (max 16 KB)...',
+  skillSkeleton: '## When to use\n- \n\n## Parameters & prompt notes\n- Recommended sampler / steps / CFG:\n- Prompt style:\n\n## Caveats\n- \n',
 } as const

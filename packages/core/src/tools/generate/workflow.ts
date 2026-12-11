@@ -77,7 +77,7 @@ export function workflowTool(deps: ToolDeps): ToolSpec {
       },
     },
     outputSchema: { type: 'object', additionalProperties: true },
-    async execute(args) {
+    async execute(args, exec) {
       // 体检优先：它和 workflowId 同时给时以体检为准（体检扫的是全库，workflowId 无意义）
       if (wantsAudit(args.audit)) {
         return deps.driver !== undefined
@@ -97,7 +97,7 @@ export function workflowTool(deps: ToolDeps): ToolSpec {
       }
 
       const workflowId = asString(args.workflowId).trim()
-      if (workflowId !== '') return inspectWorkflow(deps, args)
+      if (workflowId !== '') return inspectWorkflow(deps, args, exec)
 
       // 只给 nodeId 是走不通的组合：静默回列表会让模型以为自己看到了节点配置
       if (asString(args.nodeId).trim() !== '') {

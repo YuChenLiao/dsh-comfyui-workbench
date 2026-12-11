@@ -36,6 +36,7 @@ import {
   writeMeta,
   writeSchema,
   writeWorkflow,
+  writeWorkflowSkill,
 } from '../workflow/index.js'
 import type { WorkflowMeta } from '../workflow/types.js'
 import type {
@@ -278,6 +279,13 @@ export function createLocalDriver(deps: LocalDriverDeps): WorkbenchDriver {
         }
         writeWorkflow(workflowsDir, workflowId, workflow)
         return { workflowHash: hashWorkflow(workflow) }
+      },
+
+      updateSkill: (workflowId, skill, options) => {
+        const entry = readEntry(workflowsDir, workflowId)
+        if (entry === undefined) throw new Error(`没有这个工作流：${workflowId}`)
+        const written = writeWorkflowSkill(workflowsDir, workflowId, skill, options)
+        return { skillHash: written.skillHash }
       },
 
       remove: workflowId => removeWorkflow(workflowsDir, workflowId),

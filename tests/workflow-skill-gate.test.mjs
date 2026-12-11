@@ -1,0 +1,259 @@
+/**
+ * 单元 A1 自检：
+ * - `<id>.skill.md` 原子读写、16 KB 限制、expectSkillHash 乐观锁、append 模式、摘要提取
+ * - SkillReadGate 必读门禁：with-skill / always / off 三模式
+ * - `comfyui_workflow` list 不回全文仅给 hasSkill + skillSummary；inspect 返回全文并放行
+ * - `comfyui_workflow_edit` 更新 Skill 刷新当前会话已读，自动使其他会话旧 hash 失效
+ * - `comfyui_run` / `comfyui_run_batch` 拦截未读与变更后重锁；`comfyui_rerun` 显式豁免
+ * - 跨 bundle 通过 `getProcessSlot('cwb.skillReadGate')` 共享状态
+ */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { after, test } from 'node:test'
+
+import {
+  extractSkillSummary,
+  getSharedSkillReadGate,
+  pathsOf,
+  readEntry,
+  readWorkflowSkill,
+  removeWorkflow,
+  SKILL_MAX_BYTES,
+  SkillReadGate,
+  writeWorkflow,
+  writeWorkflowSkill,
+} from '../lib/workflow.js'
+import {
+  listWorkflows,
+  rerunTool,
+  runBatchTool,
+  runTool,
+  workflowEditTool,
+  workflowTool,
+} from '../packages/core/dist/tools/index.js'
+import { getProcessSlot } from '../packages/core/dist/foundation/index.js'
+
+const cleanup = []
+after(() => {
+  for (const dir of cleanup) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+function sampleWorkflow() {
+  return {
+    1: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'sdxl.safetensors' } },
+    2: { class_type: 'CLIPTextEncode', inputs: { text: 'a cat', clip: ['1', 1] } },
+    3: { class_type: 'CLIPTextEncode', inputs: { text: 'bad', clip: ['1', 1] } },
+    4: { class_type: 'EmptyLatentImage', inputs: { width: 832, height: 1216, batch_size: 1 } },
+    5: { class_type: 'KSampler', inputs: { seed: 1, steps: 20, cfg: 7, model: ['1', 0], positive: ['2', 0], negative: ['3', 0], latent_image: ['4', 0] } },
+    6: { class_type: 'SaveImage', inputs: { filename_prefix: 't', images: ['5', 0] } },
+  }
+}
+
+function makeFakeClient() {
+  let seq = 0
+  return {
+    baseUrl: 'http://127.0.0.1:8188',
+    lastInfoWasCached: false,
+    objectInfo: async () => ({
+      CheckpointLoaderSimple: { input: {}, output: [], output_node: false },
+      CLIPTextEncode: { input: {}, output: [], output_node: false },
+      EmptyLatentImage: { input: {}, output: [], output_node: false },
+      KSampler: { input: {}, output: [], output_node: false },
+      SaveImage: { input: {}, output: [], output_node: true },
+    }),
+    queuePrompt: async () => {
+      seq += 1
+      return { promptId: `pid-${seq}`, warnings: [] }
+    },
+    queue: async () => ({ running: [], pending: [] }),
+    history: async () => ({}),
+    view: async () => new Uint8Array(),
+    interrupt: async () => {},
+  }
+}
+
+function makeDeps(dir, outDir, options = {}) {
+  fs.mkdirSync(outDir, { recursive: true })
+  const runsMap = new Map()
+  return {
+    client: makeFakeClient(),
+    workflowsDir: dir,
+    outputDir: outDir,
+    assertWritable: () => {},
+    timeoutMs: 30_000,
+    pollIntervalMs: 50,
+    runWait: () => 'async',
+    overrides: new Map(),
+    skillGate: options.skillGate ?? new SkillReadGate(),
+    workflowSkillGate: () => options.mode ?? 'with-skill',
+    runs: {
+      submit: (promptId, workflowId, batchId, callId) => {
+        runsMap.set(promptId, { promptId, workflowId, batchId, callId, state: 'queued', submittedAt: Date.now() })
+      },
+      update: (promptId, patch) => {
+        const cur = runsMap.get(promptId)
+        if (cur !== undefined) runsMap.set(promptId, { ...cur, ...patch })
+      },
+      get: promptId => runsMap.get(promptId),
+      list: () => [...runsMap.values()],
+      activeCount: () => 0,
+      flush: () => {},
+    },
+  }
+}
+
+test('writeWorkflowSkill / readWorkflowSkill：原子写入、16 KB 拦截、expectSkillHash 乐观锁与 append 模式', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cwb-skill-io-'))
+  cleanup.push(dir)
+  writeWorkflow(dir, 'demo', sampleWorkflow())
+
+  const w1 = writeWorkflowSkill(dir, 'demo', '# 动漫插画通用规范\n- 建议开启 hires\n')
+  assert.equal(w1.cleared, false)
+  assert.equal(w1.skillHash.length, 12)
+  assert.equal(extractSkillSummary('# 动漫插画通用规范\n- 建议开启 hires\n'), '动漫插画通用规范')
+
+  const read1 = readWorkflowSkill(dir, 'demo')
+  assert.equal(read1?.hash, w1.skillHash)
+  assert.equal(readEntry(dir, 'demo')?.skill?.hash, w1.skillHash)
+
+  // 替换已有非空 Skill 缺 expectSkillHash 或给错均拒绝
+  assert.throws(() => writeWorkflowSkill(dir, 'demo', '新内容'), /expectSkillHash/)
+  assert.throws(() => writeWorkflowSkill(dir, 'demo', '新内容', { expectSkillHash: 'deadbeef0000' }), /已被改动/)
+
+  // append 模式直接追加并刷新哈希
+  const w2 = writeWorkflowSkill(dir, 'demo', '## 新增避坑\n- 不要开太高 CFG', { mode: 'append' })
+  assert.notEqual(w2.skillHash, w1.skillHash)
+  assert.ok(readWorkflowSkill(dir, 'demo')?.content.includes('不要开太高 CFG'))
+
+  // 超过 16 KB 被拒
+  const oversized = 'a'.repeat(SKILL_MAX_BYTES + 10)
+  assert.throws(() => writeWorkflowSkill(dir, 'demo', oversized, { expectSkillHash: w2.skillHash }), /16 KB/)
+
+  // removeWorkflow 联动删除 .skill.md
+  assert.equal(fs.existsSync(pathsOf(dir, 'demo').skill), true)
+  assert.equal(removeWorkflow(dir, 'demo'), true)
+  assert.equal(fs.existsSync(pathsOf(dir, 'demo').skill), false)
+})
+
+test('SkillReadGate 闭环：未读拦截 → inspect 放行 → edit 更新后他会话重锁 & 当前会话免重读', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cwb-skill-gate-'))
+  const outDir = path.join(dir, 'out')
+  cleanup.push(dir)
+  writeWorkflow(dir, 'anime', sampleWorkflow())
+  const { skillHash: h1 } = writeWorkflowSkill(dir, 'anime', '# 出图经验\n- 提示词建议加 masterpiece')
+
+  const gate = new SkillReadGate()
+  const deps = makeDeps(dir, outDir, { skillGate: gate, mode: 'with-skill' })
+  const wfTool = workflowTool(deps)
+  const run = runTool(deps)
+  const edit = workflowEditTool(deps)
+  const batch = runBatchTool(deps)
+
+  // 列表仅给 hasSkill + skillSummary，不透出全量 skill
+  const listed = await listWorkflows(deps, {})
+  const item = listed.workflows.find(row => row.workflowId === 'anime')
+  assert.equal(item.hasSkill, true)
+  assert.equal(item.skillSummary, '出图经验')
+  assert.equal('skill' in item, false)
+
+  // 会话 A 未 inspect 直接 run → 拦截
+  const blockedRun = await run.execute({ workflow: { id: 'anime' }, vars: { prompt: 'girl' } }, { sessionId: 'sess-A' })
+  assert.equal(blockedRun.ok, false)
+  assert.equal(blockedRun.code, 'workflow_skill_unread')
+  assert.equal(blockedRun.workflowId, 'anime')
+  assert.equal(blockedRun.skillHash, h1)
+
+  // 批量未 inspect 同样拦截并透出 workflow_skill_unread
+  const blockedBatch = await batch.execute(
+    { workflow: { id: 'anime' }, runs: [{ vars: { prompt: 'girl' } }] },
+    { sessionId: 'sess-A' },
+  )
+  assert.equal(blockedBatch.ok, false)
+  assert.equal(blockedBatch.results[0].code, 'workflow_skill_unread')
+  assert.equal(blockedBatch.results[0].skillHash, h1)
+
+  // 仅看 nodeId 不算已读完整 Skill
+  await wfTool.execute({ workflowId: 'anime', nodeId: '5' }, { sessionId: 'sess-A' })
+  const stillBlocked = await run.execute({ workflow: { id: 'anime' }, vars: { prompt: 'girl' } }, { sessionId: 'sess-A' })
+  assert.equal(stillBlocked.code, 'workflow_skill_unread')
+
+  // 会话 A inspect → 拿到全文并解锁
+  const inspected = await wfTool.execute({ workflowId: 'anime' }, { sessionId: 'sess-A' })
+  assert.equal(inspected.ok, true)
+  assert.equal(inspected.hasSkill, true)
+  assert.equal(inspected.skillHash, h1)
+  assert.ok(String(inspected.skill).includes('masterpiece'))
+
+  const okRunA = await run.execute({ workflow: { id: 'anime' }, vars: { prompt: 'girl' } }, { sessionId: 'sess-A' })
+  assert.equal(okRunA.ok, true)
+
+  // 会话 B 尚未 inspect → 依然拦截
+  const blockedB = await run.execute({ workflow: { id: 'anime' }, vars: { prompt: 'girl' } }, { sessionId: 'sess-B' })
+  assert.equal(blockedB.code, 'workflow_skill_unread')
+
+  // 会话 B 先 inspect，再经由会话 A 调用 workflow_edit 覆盖更新 Skill
+  await wfTool.execute({ workflowId: 'anime' }, { sessionId: 'sess-B' })
+  const badEdit = await edit.execute({ workflowId: 'anime', skill: '覆盖但没带锁' }, { sessionId: 'sess-A' })
+  assert.equal(badEdit.ok, false)
+  assert.equal(badEdit.code, 'skill_hash_mismatch')
+
+  const edited = await edit.execute(
+    { workflowId: 'anime', skill: '# 新版经验\n- 改为 25 步', expectSkillHash: h1 },
+    { sessionId: 'sess-A' },
+  )
+  assert.equal(edited.ok, true)
+  assert.equal(edited.skillUpdated, true)
+  assert.notEqual(edited.skillHash, h1)
+
+  // 写入者（sess-A）已刷新哈希可直接跑；旧会话（sess-B）所持 h1 失效被重锁
+  const okAfterEditA = await run.execute({ workflow: { id: 'anime' }, vars: { prompt: 'girl' } }, { sessionId: 'sess-A' })
+  assert.equal(okAfterEditA.ok, true)
+
+  const staleBlockedB = await run.execute({ workflow: { id: 'anime' }, vars: { prompt: 'girl' } }, { sessionId: 'sess-B' })
+  assert.equal(staleBlockedB.ok, false)
+  assert.equal(staleBlockedB.code, 'workflow_skill_unread')
+  assert.equal(staleBlockedB.skillHash, edited.skillHash)
+
+  // 会话 B 重新 inspect 后放行
+  await wfTool.execute({ workflowId: 'anime' }, { sessionId: 'sess-B' })
+  const okAfterReinspectB = await run.execute({ workflow: { id: 'anime' }, vars: { prompt: 'girl' } }, { sessionId: 'sess-B' })
+  assert.equal(okAfterReinspectB.ok, true)
+})
+
+test('三种模式（with-skill / always / off）与 comfyui_rerun 显式豁免', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cwb-skill-modes-'))
+  const outDir = path.join(dir, 'out')
+  cleanup.push(dir)
+  writeWorkflow(dir, 'plain', sampleWorkflow())
+  writeWorkflow(dir, 'guided', sampleWorkflow())
+  writeWorkflowSkill(dir, 'guided', '# 指引\n- 注意分辨率')
+
+  const sampleImg = path.join(outDir, 'sample.png')
+  fs.mkdirSync(outDir, { recursive: true })
+  fs.writeFileSync(sampleImg, 'png')
+  fs.writeFileSync(`${sampleImg}.json`, JSON.stringify({ workflowId: 'guided', vars: { prompt: 'old' } }))
+
+  // always：无 .skill.md 的模板未 inspect 也要拦；rerun 豁免
+  const gateAlways = new SkillReadGate()
+  const depsAlways = makeDeps(dir, outDir, { skillGate: gateAlways, mode: 'always' })
+  const blockedPlain = await runTool(depsAlways).execute({ workflow: { id: 'plain' }, vars: { prompt: 'hi' } }, { sessionId: 's1' })
+  assert.equal(blockedPlain.ok, false)
+  assert.equal(blockedPlain.code, 'workflow_skill_unread')
+
+  const rerunOk = await rerunTool(depsAlways).execute({ from: sampleImg }, { sessionId: 's1' })
+  assert.equal(rerunOk.ok, true)
+
+  // off：有 .skill.md 也直接放行
+  const gateOff = new SkillReadGate()
+  const depsOff = makeDeps(dir, outDir, { skillGate: gateOff, mode: 'off' })
+  const runOff = await runTool(depsOff).execute({ workflow: { id: 'guided' }, vars: { prompt: 'hi' } }, { sessionId: 's1' })
+  assert.equal(runOff.ok, true)
+})
+
+test('默认 getSharedSkillReadGate 经 getProcessSlot 跨模块共享', () => {
+  const g1 = getSharedSkillReadGate()
+  const g2 = getProcessSlot('cwb.skillReadGate', () => new SkillReadGate())
+  assert.equal(g1, g2)
+})

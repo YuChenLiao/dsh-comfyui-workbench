@@ -1,4 +1,16 @@
-import { bindTargetsOf, hashWorkflow, matchesBind, readEntry, writeMeta, writeSchema, writeWorkflow } from '../workflow/index.js'
+import {
+  bindTargetsOf,
+  getSharedSkillReadGate,
+  hashWorkflow,
+  matchesBind,
+  readEntry,
+  WorkflowSkillHashError,
+  WorkflowSkillTooLargeError,
+  writeMeta,
+  writeSchema,
+  writeWorkflow,
+  writeWorkflowSkill,
+} from '../workflow/index.js'
 import type { ApiWorkflow, IOSlot, ModelRef, VarType, WorkflowMeta, WorkflowSchema } from '../workflow/types.js'
 import { asRecord, asString } from './types.js'
 import type { Override, ToolDeps, ToolSpec } from './types.js'
@@ -183,6 +195,19 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
         },
         persist: { type: 'boolean', description: 'true 才写回模板（默认 false）' },
         expectHash: { type: 'string', description: 'persist=true 或写 schema 时必填：读取时拿到的 workflowHash' },
+        skill: {
+          type: 'string',
+          description: '工作流专属使用经验（Markdown，上限 16 KB），落盘到 <id>.skill.md。写明坑点、参数搭配、推荐采样器/提示词写法；空串表示清空（append 除外）。',
+        },
+        skillMode: {
+          type: 'string',
+          enum: ['replace', 'append'],
+          description: '写 skill 的模式：replace（默认，整体替换；覆盖已有非空 Skill 须带 expectSkillHash）| append（在末尾追加一条经验）。',
+        },
+        expectSkillHash: {
+          type: 'string',
+          description: '当前 <id>.skill.md 的 skillHash（替换已有非空 Skill 时必填，防多人/多会话覆盖冲突）。',
+        },
         schema: {
           type: 'object',
           description: '受控更新 <id>.schema.json（绑定 workflowHash 防漂移；需传 expectHash）。',
@@ -230,7 +255,7 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
       },
     },
     outputSchema: { type: 'object', additionalProperties: true },
-    async execute(args) {
+    async execute(args, exec) {
       const workflowId = asString(args.workflowId).trim()
       if (workflowId === '') return { ok: false, message: '需要 workflowId。' }
 
@@ -379,6 +404,55 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
         schemaUpdated = true
       }
 
+      // ── 写入工作流专属 Skill（<id>.skill.md） ──
+      let skillUpdated = false
+      let nextSkillHash = entry.skill?.hash ?? ''
+      if (typeof args.skill === 'string') {
+        const skillMode = args.skillMode === 'append' ? 'append' : 'replace'
+        const expectSkillHash = typeof args.expectSkillHash === 'string' ? args.expectSkillHash.trim() : undefined
+        try {
+          if (deps.driver?.workflows.updateSkill !== undefined) {
+            const res = deps.driver.workflows.updateSkill(workflowId, args.skill, {
+              mode: skillMode,
+              ...(expectSkillHash === undefined ? {} : { expectSkillHash }),
+            })
+            nextSkillHash = res.skillHash
+          } else {
+            const res = writeWorkflowSkill(deps.workflowsDir, workflowId, args.skill, {
+              mode: skillMode,
+              ...(expectSkillHash === undefined ? {} : { expectSkillHash }),
+            })
+            nextSkillHash = res.skillHash
+          }
+          // 刷新本会话已读哈希；其他会话持有的旧 hash 会自动失效并在下次运行前触发重读
+          const gate = deps.skillGate ?? getSharedSkillReadGate()
+          gate.markRead(exec?.sessionId, workflowId, nextSkillHash)
+          skillUpdated = true
+        } catch (error) {
+          if (error instanceof WorkflowSkillHashError) {
+            return {
+              ok: false,
+              code: error.code,
+              message: error.message,
+              currentSkillHash: error.currentSkillHash,
+            }
+          }
+          if (error instanceof WorkflowSkillTooLargeError) {
+            return {
+              ok: false,
+              code: error.code,
+              message: error.message,
+              bytes: error.bytes,
+            }
+          }
+          return {
+            ok: false,
+            code: 'skill_write_failed',
+            message: error instanceof Error ? error.message : String(error),
+          }
+        }
+      }
+
       return {
         ok: true,
         workflowId,
@@ -386,9 +460,11 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
         changed,
         persisted,
         schemaUpdated,
+        skillUpdated,
+        ...(nextSkillHash === '' ? {} : { skillHash: nextSkillHash }),
         scope: persisted ? 'template' : 'next-run',
-        hint: persisted || schemaUpdated
-          ? '已写回模板/schema，之后的运行会按最新定义生效。'
+        hint: persisted || schemaUpdated || skillUpdated
+          ? '已写回模板/schema/Skill，之后的运行会按最新定义生效。'
           : '只对下一次运行生效；要写回模板请再调用一次并带 persist + expectHash。',
         notesUpdated: Object.keys(notes).length > 0,
       }

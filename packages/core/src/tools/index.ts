@@ -62,6 +62,8 @@ export interface CreateToolDepsOptions {
   runWaitMaxMs?: number
   syncWait?: boolean
   progressStream?: () => boolean
+  workflowSkillGate?: ToolDeps['workflowSkillGate']
+  skillGate?: ToolDeps['skillGate']
   presentDeliverables?: ToolDeps['presentDeliverables']
   resolveOutputDirFor?: ToolDeps['resolveOutputDirFor']
   resolveSessionDirFor?: ToolDeps['resolveSessionDirFor']
@@ -104,6 +106,8 @@ export function createToolDepsFromDriver(driver: WorkbenchDriver, options: Creat
     ...(options.runWaitMaxMs === undefined ? {} : { runWaitMaxMs: options.runWaitMaxMs }),
     ...(options.syncWait === undefined ? {} : { syncWait: options.syncWait }),
     ...(options.progressStream === undefined ? {} : { progressStream: options.progressStream }),
+    ...(options.workflowSkillGate === undefined ? {} : { workflowSkillGate: options.workflowSkillGate }),
+    ...(options.skillGate === undefined ? {} : { skillGate: options.skillGate }),
     ...(options.presentDeliverables === undefined ? {} : { presentDeliverables: options.presentDeliverables }),
     runs: runsAdapter,
     overrides: options.overrides ?? new Map(),

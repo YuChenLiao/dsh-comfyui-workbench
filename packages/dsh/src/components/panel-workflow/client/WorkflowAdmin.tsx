@@ -142,12 +142,27 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
 
   const patch = async (
     id: string,
-    body: { enabled?: boolean; description?: string; title?: string },
+    body: { enabled?: boolean; description?: string; title?: string; skill?: string },
   ): Promise<void> => {
     setSaving(previous => ({ ...previous, [id]: true }))
     try {
       const next = await updateWorkflow(id, body)
       setItems(previous => previous.map(item => (item.workflowId === id ? { ...item, ...next } : item)))
+      if (next.skill !== undefined || next.skillHash !== undefined || next.hasSkill !== undefined) {
+        setDetails(previous => {
+          const cur = previous[id]
+          if (cur === undefined) return previous
+          return {
+            ...previous,
+            [id]: {
+              ...cur,
+              ...(next.hasSkill === undefined ? {} : { hasSkill: next.hasSkill }),
+              ...(next.skill === undefined ? {} : { skill: next.skill }),
+              ...(next.skillHash === undefined ? {} : { skillHash: next.skillHash }),
+            },
+          }
+        })
+      }
       setNotice(t('adminSaved'))
       setError('')
     } catch (reason) {

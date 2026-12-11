@@ -94,6 +94,8 @@
         # ── 运行 ──
         # 未绑定变量是否报错（默认报错；关掉则静默保留 {{var}} 原样）。
         strictVars: true
+        # 工作流专属 Skill 必读门禁：with-skill（默认，含 <id>.skill.md 的模板首次/更新后需先 inspect）| always | off。
+        workflowSkillGate: with-skill
         # 点生成时走哪条路：conversation（发进对话，由模型执行）| direct（UI 直连）。
         runMode: conversation
         # 工具响应带回几张图：first | all（上限 3）| none。

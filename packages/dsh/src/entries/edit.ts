@@ -56,6 +56,7 @@ export function apply(ctx: HostContext, config: unknown): void {
     runs: rt.runs,
     index: rt.index,
     assertWritable: rt.assertWritable,
+    workflowSkillGate: () => rt.settings.workflowSkillGate,
     logger: rt.logger,
   }, {
     enabled: TOOL_GROUPS.filter(group => group.component === 'tool.workflow-edit').map(group => group.name),

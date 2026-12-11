@@ -14,7 +14,7 @@ export interface WorkflowRowProps {
   detail: WorkflowSurface | undefined
   onToggleOpen: () => void
   onEnabled: (next: boolean) => Promise<void>
-  onSave: (body: { title?: string; description?: string }) => Promise<void>
+  onSave: (body: { title?: string; description?: string; skill?: string }) => Promise<void>
   onRemovePreset: (name: string) => Promise<void>
   onSendToChat: () => Promise<void>
   onRemove: () => Promise<void>
@@ -42,9 +42,13 @@ export function WorkflowRow({
 }: WorkflowRowProps): React.ReactElement {
   const [titleDraft, setTitleDraft] = useState(item.title)
   const [noteDraft, setNoteDraft] = useState(item.description)
+  const [skillDraft, setSkillDraft] = useState(detail?.skill ?? '')
+  const [skillOpen, setSkillOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const dirty = titleDraft !== item.title || noteDraft !== item.description
+  const detailSkill = detail?.skill ?? ''
+  const skillDirty = detail !== undefined && skillDraft !== detailSkill
+  const dirty = titleDraft !== item.title || noteDraft !== item.description || skillDirty
 
   // 外部更新（模型用 comfyui_workflow_edit 改过、或列表刷新）要把草稿同步过来，
   // 否则输入框里永远停着旧值 —— 受控输入不做这一步就是之前的 defaultValue 老毛病。
@@ -55,6 +59,21 @@ export function WorkflowRow({
     setTitleDraft(item.title)
     setNoteDraft(item.description)
   }, [item.title, item.description])
+
+  const syncedSkillRef = useRef<string | undefined>(detail?.skill)
+  useEffect(() => {
+    if (detail === undefined) return
+    const nextSkill = detail.skill ?? ''
+    if (syncedSkillRef.current === nextSkill) return
+    syncedSkillRef.current = nextSkill
+    setSkillDraft(nextSkill)
+  }, [detail])
+
+  const buildSaveBody = (): { title?: string; description?: string; skill?: string } => ({
+    title: titleDraft.trim(),
+    description: noteDraft.trim(),
+    ...(skillDirty ? { skill: skillDraft } : {}),
+  })
 
   const dead = audit !== null && audit.dead.some(row => row.workflowId === item.workflowId)
   const degraded = audit !== null && audit.degraded.some(row => row.workflowId === item.workflowId)
@@ -88,6 +107,7 @@ export function WorkflowRow({
           <div className="cwa-card-title">
             <span className="cwa-name" title={item.workflowId}>{item.title}</span>
             {item.enabled === false ? <span className="cwa-badge">{t('disabledBadge')}</span> : null}
+            {item.hasSkill === true ? <span className="cwa-badge cwa-skill-badge" title={item.skillSummary ?? ''}>Skill</span> : null}
             {chips.map(chip => <span key={chip} className="cwa-badge cwa-chip-badge">{chip}</span>)}
           </div>
           <div className="cwa-facts">
@@ -114,7 +134,7 @@ export function WorkflowRow({
           onKeyDown={event => {
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
               event.preventDefault()
-              if (!saving && dirty) void onSave({ title: titleDraft.trim(), description: noteDraft.trim() })
+              if (!saving && dirty) void onSave(buildSaveBody())
             }
           }}
         >
@@ -139,6 +159,35 @@ export function WorkflowRow({
               onChange={event => setNoteDraft(event.target.value)}
             />
           </label>
+
+          {/* 工作流专属 Skill（<id>.skill.md）：写明提示词约定、避坑经验与推荐参数 */}
+          <div className="cwa-skill-box">
+            <div className="cwa-skill-head">
+              <button type="button" className="cwa-link" onClick={() => setSkillOpen(value => !value)}>
+                {skillOpen ? t('hideSkill') : (item.hasSkill === true ? t('editSkill') : t('addSkill'))}
+              </button>
+              {skillOpen && skillDraft.trim() === '' ? (
+                <button
+                  type="button"
+                  className="cwa-link"
+                  disabled={saving}
+                  onClick={() => setSkillDraft(t('skillSkeleton'))}
+                >
+                  {t('insertSkillSkeleton')}
+                </button>
+              ) : null}
+            </div>
+            {skillOpen ? (
+              <textarea
+                className="cwa-note cwa-skill-editor"
+                value={skillDraft}
+                placeholder={t('skillPlaceholder')}
+                disabled={saving || detail === undefined}
+                rows={6}
+                onChange={event => setSkillDraft(event.target.value)}
+              />
+            ) : null}
+          </div>
 
           {/* 槽位预览：导入新模板后用户最想知道的就是"插件认出了哪些参数" */}
           {detail === undefined ? null : (
@@ -243,7 +292,7 @@ export function WorkflowRow({
                   type="button"
                   className="cwf-ghost cwa-save"
                   disabled={saving || dirty === false}
-                  onClick={() => { void onSave({ title: titleDraft.trim(), description: noteDraft.trim() }) }}
+                  onClick={() => { void onSave(buildSaveBody()) }}
                 >
                   {saving ? t('adminSaving') : t('adminSave')}
                 </button>

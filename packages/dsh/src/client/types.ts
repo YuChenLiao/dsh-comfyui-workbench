@@ -74,6 +74,10 @@ export interface WorkflowListItem {
   enabled?: boolean
   /** 可套用的预设名（模板 `.meta.json` 里的 `presets`）。 */
   presets: string[]
+  /** 是否包含工作流专属 Skill（`<id>.skill.md`）。 */
+  hasSkill?: boolean
+  /** Skill 首行摘要。 */
+  skillSummary?: string
   /** 本机没有的模型（拿不到 object_info 时不出现）。 */
   missingModels?: string[]
   modelHint?: string
@@ -102,6 +106,9 @@ export interface WorkflowSurface {
   title: string
   description: string
   workflowHash: string
+  hasSkill?: boolean
+  skill?: string
+  skillHash?: string
   models: Array<{ name: string; kind: string; primary?: boolean }>
   inputs: SurfaceSlot[]
   outputs: Array<{ nodeId: string; key: string; kind: string; count: number | string; label?: string }>

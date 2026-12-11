@@ -244,3 +244,8 @@
 .cwb-contract-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--w-danger)}
 .cwb-contract-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
 .cwb-contract-item{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;color:var(--w-text)}
+/* 工作流专属 Skill */
+.cwa-skill-badge{border-color:color-mix(in srgb,var(--w-accent) 55%,var(--w-line));color:var(--w-accent)}
+.cwa-skill-box{display:flex;flex-direction:column;gap:5px}
+.cwa-skill-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.cwa-skill-editor{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.82em;min-height:96px}

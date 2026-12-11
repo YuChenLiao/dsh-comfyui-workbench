@@ -3,6 +3,7 @@ import type { ComfyClient } from '../comfy/index.js'
 import type { WorkbenchDriver } from '../driver/types.js'
 import type { LoggerLike } from '../foundation/logger.js'
 import type { MaterialRegistry } from '../materials/types.js'
+import type { SkillReadGate, WorkflowSkillGateMode } from '../workflow/index.js'
 
 /** 宿主无关的执行上下文：仅通过标准字符串与回调与宿主通信。 */
 export interface ToolExec {
@@ -125,6 +126,10 @@ export interface ToolDeps {
   progressStream?: () => boolean
   /** 把产物登记成本轮交付物（`deliverables/presented`）；宿主缺席时静默跳过。 */
   presentDeliverables?: (agent: unknown, files: ReadonlyArray<{ path: string; description?: string }>, callId?: string) => void
+  /** 工作流级 Skill 阅读门禁策略（默认 `'with-skill'`）。 */
+  workflowSkillGate?: () => WorkflowSkillGateMode
+  /** 工作流级 Skill 阅读门禁实例（默认共享进程级 `getSharedSkillReadGate()`；单测可传独立实例）。 */
+  skillGate?: SkillReadGate | undefined
 
   // ── 状态表与素材注册表 ──
   /** 运行注册表：提交后把状态写进去，供面板与 comfyui_runs 读。 */

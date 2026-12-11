@@ -11,14 +11,22 @@ import type { ToolDeps } from '../types.js'
  * 理由见那边的注释。共同字段（workflowId / title / description / undescribed / enabled）
  * 由 `tests/workflow-list-shape.test.mjs` 钉住不能漂。
  */
-export function toModelItem(surface: WorkflowIOSurface, presetNames: readonly string[] = []): Record<string, unknown> {
+export function toModelItem(
+  surface: WorkflowIOSurface,
+  presetNames: readonly string[] = [],
+  skill?: { hash?: string; summary?: string },
+): Record<string, unknown> {
   const primary = surface.models.find(model => model.primary === true) ?? surface.models[0]
   const others = surface.models.filter(model => model !== primary).map(model => model.name)
+  const hasSkill = skill !== undefined
+  const skillSummary = typeof skill?.summary === 'string' ? skill.summary : ''
   return {
     workflowId: surface.workflowId,
     title: surface.title,
     description: surface.description,
     undescribed: surface.description === '',
+    hasSkill,
+    ...(skillSummary === '' ? {} : { skillSummary }),
     models: {
       primary: primary?.name ?? '',
       kind: primary?.kind ?? '',
@@ -91,7 +99,7 @@ export async function listWorkflows(deps: ToolDeps, args: Record<string, unknown
     .map(entry => {
       // 与运行侧共用同一份归一化：各写一份的话会出现"清单里列着 broken、点了却说没有"
       const presets = Object.keys(normalizedPresets(entry.meta?.presets))
-      const item = toModelItem(entry.surface, presets)
+      const item = toModelItem(entry.surface, presets, entry.skill)
       if (available === null) return item
       const missing = missingModels(entry.surface.models, available)
       if (missing.length === 0) return item

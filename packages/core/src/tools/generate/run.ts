@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { hasPreset, normalizedPresets } from '../../workflow/index.js'
+import { getSharedSkillReadGate, hasPreset, normalizedPresets } from '../../workflow/index.js'
 import { resolveOutputDir } from '../../foundation/paths.js'
 import { applyOverrides, codeOrDefault, finalStateOf, hasWatcher, overrideNotes, recallRun, recordArtifacts, resumeRun, submitWorkflow, sweepRun, waitForRun, watchRun } from '../../run/index.js'
 import type { PendingRun, RunOutcome } from '../../run/index.js'
@@ -27,6 +27,9 @@ interface LoadedWorkflow {
   surface: WorkflowIOSurface
   /** 模板的预设表（ 的 ）。 */
   presets: Record<string, Record<string, unknown>>
+  /** 来自工作流目录的已入库模板（临时 path 不走 Skill 门禁）。 */
+  fromLibrary: boolean
+  skillHash?: string
 }
 
 /** 从 workflow 参数里取模板：优先 { id }，其次 { path }。 */
@@ -40,7 +43,14 @@ function loadWorkflow(deps: ToolDeps, args: Record<string, unknown>): LoadedWork
     if (!entry.surface.enabled) {
       throw new Error(`工作流 ${id} 已被停用，不能执行。需要的话在工作流管理面板里重新启用。`)
     }
-    return { workflowId: id, workflow: entry.workflow, surface: entry.surface, presets: normalizedPresets(entry.meta?.presets) }
+    return {
+      workflowId: id,
+      workflow: entry.workflow,
+      surface: entry.surface,
+      presets: normalizedPresets(entry.meta?.presets),
+      fromLibrary: true,
+      ...(entry.skill === undefined ? {} : { skillHash: entry.skill.hash }),
+    }
   }
 
   const filePath = asString(spec.path).trim()
@@ -60,7 +70,7 @@ function loadWorkflow(deps: ToolDeps, args: Record<string, unknown>): LoadedWork
   const workflow = raw as ApiWorkflow
   const workflowId = path.basename(filePath, path.extname(filePath))
   // 单文件模式：临时算一份 IO 面，保证变量校验与模板走同一套规则。
-  return { workflowId, workflow, surface: buildSurface({ workflowId, workflow }), presets: {} }
+  return { workflowId, workflow, surface: buildSurface({ workflowId, workflow }), presets: {}, fromLibrary: false }
 }
 
 /** 没有会话通道时用的收尾：只更新注册表，不投递消息。 */
@@ -313,6 +323,23 @@ export function runTool(deps: ToolDeps): ToolSpec {
       }
 
       const loaded = loadWorkflow(deps, args)
+      if (loaded.fromLibrary) {
+        const gateCheck = (deps.skillGate ?? getSharedSkillReadGate()).check({
+          mode: deps.workflowSkillGate?.() ?? 'with-skill',
+          sessionId: exec?.sessionId,
+          workflowId: loaded.workflowId,
+          currentHash: loaded.skillHash,
+        })
+        if (!gateCheck.allowed) {
+          return {
+            ok: false,
+            code: gateCheck.code,
+            workflowId: gateCheck.workflowId,
+            ...(gateCheck.skillHash === undefined ? {} : { skillHash: gateCheck.skillHash }),
+            message: gateCheck.message,
+          }
+        }
+      }
 
       const fallbackDir = exec?.outputDir ?? (sessionDir !== undefined && deps.driver !== undefined
         ? deps.driver.runs.resolveOutputDir(sessionDir)

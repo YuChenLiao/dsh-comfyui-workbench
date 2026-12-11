@@ -493,4 +493,10 @@ export const ZH = {
   materialsColDeleted: '已删除个人组合卡：',
   materialsColDeleteConfirm: '确认删除个人组合卡「{name}」？',
   materialsDeleteTitle: '确认删除',
+  addSkill: '+ 添加专属 Skill',
+  editSkill: '编辑专属 Skill (Markdown)',
+  hideSkill: '收起 Skill 编辑区',
+  insertSkillSkeleton: '插入推荐骨架',
+  skillPlaceholder: '写下这套工作流的使用经验、提示词约定、推荐采样器/步数或常见坑点（上限 16 KB）…',
+  skillSkeleton: '## 适用场景\n- \n\n## 参数与提示词建议\n- 推荐采样 / 步数 / CFG：\n- 提示词写法：\n\n## 常见避坑\n- \n',
 } as const
