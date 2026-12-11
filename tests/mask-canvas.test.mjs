@@ -6,9 +6,30 @@
  * - 圈选改图 / 空白草图回填对话文本格式（不自动发送）
  */
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import { test } from 'node:test'
 
-import {
+const require = createRequire(import.meta.url)
+
+let captured = null
+const prevWindow = globalThis.window
+globalThis.window = {
+  __ModuleLoader__: {
+    load(spec) {
+      captured = spec
+    },
+  },
+}
+try {
+  await import('../lib/client.js?mask-canvas-test=' + Date.now())
+} finally {
+  if (prevWindow === undefined) delete globalThis.window
+  else globalThis.window = prevWindow
+}
+assert.ok(captured, 'client.js 应当向 ModuleLoader 注册 factory')
+const mod = captured.factory(require)
+
+const {
   buildAnnotateComposerText,
   buildSketchComposerText,
   hasCanvasContent,
@@ -16,7 +37,7 @@ import {
   normalizeBBox,
   SKETCH_COLORS,
   SKETCH_DIMENSIONS,
-} from '../packages/dsh/src/components/panel-gallery/client/mask-canvas.ts'
+} = mod.__test
 
 test('normalizeBBox：正确计算归一化坐标并夹取越界点', () => {
   assert.deepEqual(

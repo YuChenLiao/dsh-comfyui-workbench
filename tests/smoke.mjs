@@ -276,8 +276,9 @@ try {
   const thumbDir = path.join(os.tmpdir(), 'dsh-comfyui-workbench-thumbs')
   fs.mkdirSync(thumbDir, { recursive: true })
   const imageStat = fs.statSync(imagePath)
+  const foldedImagePath = process.platform === 'win32' ? imagePath.toLowerCase() : imagePath
   const thumbKey = crypto.createHash('sha1')
-    .update(`${imagePath.toLowerCase()}|${imageStat.mtimeMs}|${imageStat.size}|360`)
+    .update(`${foldedImagePath}|${imageStat.mtimeMs}|${imageStat.size}|360`)
     .digest('hex')
   const thumbFile = path.join(thumbDir, `${thumbKey}.webp`)
   fs.writeFileSync(thumbFile, 'stale')

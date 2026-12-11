@@ -105,7 +105,12 @@ function normalizeFileRef(
 
   // 路径类/自定义输出节点常把子目录拼进 filename（如 `sub/dir/out.png`）而把 subfolder 留空；
   // ComfyUI 的 /view 禁止 filename 带路径分隔符，这里拆回 subfolder + basename。
-  if (subfolder === '' && /[\\/]/.test(filename) && !path.isAbsolute(filename) && !filename.startsWith('/')) {
+  // 无论运行在 POSIX 还是 Windows，都要把盘符/UNC 绝对路径视为绝对路径，避免在 Linux 上被拆成 subfolder。
+  const isAbsPath = path.isAbsolute(filename)
+    || filename.startsWith('/')
+    || /^[A-Za-z]:[\\/]/.test(filename)
+    || filename.startsWith('\\\\')
+  if (subfolder === '' && /[\\/]/.test(filename) && !isAbsPath) {
     const normalized = filename.replace(/\\/g, '/')
     const lastSlash = normalized.lastIndexOf('/')
     if (lastSlash > 0 && lastSlash < normalized.length - 1) {

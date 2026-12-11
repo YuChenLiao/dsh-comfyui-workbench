@@ -680,12 +680,11 @@ test("护栏：大小写变体与子目录也写不进包内", () => {
   const fake = fs.mkdtempSync(path.join(os.tmpdir(), "danbooru-guard-"));
   const base = path.join(fake, "data", "danbooru");
   fs.mkdirSync(base, { recursive: true });
-  const original = bundledDir;
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
   try {
     for (const target of [
       path.join(base, "characters.jsonl"),
       path.join(base, "Data", "characters.jsonl"),
-      path.join(path.dirname(base), "Danbooru", "characters.jsonl"),
       path.join(base, "sub", "characters.jsonl"),
     ]) {
       // 直接复现守卫的判定：resolve + 折叠大小写 + 前缀
@@ -693,8 +692,17 @@ test("护栏：大小写变体与子目录也写不进包内", () => {
       const bundled = foldPathCase(path.resolve(base));
       assert.ok(guard === bundled || guard.startsWith(bundled + path.sep), `应当判定为包内路径：${target}`);
     }
+    // 兄弟目录名仅改变大小写（data/Danbooru）只在 Windows 大小写不敏感文件系统上等价于 data/danbooru
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    const winTarget = path.join(path.dirname(base), "Danbooru", "characters.jsonl");
+    assert.equal(
+      foldPathCase(path.resolve(path.dirname(winTarget))),
+      foldPathCase(path.resolve(base)),
+      `Windows 上大小写变体应当判定为包内路径：${winTarget}`,
+    );
     assert.equal(fs.existsSync(path.join(base, "Data")), false, "不该写出任何文件");
   } finally {
+    if (originalPlatform !== undefined) Object.defineProperty(process, 'platform', originalPlatform);
     fs.rmSync(fake, { recursive: true, force: true });
   }
 })
