@@ -295,6 +295,10 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
         setDroppedDraft({ name, text, seq: Date.now() })
         setImportOpen(true)
       },
+      onBundleFile: file => {
+        setDroppedDraft({ name: file.name.replace(/\.cwb\.zip$|\.zip$/i, ''), text: '', seq: Date.now(), bundleFile: file })
+        setImportOpen(true)
+      },
       onNotice: setNotice,
       onError: setError,
       onBatchReport: setBatchReport,

@@ -17,6 +17,7 @@ import { removeWorkflow } from '@cwb/core/workflow'
 import { createRerunHandler, createRunHandler } from './run-api.js'
 import type { ArtifactIndexSink } from './run-api.js'
 import { handleServiceStart, handleServiceStatus, handleServiceStop } from './service-api.js'
+import { exportBundleIdFromPath, handleWorkflowBundleExport, handleWorkflowBundleImport } from './bundle-api.js'
 import { handleWorkflowDetail, handleWorkflowImport, handleWorkflowList, handleWorkflowUpdate, workflowIdFromPath } from './workflows-api.js'
 
 
@@ -175,6 +176,17 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
             return info as Record<string, unknown>
           },
         }, res, req)
+      }),
+      // 工作流整包分享（.cwb.zip）：支持 ?preview=1 预检与 modelMap 落地。
+      '/workflows/import-bundle': post(async (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '整包导入只接受 POST。' })
+          return
+        }
+        await handleWorkflowBundleImport({
+          dir: workflowDir,
+          objectInfo: async () => (await objectInfoFor(false, { timeoutMs: 3_000, skipEnsure: true })) as Record<string, unknown>,
+        }, url, res, req)
       }),
       // 按本机模型一键生成基础模板。
       '/workflows/bootstrap': post(async (url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
@@ -455,6 +467,15 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
     detailIdOf: workflowIdFromPath,
     byId: async (url, res, req) => {
       const sub = url.pathname.slice(url.pathname.indexOf('/workflows'))
+      const exportId = exportBundleIdFromPath(sub)
+      if (exportId !== undefined) {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          sendJson(res, 405, { ok: false, error: 'method-not-allowed', message: '导出分享包只接受 GET。' })
+          return
+        }
+        handleWorkflowBundleExport(workflowDir, exportId, res)
+        return
+      }
       const id = workflowIdFromPath(sub)
       if (id === undefined) {
         sendJson(res, 404, { ok: false, error: 'unknown-route', message: '缺少工作流 id。' })

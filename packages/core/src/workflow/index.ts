@@ -32,6 +32,23 @@ export type {
   WriteWorkflowSkillResult,
 } from './skill.js'
 export {
+  applyModelMap,
+  commitWorkflowBundle,
+  exportWorkflowBundle,
+  parseWorkflowBundle,
+  previewWorkflowBundle,
+  WORKFLOW_BUNDLE_FORMAT,
+  WORKFLOW_BUNDLE_MAX_BYTES,
+  WorkflowBundleFormatError,
+  WorkflowBundleTooLargeError,
+} from './bundle.js'
+export type {
+  BundleModelRequirement,
+  ParsedWorkflowBundle,
+  WorkflowBundleManifest,
+  WorkflowBundlePreview,
+} from './bundle.js'
+export {
   importWorkflowFile,
   importWorkflowValue,
   listEntries,

@@ -40,6 +40,25 @@ export interface BootstrapResult {
   blocked?: string
 }
 
+/** `.cwb.zip` 整包预检结果。 */
+export interface BundlePreview {
+  suggestedId: string
+  title: string
+  description: string
+  missingNodes: string[]
+  missingModels: string[]
+  suggestModels: Record<string, string[]>
+  availableModels: string[]
+  manifest: {
+    workflowId: string
+    hasSchema: boolean
+    hasMeta: boolean
+    hasSkill: boolean
+    redactedCount: number
+    requiredNodes: string[]
+  }
+}
+
 /** 改工作流设置（是否可用 / 备注 / 标题 / Skill），返回服务端确认后的值。 */
 export async function updateWorkflow(
   id: string,
@@ -123,6 +142,49 @@ export async function importWorkflowPng(
     replaced: bag.replaced === true,
     ...(typeof bag.source === 'string' ? { source: bag.source } : {}),
     ...(Array.isArray(bag.conversionNotes) ? { conversionNotes: bag.conversionNotes.filter(item => typeof item === 'string') } : {}),
+  }
+}
+
+/** 构造工作流 `.cwb.zip` 分享包下载地址。 */
+export function exportWorkflowBundleUrl(id: string): string {
+  return `${API}/workflows/${encodeURIComponent(id)}/export-bundle`
+}
+
+/** 预检 `.cwb.zip` 工作流整包（返回缺失节点、缺失模型与替身建议）。 */
+export async function previewWorkflowBundle(file: Blob): Promise<BundlePreview> {
+  const res = await fetch(`${API}/workflows/import-bundle?preview=1`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/zip' },
+    body: file,
+  })
+  const bag = await parseImportResponse(res)
+  return bag as unknown as BundlePreview
+}
+
+/** 导入 `.cwb.zip` 工作流整包（支持改名、覆盖与缺失模型替身映射 `modelMap`）。 */
+export async function importWorkflowBundle(
+  file: Blob,
+  options: { workflowId?: string; overwrite?: boolean; modelMap?: Record<string, string> } = {},
+): Promise<{ workflowId: string; replaced: boolean; replacedModels: number; redactedCount: number }> {
+  const qs = new URLSearchParams()
+  if (options.workflowId !== undefined && options.workflowId.trim() !== '') qs.set('workflowId', options.workflowId.trim())
+  if (options.overwrite === true) qs.set('overwrite', '1')
+  const headers: Record<string, string> = { 'Content-Type': 'application/zip' }
+  if (options.modelMap !== undefined && Object.keys(options.modelMap).length > 0) {
+    headers['x-workflow-model-map'] = encodeURIComponent(JSON.stringify(options.modelMap))
+  }
+  const suffix = qs.toString()
+  const res = await fetch(`${API}/workflows/import-bundle${suffix === '' ? '' : `?${suffix}`}`, {
+    method: 'POST',
+    headers,
+    body: file,
+  })
+  const bag = await parseImportResponse(res)
+  return {
+    workflowId: String(bag.workflowId ?? ''),
+    replaced: bag.replaced === true,
+    replacedModels: typeof bag.replacedModels === 'number' ? bag.replacedModels : 0,
+    redactedCount: typeof bag.redactedCount === 'number' ? bag.redactedCount : 0,
   }
 }
 

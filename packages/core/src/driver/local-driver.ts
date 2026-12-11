@@ -26,11 +26,15 @@ import { applyOverrides } from '../run/overrides.js'
 import { submitWorkflow, waitForRun } from '../run/runner.js'
 import {
   buildSurface,
+  commitWorkflowBundle,
   detectFormat,
   enrichSurfaceWithObjectInfo,
+  exportWorkflowBundle,
   hashWorkflow,
   importWorkflowValue,
   listEntries,
+  parseWorkflowBundle,
+  previewWorkflowBundle,
   readEntry,
   removeWorkflow,
   writeMeta,
@@ -286,6 +290,30 @@ export function createLocalDriver(deps: LocalDriverDeps): WorkbenchDriver {
         if (entry === undefined) throw new Error(`没有这个工作流：${workflowId}`)
         const written = writeWorkflowSkill(workflowsDir, workflowId, skill, options)
         return { skillHash: written.skillHash }
+      },
+
+      exportBundle: workflowId => exportWorkflowBundle(workflowsDir, workflowId),
+
+      importBundle: async (buffer, options = {}) => {
+        const parsed = parseWorkflowBundle(buffer)
+        if (options.preview === true) {
+          let info: ObjectInfo | undefined
+          try {
+            info = await client.objectInfo(false, { timeoutMs: 3_000, skipEnsure: true })
+          } catch {
+            info = undefined
+          }
+          const knownNodes = info === undefined ? null : new Set(Object.keys(info))
+          const available = info === undefined ? null : availableModels(info)
+          return previewWorkflowBundle(parsed, { knownNodes, availableModels: available, missingModels, suggestModels })
+        }
+        return commitWorkflowBundle(workflowsDir, parsed, {
+          ...(typeof options.workflowId === 'string' ? { workflowId: options.workflowId } : {}),
+          ...(options.overwrite === true ? { overwrite: true } : {}),
+          ...(options.modelMap !== null && typeof options.modelMap === 'object' && !Array.isArray(options.modelMap)
+            ? { modelMap: options.modelMap as Record<string, string> }
+            : {}),
+        })
       },
 
       remove: workflowId => removeWorkflow(workflowsDir, workflowId),

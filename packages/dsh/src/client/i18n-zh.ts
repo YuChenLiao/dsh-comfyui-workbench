@@ -499,4 +499,12 @@ export const ZH = {
   insertSkillSkeleton: '插入推荐骨架',
   skillPlaceholder: '写下这套工作流的使用经验、提示词约定、推荐采样器/步数或常见坑点（上限 16 KB）…',
   skillSkeleton: '## 适用场景\n- \n\n## 参数与提示词建议\n- 推荐采样 / 步数 / CFG：\n- 提示词写法：\n\n## 常见避坑\n- \n',
+  exportBundle: '导出分享包',
+  exportBundleHint: '导出已脱敏的 .cwb.zip 工作流整包（含模板、schema、备注与专属 Skill）',
+  bundleSummary: '整包预检 · 共需 {nodes} 类节点',
+  bundleMissingNodes: '缺少节点：{names}',
+  bundleCopyNodes: '复制缺失节点',
+  bundleCopiedNodes: '已复制缺失节点列表',
+  bundleModelMapTitle: '缺失模型 · 一键替身映射',
+  bundleKeepOriginal: '（保留原名，稍后手动改）',
 } as const

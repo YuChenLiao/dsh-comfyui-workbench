@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { exportWorkflowBundleUrl } from '../../../client/api.js'
 import type { WorkflowAudit } from '../../../client/api.js'
 import type { WorkflowListItem, WorkflowSurface } from '../../../client/types.js'
 import type { Translate } from '../../../client/i18n.js'
@@ -269,6 +270,23 @@ export function WorkflowRow({
               </>
             ) : (
               <>
+                <button
+                  type="button"
+                  className="cwf-ghost"
+                  disabled={saving}
+                  onClick={() => {
+                    const link = document.createElement('a')
+                    link.href = exportWorkflowBundleUrl(item.workflowId)
+                    link.download = `${item.workflowId}.cwb.zip`
+                    document.body.appendChild(link)
+                    link.click()
+                    link.remove()
+                  }}
+                  title={t('exportBundleHint')}
+                >
+                  <Icon name="download" size={14} />
+                  {t('exportBundle')}
+                </button>
                 <button
                   type="button"
                   className="cwf-ghost"

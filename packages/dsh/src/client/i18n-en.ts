@@ -498,4 +498,12 @@ export const EN = {
   insertSkillSkeleton: 'Insert template',
   skillPlaceholder: 'Document prompt conventions, recommended sampler/steps, or workflow caveats (max 16 KB)...',
   skillSkeleton: '## When to use\n- \n\n## Parameters & prompt notes\n- Recommended sampler / steps / CFG:\n- Prompt style:\n\n## Caveats\n- \n',
+  exportBundle: 'Share (.cwb.zip)',
+  exportBundleHint: 'Export sanitized workflow bundle (.cwb.zip with workflow, schema, meta, and Skill)',
+  bundleSummary: 'Bundle preview · {nodes} node types',
+  bundleMissingNodes: 'Missing nodes: {names}',
+  bundleCopyNodes: 'Copy list',
+  bundleCopiedNodes: 'Copied missing nodes list',
+  bundleModelMapTitle: 'Missing models · Map to local substitute',
+  bundleKeepOriginal: '(Keep original name)',
 } as const

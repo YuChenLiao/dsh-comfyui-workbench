@@ -563,6 +563,33 @@ test('POST /workflows/import：贴 API JSON 能导入，同名覆盖保留备注
       assert.equal((await res.json()).error, 'bad-workflow')
     }
 
+    // 7) 整包导出与导入（GET /workflows/{id}/export-bundle & POST /workflows/import-bundle）
+    const exp = await fetch(`${app.origin}/comfyui-workbench/api/workflows/my-painted-flow/export-bundle`)
+    assert.equal(exp.status, 200)
+    assert.match(String(exp.headers.get('content-type')), /application\/zip/)
+    const bundleBuf = Buffer.from(await exp.arrayBuffer())
+
+    const previewRes = await fetch(`${app.origin}/comfyui-workbench/api/workflows/import-bundle?preview=1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/zip' },
+      body: bundleBuf,
+    })
+    assert.equal(previewRes.status, 200)
+    const previewData = await previewRes.json()
+    assert.equal(previewData.ok, true)
+    assert.equal(previewData.preview, true)
+    assert.equal(previewData.suggestedId, 'my-painted-flow')
+
+    const importedBundle = await fetch(`${app.origin}/comfyui-workbench/api/workflows/import-bundle?workflowId=bundled-copy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/zip' },
+      body: bundleBuf,
+    })
+    assert.equal(importedBundle.status, 200)
+    const importedData = await importedBundle.json()
+    assert.equal(importedData.ok, true)
+    assert.equal(importedData.workflowId, 'bundled-copy')
+
     // 7) 缺 workflow 字段
     const missing = await post({ name: 'x' })
     assert.equal(missing.status, 400)
