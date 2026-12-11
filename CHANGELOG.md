@@ -23,6 +23,13 @@
 - **三模式 `MaskEditor`**：抽离 [mask-canvas.ts](packages/dsh/src/components/panel-gallery/client/mask-canvas.ts)，相册灯箱新增「圈选改图」支持矢量圈选/方框/箭头、自动编号、逐圈批注及**双产物导出**（标注预览 WebP 附入对话 + 二值蒙版 PNG 落盘，连同原图/蒙版路径与归一化 `bbox` 回填输入框）；顶栏新增 4 档比例空白草图板；保留传统红笔涂蒙版切换。
 - **冷启动修复与引导**：修复 `bootstrapWorkflows` 写 `note` 漏写 `description` 与纯 UNET/Diffusion 模型无法一键生成模板的两处问题（补充 CLIP/VAE 缺失精准报错、生成 `quick-unet-txt2img` 与基础 `.skill.md`）；新增只读端口发现 [discover.ts](packages/core/src/comfy/discover.ts)（`POST /service/discover` 探测 `:8188`/`:8000` 与常见安装路径）、动作化 `DoctorModal` 以及自动收起的首启 3 步卡片 [OnboardingStrip.tsx](packages/dsh/src/components/panel-workflow/client/OnboardingStrip.tsx)（含「托管云 / 远程」预留位）。
 
+### 工程化：CI 跨平台与 Node 22 兼容
+
+- **Linux 路径语义**：[artifacts.ts](packages/core/src/run/artifacts.ts) 的 `normalizeFileRef` 补齐盘符（`D:/`）与 UNC 绝对路径识别 —— 此前在 POSIX 上会把 `D:/external/x.png` 误拆成 `subfolder`；[smoke.mjs](tests/smoke.mjs) 的缩略图缓存键改用与生产一致的 `foldPathCase`（`tests/smoke.mjs`），避免大小写敏感平台上键不一致。
+- **测试环境隔离**：[mask-canvas.test.mjs](tests/mask-canvas.test.mjs) 改为经 `lib/client.js` 的 `__test` 消费纯函数（消除唯一一处直接 `import *.ts` 的运行期依赖）；[danbooru.test.mjs](tests/danbooru.test.mjs) 的包内目录护栏用例改为在临时目录构造同构路径，并按 `win32` 模拟校验大小写变体。
+- **Node 22 定时器保活**：[api.ts](packages/core/src/materials/danbooru/api.ts) 的镜像降级请求改用 `AbortController` + ref 住的 `setTimeout`（含 `finally` 清理）替代 `AbortSignal.timeout` —— 后者在 Node 22 下用 unref 定时器，事件循环无其它 ref 句柄时会提前排空，导致"连接已建立但不响应"的超时降级用例被判 canceled。
+- **Linux 特权端口**：[terminal-actions.test.mjs](tests/terminal-actions.test.mjs) 的 `startCommand` 补 `--` 分隔符 —— Linux 上普通用户绑定 `:9` 会 `EACCES` 触发自动换端口并在命令尾部追加 `--port <n>`，缺分隔符时 Node 会把它当 option 直接退出；[workspace.test.mjs](tests/workspace.test.mjs) 的尾随分隔符用例改为裁尾后比对，兼容 POSIX 把 `\` 当普通字符的行为。
+
 ## 0.10.0 — 2026-12-10
 
 插件侧完成 `v0.10.0` Phase 1–5 架构演进、真机链路修复与工程化收口，根发布壳继续保持运行时零依赖与向后兼容。
