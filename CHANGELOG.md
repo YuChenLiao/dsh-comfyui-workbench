@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Unreleased (v0.10.1-dev)
+## 0.10.1 — 2026-12-12
 
 阶段 A 收口：打通人机协作体验闭环，并一次定型 `@cwb/core` / `WorkbenchDriver` 对外契约（ESLint 同步新增单文件 500 行软警告与 800 行硬限制）。
 
