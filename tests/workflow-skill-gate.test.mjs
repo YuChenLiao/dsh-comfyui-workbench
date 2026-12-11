@@ -14,6 +14,7 @@ import path from 'node:path'
 import { after, test } from 'node:test'
 
 import {
+  extractSkillHighlights,
   extractSkillSummary,
   getSharedSkillReadGate,
   pathsOf,
@@ -21,11 +22,13 @@ import {
   readWorkflowSkill,
   removeWorkflow,
   SKILL_MAX_BYTES,
+  SKILL_SOFT_WARN_BYTES,
   SkillReadGate,
   writeWorkflow,
   writeWorkflowSkill,
 } from '../lib/workflow.js'
 import {
+  composeTool,
   listWorkflows,
   rerunTool,
   runBatchTool,
@@ -256,4 +259,208 @@ test('默认 getSharedSkillReadGate 经 getProcessSlot 跨模块共享', () => {
   const g1 = getSharedSkillReadGate()
   const g2 = getProcessSlot('cwb.skillReadGate', () => new SkillReadGate())
   assert.equal(g1, g2)
+})
+
+test('上下文优化：highlights 提纯、section=skill 轻量读、options 裁剪与 4 KB 软提醒', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cwb-skill-opt-'))
+  const outDir = path.join(dir, 'out')
+  cleanup.push(dir)
+  const wf = sampleWorkflow()
+  wf['5'].inputs.sampler_name = 'sampler-35'
+  writeWorkflow(dir, 'opt', wf)
+
+  const md = '# 标题很空洞\n- 必用 Euler a\n- CFG 严格保持 5~7\n'
+  assert.equal(extractSkillSummary(md), '标题很空洞')
+  assert.equal(extractSkillHighlights(md), '必用 Euler a；CFG 严格保持 5~7')
+  const fm = '---\nsummary: Frontmatter 摘要\n---\n# 标题\n- 正文规则\n'
+  assert.equal(extractSkillSummary(fm), 'Frontmatter 摘要')
+
+  const { skillHash: h1, skillAck: ack1, overSoftLimit } = writeWorkflowSkill(dir, 'opt', md)
+  assert.equal(overSoftLimit, false)
+  assert.equal(ack1.length, 12)
+
+  // list 仅透出 skillSummary + skillHighlights，不透出 skillAck 与全文
+  const gate = new SkillReadGate()
+  const manySamplers = Array.from({ length: 40 }, (_, i) => `sampler-${i}`)
+  const deps = makeDeps(dir, outDir, { skillGate: gate, mode: 'with-skill' })
+  deps.client = {
+    ...makeFakeClient(),
+    objectInfo: async () => ({
+      CheckpointLoaderSimple: { input: {}, output: [], output_node: false },
+      CLIPTextEncode: { input: {}, output: [], output_node: false },
+      EmptyLatentImage: { input: {}, output: [], output_node: false },
+      KSampler: { input: { required: { sampler_name: [manySamplers] } }, output: [], output_node: false },
+      SaveImage: { input: {}, output: [], output_node: true },
+    }),
+  }
+
+  const listed = await listWorkflows(deps, {})
+  const item = listed.workflows.find(row => row.workflowId === 'opt')
+  assert.equal(item.skillSummary, '标题很空洞')
+  assert.equal(item.skillHighlights, '必用 Euler a；CFG 严格保持 5~7')
+  assert.equal('skillAck' in item, false)
+
+  // section='nodes' 只看节点清单，不误解锁门禁
+  const wfTool = workflowTool(deps)
+  const nodesOnly = await wfTool.execute({ workflowId: 'opt', section: 'nodes' }, { sessionId: 'sess-opt' })
+  assert.equal(nodesOnly.ok, true)
+  assert.equal('skill' in nodesOnly, false)
+  assert.equal('inputs' in nodesOnly, false)
+  assert.ok(Array.isArray(nodesOnly.nodes))
+  const blockedAfterNodes = await runTool(deps).execute({ workflow: { id: 'opt' }, vars: { prompt: 'hi' } }, { sessionId: 'sess-opt' })
+  assert.equal(blockedAfterNodes.code, 'workflow_skill_unread')
+  assert.equal('skillAck' in blockedAfterNodes, false, '未读拦截绝不能泄露 skillAck')
+  assert.deepEqual(blockedAfterNodes.recommendedInspect, { workflowId: 'opt', section: 'skill' })
+
+  // section='skill' 超轻量读取：不回 inputs / nodes，但直接解锁并给 skillAck
+  const skillOnly = await wfTool.execute({ workflowId: 'opt', section: 'skill' }, { sessionId: 'sess-opt' })
+  assert.equal(skillOnly.ok, true)
+  assert.equal(skillOnly.section, 'skill')
+  assert.equal(skillOnly.skillHash, h1)
+  assert.equal(skillOnly.skillAck, ack1)
+  assert.ok(String(skillOnly.skill).includes('Euler a'))
+  assert.equal('inputs' in skillOnly, false)
+  assert.equal('nodes' in skillOnly, false)
+
+  const okRun = await runTool(deps).execute({ workflow: { id: 'opt' }, vars: { prompt: 'hi' } }, { sessionId: 'sess-opt' })
+  assert.equal(okRun.ok, true)
+
+  // 默认 inspect 对 >25 项的 options 裁剪，传 includeAllOptions: true 返回全量
+  const trimmedInspect = await wfTool.execute({ workflowId: 'opt', section: 'surface' }, { sessionId: 'sess-opt' })
+  assert.equal(typeof trimmedInspect.nodes, 'number', 'section=surface 应省略 nodes 数组清单，只保留数量')
+  assert.equal(Array.isArray(trimmedInspect.nodes), false, 'section=surface 不应返回 nodes 数组')
+  const ckptSlotTrimmed = trimmedInspect.inputs.find(slot => slot.optionsTruncated === true)
+  assert.ok(ckptSlotTrimmed !== undefined, '超过 25 项的枚举应被裁剪')
+  assert.equal(ckptSlotTrimmed.options.length, 25)
+  assert.equal(ckptSlotTrimmed.optionsCount, 40)
+  assert.equal(ckptSlotTrimmed.options.includes('sampler-35'), true, '默认选中项必须保留在裁剪后的预览中')
+
+  const fullInspect = await wfTool.execute({ workflowId: 'opt', includeAllOptions: true }, { sessionId: 'sess-opt' })
+  const ckptSlotFull = fullInspect.inputs.find(slot => slot.optionsCount !== undefined || (Array.isArray(slot.options) && slot.options.length === 40))
+  assert.equal(ckptSlotFull.options.length, 40)
+
+  // 超过 4 KB 软阈值写入成功并给出精简提示
+  const longText = `# 规范\n${'- 规则条目\n'.repeat(300)}`
+  assert.ok(Buffer.byteLength(longText, 'utf8') > SKILL_SOFT_WARN_BYTES)
+  const editRes = await workflowEditTool(deps).execute(
+    { workflowId: 'opt', skill: longText, expectSkillHash: h1 },
+    { sessionId: 'sess-opt' },
+  )
+  assert.equal(editRes.ok, true)
+  assert.ok(editRes.skillBytes > SKILL_SOFT_WARN_BYTES)
+  assert.match(editRes.skillWarning ?? '', /合并精简/)
+  assert.ok(typeof editRes.skillAck === 'string' && editRes.skillAck !== ack1)
+})
+
+test('上下文生命周期保护：skillAck 抗重启自证、拒绝伪造/过期 ack、无 sessionId 不串门、contextEpoch 压缩失效', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cwb-skill-life-'))
+  const outDir = path.join(dir, 'out')
+  cleanup.push(dir)
+  writeWorkflow(dir, 'life', sampleWorkflow())
+  const { skillHash: h1, skillAck: ack1 } = writeWorkflowSkill(dir, 'life', '# 生图守则\n- 保持原生分辨率')
+
+  const gate1 = new SkillReadGate()
+  const deps1 = makeDeps(dir, outDir, { skillGate: gate1, mode: 'with-skill' })
+
+  // 1) 无 sessionId 时，不写入 __default__ 共享池；必须凭 skillAck 自证，防止跨会话穿透
+  await workflowTool(deps1).execute({ workflowId: 'life', section: 'skill' })
+  const anonBlocked = await runTool(deps1).execute({ workflow: { id: 'life' }, vars: { prompt: 'cat' } })
+  assert.equal(anonBlocked.ok, false)
+  assert.equal(anonBlocked.reason, 'missing_session_id')
+
+  const anonAckOk = await runTool(deps1).execute({ workflow: { id: 'life', skillAck: ack1 }, vars: { prompt: 'cat' } })
+  assert.equal(anonAckOk.ok, true)
+
+  // 2) 模拟服务重启（全新 SkillReadGate 实例）：持有正确 skillAck 直接自证放行并自愈缓存
+  const gateAfterRestart = new SkillReadGate()
+  const deps2 = makeDeps(dir, outDir, { skillGate: gateAfterRestart, mode: 'with-skill' })
+  const badAck = await runTool(deps2).execute(
+    { workflow: { id: 'life', skillAck: h1 }, vars: { prompt: 'cat' } },
+    { sessionId: 'sess-r' },
+  )
+  assert.equal(badAck.ok, false)
+  assert.equal(badAck.reason, 'stale_ack', '拿报错里的 skillHash 冒充 skillAck 必须被拦截')
+
+  const validAck = await runTool(deps2).execute(
+    { workflow: { id: 'life', skillAck: ack1 }, vars: { prompt: 'cat' } },
+    { sessionId: 'sess-r' },
+  )
+  assert.equal(validAck.ok, true)
+  // 自愈后同会话后续无需再带 skillAck 也可放行
+  const healed = await runTool(deps2).execute(
+    { workflow: { id: 'life' }, vars: { prompt: 'cat' } },
+    { sessionId: 'sess-r' },
+  )
+  assert.equal(healed.ok, true)
+
+  // 3) 模拟宿主上下文压缩（contextEpoch 变化）：自动失效内存放行状态，提醒轻量重读
+  await workflowTool(deps2).execute({ workflowId: 'life', section: 'skill' }, { sessionId: 'sess-c', contextEpoch: 1 })
+  const preCompact = await runTool(deps2).execute(
+    { workflow: { id: 'life' }, vars: { prompt: 'cat' } },
+    { sessionId: 'sess-c', contextEpoch: 1 },
+  )
+  assert.equal(preCompact.ok, true)
+
+  const compacted = await runTool(deps2).execute(
+    { workflow: { id: 'life' }, vars: { prompt: 'cat' } },
+    { sessionId: 'sess-c', contextEpoch: 2 },
+  )
+  assert.equal(compacted.ok, false)
+  assert.equal(compacted.reason, 'context_compacted')
+
+  // 若压缩摘要里保留了 skillAck，也可凭 skillAck 在新 epoch 下自证放行
+  const compactedWithAck = await runBatchTool(deps2).execute(
+    { workflow: { id: 'life', skillAck: ack1 }, runs: [{ vars: { prompt: 'cat' } }] },
+    { sessionId: 'sess-c', contextEpoch: 2 },
+  )
+  assert.equal(compactedWithAck.ok, true)
+})
+
+test('跨工具协同：comfyui_compose 提醒未读 Skill，comfyui_rerun 改参且未读时附轻量 skillHint', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cwb-skill-cross-'))
+  const outDir = path.join(dir, 'out')
+  cleanup.push(dir)
+  writeWorkflow(dir, 'flow', sampleWorkflow())
+  writeWorkflowSkill(dir, 'flow', '# 协同模板\n- 不要使用负向 embedding')
+
+  const sampleImg = path.join(outDir, 'sample.png')
+  fs.mkdirSync(outDir, { recursive: true })
+  fs.writeFileSync(sampleImg, 'png')
+  fs.writeFileSync(`${sampleImg}.json`, JSON.stringify({ workflowId: 'flow', vars: { prompt: 'old' } }))
+
+  const gate = new SkillReadGate()
+  const deps = makeDeps(dir, outDir, { skillGate: gate, mode: 'with-skill' })
+
+  const composedUnread = await composeTool(deps).execute(
+    { workflowId: 'flow', prompt: 'a girl' },
+    { sessionId: 'sess-x' },
+  )
+  assert.equal(composedUnread.ok, true)
+  assert.equal(composedUnread.hasSkill, true)
+  assert.equal(composedUnread.skillUnread, true)
+  assert.equal(composedUnread.skillSummary, '协同模板')
+  assert.equal(composedUnread.skillHighlights, '不要使用负向 embedding')
+  assert.equal('skillAck' in composedUnread, false)
+  assert.match(composedUnread.next, /section: "skill"/)
+
+  // 未读状态下用 rerun 改 vars：不拦截，但给轻量 skillHint
+  const rerunWithVars = await rerunTool(deps).execute(
+    { from: sampleImg, vars: { prompt: 'new girl' } },
+    { sessionId: 'sess-x' },
+  )
+  assert.equal(rerunWithVars.ok, true)
+  assert.match(rerunWithVars.skillHint ?? '', /不要使用负向 embedding/)
+
+  // 读过之后再调 compose 与 rerun：不再标记未读或冗余提示
+  await workflowTool(deps).execute({ workflowId: 'flow', section: 'skill' }, { sessionId: 'sess-x' })
+  const composedRead = await composeTool(deps).execute(
+    { workflowId: 'flow', prompt: 'a girl' },
+    { sessionId: 'sess-x' },
+  )
+  assert.equal('skillUnread' in composedRead, false)
+  const rerunAfterRead = await rerunTool(deps).execute(
+    { from: sampleImg, vars: { prompt: 'new girl' } },
+    { sessionId: 'sess-x' },
+  )
+  assert.equal('skillHint' in rerunAfterRead, false)
 })

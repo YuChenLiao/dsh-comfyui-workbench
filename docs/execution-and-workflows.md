@@ -16,7 +16,7 @@
   - `<id>.json`：API 格式工作流本体；
   - `<id>.meta.json`：启用状态、标题/备注、`tags`、`presets`（`updatedBy: 'user' | 'agent'`）；
   - `<id>.schema.json`：可选人工或模型固化声明（绑 `workflowHash`）；
-  - `<id>.skill.md`：工作流专属使用经验（Markdown，上限 16 KB），由 [skill.ts](../packages/core/src/workflow/skill.ts) 与 `SkillReadGate`（经 `getProcessSlot('cwb.skillReadGate')` 跨 bundle 共享）管理必读门禁（`workflowSkillGate: 'with-skill' | 'always' | 'off'`），写回支持 `expectSkillHash` 乐观锁与 `append`/`replace`；
+  - `<id>.skill.md`：工作流专属使用经验（Markdown，硬上限 16 KB，软预警 4 KB），由 [skill.ts](../packages/core/src/workflow/skill.ts) 与 `SkillReadGate`（经 `getProcessSlot('cwb.skillReadGate')` 跨 bundle 共享）管理必读门禁（`workflowSkillGate: 'with-skill' | 'always' | 'off'`），支持 `section: 'skill' | 'surface' | 'nodes' | 'all'` 按需局部读取、`options` 25 项裁剪、`workflow.skillAck` 上下文自证与 `contextEpoch` 压缩失效保护，写回支持 `expectSkillHash` 乐观锁与 `append`/`replace`；
   - `.cwb.zip` 整包（`cwb-workflow-bundle/v1`，[bundle.ts](../packages/core/src/workflow/bundle.ts)）：导出时自动清零 `secret` 槽位与本机绝对路径，导入时两阶段预检缺失节点/模型并支持 `modelMap` 替身映射。
 
 ### 1.2 离线纯同步反推（`inferSurface`）

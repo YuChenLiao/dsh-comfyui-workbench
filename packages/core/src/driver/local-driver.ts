@@ -290,7 +290,12 @@ export function createLocalDriver(deps: LocalDriverDeps): WorkbenchDriver {
         const entry = readEntry(workflowsDir, workflowId)
         if (entry === undefined) throw new Error(`没有这个工作流：${workflowId}`)
         const written = writeWorkflowSkill(workflowsDir, workflowId, skill, options)
-        return { skillHash: written.skillHash }
+        return {
+          skillHash: written.skillHash,
+          skillAck: written.skillAck,
+          bytes: written.bytes,
+          overSoftLimit: written.overSoftLimit,
+        }
       },
 
       exportBundle: workflowId => exportWorkflowBundle(workflowsDir, workflowId),

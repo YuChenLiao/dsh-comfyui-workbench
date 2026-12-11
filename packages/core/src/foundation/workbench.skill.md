@@ -12,19 +12,19 @@
 
 ## 3 分钟高频速查（`run / batch / rerun / workflow / assets`）
 
-- **`workflow`**：`comfyui_workflow` 不带参数列清单；给 `workflowId` 看 IO 反推 v2 槽位（自动裁剪孤立僵尸节点、支持 `CFGGuider`/`FluxGuidance`/视频与 1:N `bind`，联机经 `/object_info` 补全 `options`/`min`/`max`/`step`/`hint`；若模板已改动会提示 `schemaStale`）；`audit: true` 体检全库（覆盖 `CheckpointLoaderSimple` 与 `UNETLoader`/`DiffusionModelLoader`，自动跳过 `{{...}}` 占位符）；`models: true | 'lora'` 盘点本机模型与 `<插件数据目录>/loras.json` 触发词；刚放入新 LoRA 时传 `refresh: true`（或遇缺模型/未知 LoRA 报错自动刷新重检，免改 schema、免重启）。
-- **`run`**：`comfyui_run { workflow: { id }, preset?, vars?, outputPath?, tags?, wait? }`。`outputPath` 传**相对路径**时强制按当前会话项目根（`sessionDir`）解析，无会话根会直接拒绝（避免落进 DSH profile `cwd`）。服务未起会自动拉起（撞非 ComfyUI 端口会在本机回环顺延换端口并全链路跟随）。`comfyui_run` 与 `batch`/`rerun` 统一输出 JSON，供对话卡片实时显示 `/ws` 采样进度与潜空间预览。
-- **`batch`**：`comfyui_run_batch { workflow: { id }, grid: { cfg: [5, 7], ... } }` 或 `runs: [...]`，最多 20 条，按工作流分组连跑避免反复重载底模，出完汇总通知一次；中途取消会立即停止后续提交。
+- **`workflow`**：`comfyui_workflow` 不带参数列清单（附 `skillSummary`/`skillHighlights`）；给 `workflowId` 看 IO 反推 v2 槽位（支持 `section: "skill" | "surface" | "nodes" | "all"` 按需局部读取；`options` 默认裁剪前 25 项，查全量可传 `includeAllOptions: true` 或走 `models: true`）；`audit: true` 体检全库（覆盖 `CheckpointLoaderSimple` 与 `UNETLoader`/`DiffusionModelLoader`，自动跳过 `{{...}}` 占位符）；`models: true | 'lora'` 盘点本机模型与 `<插件数据目录>/loras.json` 触发词；刚放入新 LoRA 时传 `refresh: true`。
+- **`run`**：`comfyui_run { workflow: { id, skillAck? }, preset?, vars?, outputPath?, tags?, wait? }`。`outputPath` 传**相对路径**时强制按当前会话项目根（`sessionDir`）解析，无会话根会直接拒绝（避免落进 DSH profile `cwd`）。服务未起会自动拉起（撞非 ComfyUI 端口会在本机回环顺延换端口并全链路跟随）。`comfyui_run` 与 `batch`/`rerun` 统一输出 JSON，供对话卡片实时显示 `/ws` 采样进度与潜空间预览。
+- **`batch`**：`comfyui_run_batch { workflow: { id, skillAck? }, grid: { cfg: [5, 7], ... } }` 或 `runs: [...]`，最多 20 条，按工作流分组连跑避免反复重载底模，出完汇总通知一次；中途取消会立即停止后续提交。
 - **`rerun`**：`comfyui_rerun { from, vars?, seed?, count? }` 从 sidecar 复现或做变体（自动匹配 `seed`/`noise_seed`）。路径类/自定义输出节点只要 `/history` 有输出一律经 `/view` 拉回目标目录并补齐 sidecar，无法通过 `/view` 拉回时会显式告警。
 - **`assets`**：产物与相册支持 `excludeRoots` / `autoRoots` 排除 profile `cwd` / `QQ` 等自动根，并支持规范路径与可选 SHA-256 内容去重。
 
 ## 跑一次图的标准路径
 
-1. `comfyui_workflow` 列清单挑模板 —— 看 `models.primary`（底模）、`description`（用途）、`hasSkill`/`skillSummary`（是否附带专属经验）与可用的 `presets`（预设名）；找吃图模板传 `{ inputs: "image" }`。
+1. `comfyui_workflow` 列清单挑模板 —— 看 `models.primary`（底模）、`description`（用途）、`hasSkill`/`skillSummary`/`skillHighlights`（专属经验要点）与可用的 `presets`（预设名）；找吃图模板传 `{ inputs: "image" }`。
 2. 需要查本机模型或 LoRA 触发词时调 `comfyui_workflow { models: true }`（或传 `'lora'` / `'checkpoint'`）。
-3. **先读后跑**：首次使用（或工具报 `workflow_skill_unread`）时调用 `comfyui_workflow { workflowId }` 读全量 `inputs` 槽位与专属 `skill` 经验；读过同一 `skillHash` 后同会话直接放行。
-4. `comfyui_run { workflow: { id }, preset?, vars: {...}, tags? }`；批量扫参直接用 `comfyui_run_batch { workflow: { id }, grid: {...} }`。若踩到坑并总结出更优参数/提示词套路，用 `comfyui_workflow_edit { workflowId, skill, skillMode: "append" | "replace", expectSkillHash? }` 反写回 `<id>.skill.md`（上限 16 KB）。
-5. 按返回路径读原图；微调重跑用 `comfyui_rerun`（`rerun` 对 Skill 门禁显式豁免）。若用户从相册用「圈选改图」传来了标注图 + 原图路径 + 二值蒙版路径 + `#1` 归一化 `bbox` 坐标与批注，直接结合标注图语义与 `bbox`/蒙版映射 `comfyui_compose` 或 `comfyui_run` 的重绘槽位。
+3. **先读后跑**：首次使用（或工具报 `workflow_skill_unread`）时调用 `comfyui_workflow { workflowId }` 读 `inputs` 槽位与专属 `skill` 经验；若只需复核/补读经验（例如 Skill 已更新或上下文已压缩），传 `section: "skill"` 即可免重拉全量槽位与节点清单。拿到 `skillAck` 后可在 `comfyui_run` 的 `workflow.skillAck` 中传入，抵抗服务重启或会话裁剪。
+4. `comfyui_run { workflow: { id, skillAck? }, preset?, vars: {...}, tags? }`；批量扫参直接用 `comfyui_run_batch`。若踩到坑并总结出更优参数/提示词套路，用 `comfyui_workflow_edit { workflowId, skill, skillMode: "append" | "replace", expectSkillHash? }` 反写回 `<id>.skill.md`（硬上限 16 KB，建议 ≤ 4 KB，顶部放硬约束红线、超 4 KB 时请用 `replace` 合并去重）。
+5. 按返回路径读原图；微调重跑用 `comfyui_rerun`（`rerun` 对 Skill 门禁显式豁免，未读模板下改 `vars` 时会附带轻量 `skillHint`）。若用户从相册用「圈选改图」传来了标注图 + 原图路径 + 二值蒙版路径 + `#1` 归一化 `bbox` 坐标与批注，直接结合标注图语义与 `bbox`/蒙版映射 `comfyui_compose` 或 `comfyui_run` 的重绘槽位。
 
 ## 三种常见误用
 

@@ -57,6 +57,19 @@ export function workflowTool(deps: ToolDeps): ToolSpec {
       properties: {
         workflowId: { type: 'string', description: '工作流 id。给了它就看这套模板的细节，不是列表。' },
         nodeId: { type: 'string', description: '只看这一个节点（**必须同时给 workflowId**）。' },
+        section: {
+          type: 'string',
+          enum: ['all', 'surface', 'skill', 'nodes'],
+          description:
+            '配合 workflowId 局部读取以节省上下文：'
+            + '"skill" 只读专属经验与 skillAck（重读或门禁复核首选）；'
+            + '"surface" 读输入输出面与经验（省略 nodes 清单）；'
+            + '"nodes" 只看节点清单；默认 "all"。',
+        },
+        includeAllOptions: {
+          type: 'boolean',
+          description: '槽位枚举（如模型列表）默认裁剪至前 25 项；传 true 返回全量 options。',
+        },
         audit: { type: 'boolean', description: '体检全库：扫所有模板，报告缺节点与缺模型的情况。**给了它就忽略 workflowId。**' },
         q: { type: 'string', description: '列表时按标题 / 备注 / 模型名过滤（不区分大小写）。' },
         inputs: {

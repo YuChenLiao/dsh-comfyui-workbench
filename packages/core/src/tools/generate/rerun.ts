@@ -23,6 +23,7 @@ import type { ToolDeps, ToolSpec } from '../types.js'
 import { resolveOutputDir } from '../../foundation/paths.js'
 import type { RunOutcome } from '../../run/index.js'
 import { recordArtifacts, sweepRun, watchRun } from '../../run/index.js'
+import { getSharedSkillReadGate } from '../../workflow/index.js'
 import { loadWorkflowForBatch } from './run.js'
 
 /** 一次最多出几张。 */
@@ -443,11 +444,29 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
 
       // 显式传了 seed 但这个工作流根本没有 seed 槽位：得说清，否则模型以为改了参数
       const seedIgnored = seedArg !== undefined && seedSlot === undefined
+      const changedVars = Object.keys(overrides).length > 0
+      const skillText = loaded.skillHighlights || loaded.skillSummary
+      const unreadWithVars = changedVars
+        && loaded.fromLibrary
+        && loaded.skillHash !== undefined
+        && skillText !== undefined
+        && skillText !== ''
+        && !(deps.skillGate ?? getSharedSkillReadGate()).hasRead({
+          sessionId: exec?.sessionId,
+          contextEpoch: exec?.contextEpoch,
+          workflowId: loaded.workflowId,
+          currentHash: loaded.skillHash,
+        })
 
       return {
         ok: true,
         workflowId: loaded.workflowId,
         ...(seedIgnored ? { note: '没有识别到 seed / noise_seed 槽位，seed 参数已忽略（若该工作流的种子槽位用了别的名字，请用 vars 直接传）。' } : {}),
+        ...(unreadWithVars
+          ? {
+            skillHint: `该模板附有专属经验（${skillText}）；如需查看完整约束，可调 comfyui_workflow({ workflowId: "${loaded.workflowId}", section: "skill" })。`,
+          }
+          : {}),
         count: submitted.length,
         promptIds: submitted.map(item => item.promptId),
         // 工作流没有 seed 槽位时 item.seed 是 undefined：数组里的 undefined 会让宿主的

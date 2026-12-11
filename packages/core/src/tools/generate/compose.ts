@@ -14,7 +14,8 @@ import path from 'node:path'
 import type { MaterialRegistry } from '../../materials/types.js'
 import type { MaterialItem, ToolDeps, ToolSpec } from '../types.js'
 import { asRecord, asString } from '../types.js'
-import { readEntry } from '../../workflow/index.js'
+import { getSharedSkillReadGate, readEntry } from '../../workflow/index.js'
+import type { WorkflowSkill } from '../../workflow/index.js'
 import type { IOSlot } from '../../workflow/types.js'
 import { buildPrompt } from './compose-prompt.js'
 import { planSlots, ROLE_CN } from './compose-slots.js'
@@ -74,11 +75,11 @@ function imageSlotsOf(inputs: readonly IOSlot[]): IOSlot[] {
 function pickWorkflow(
   deps: ToolDeps,
   roles: readonly MaterialRole[],
-): { workflowId: string; inputs: IOSlot[]; matched: number } | undefined {
+): { workflowId: string; inputs: IOSlot[]; matched: number; skill?: WorkflowSkill } | undefined {
   const names = requireList(deps.workflowsDir)
   if (names === undefined) return undefined
 
-  interface Candidate { workflowId: string; inputs: IOSlot[]; imageCount: number; matched: number }
+  interface Candidate { workflowId: string; inputs: IOSlot[]; imageCount: number; matched: number; skill?: WorkflowSkill }
   const candidates: Candidate[] = []
 
   for (const workflowId of names) {
@@ -100,7 +101,7 @@ function pickWorkflow(
     // 有素材要放，却一个都没靠语义匹配上：这个工作流跟这组素材没关系
     if (roles.length > 0 && matched === 0) continue
     if (roles.length > 0 && imageCount === 0) continue
-    candidates.push({ workflowId, inputs, imageCount, matched })
+    candidates.push({ workflowId, inputs, imageCount, matched, ...(entry.skill === undefined ? {} : { skill: entry.skill }) })
   }
 
   if (candidates.length === 0) return undefined
@@ -112,7 +113,12 @@ function pickWorkflow(
     return Math.abs(a.imageCount - roles.length) - Math.abs(b.imageCount - roles.length) || a.workflowId.localeCompare(b.workflowId)
   })
   const best = candidates[0]
-  return best === undefined ? undefined : { workflowId: best.workflowId, inputs: best.inputs, matched: best.matched }
+  return best === undefined ? undefined : {
+    workflowId: best.workflowId,
+    inputs: best.inputs,
+    matched: best.matched,
+    ...(best.skill === undefined ? {} : { skill: best.skill }),
+  }
 }
 
 /** 提示词槽：只认「明确是正向」的那个，宁可退回模板默认也不塞进别的文本槽。 */
@@ -281,7 +287,7 @@ export function composeTool(deps: ToolDeps): ToolSpec {
       },
     },
     outputSchema: { type: 'object', additionalProperties: true },
-    execute: async args => {
+    execute: async (args, exec) => {
       const registry: MaterialLookupSource | undefined = deps.driver?.materials ?? deps.getMaterialRegistry?.()
       const uploads = deps.uploadsDir?.() ?? deps.driver?.materials.uploadsDir() ?? deps.outputDir
       const size = asString(args.size) === 'thumb' ? 'thumb' : 'full'
@@ -371,13 +377,15 @@ export function composeTool(deps: ToolDeps): ToolSpec {
       const workflowIdArg = asString(args.workflowId).trim()
       let workflowId = workflowIdArg
       let inputs: IOSlot[]
+      let selectedSkill: WorkflowSkill | undefined
       if (workflowId !== '') {
-        const entry = readEntry(deps.workflowsDir, workflowId)
+        const entry = deps.driver !== undefined ? deps.driver.workflows.get(workflowId) : readEntry(deps.workflowsDir, workflowId)
         if (entry === undefined) {
           return { ok: false, error: `没有这个工作流：${workflowId}。先用 comfyui_workflow 看有哪些。` }
         }
         if (!entry.surface.enabled) return { ok: false, error: `工作流 ${workflowId} 已被停用。` }
         inputs = entry.surface.inputs
+        selectedSkill = entry.skill
       } else {
         if (
           wanted.length === 0
@@ -404,6 +412,7 @@ export function composeTool(deps: ToolDeps): ToolSpec {
         }
         workflowId = picked.workflowId
         inputs = picked.inputs
+        selectedSkill = picked.skill
         assumptions.push(
           `没指定工作流，按槽位语义匹配挑了 ${workflowId}（${picked.matched} 个槽位有语义依据）`,
         )
@@ -460,6 +469,22 @@ export function composeTool(deps: ToolDeps): ToolSpec {
         .filter(slot => slot.required === true && vars[slot.name] === undefined)
         .map(slot => slot.name)
 
+      const gateMode = deps.workflowSkillGate?.() ?? 'with-skill'
+      const skillUnread = selectedSkill !== undefined
+        && gateMode !== 'off'
+        && !(deps.skillGate ?? getSharedSkillReadGate()).hasRead({
+          sessionId: exec?.sessionId,
+          contextEpoch: exec?.contextEpoch,
+          workflowId,
+          currentHash: selectedSkill.hash,
+        })
+      if (skillUnread && selectedSkill !== undefined) {
+        const preview = selectedSkill.highlights || selectedSkill.summary
+        assumptions.push(
+          `工作流 ${workflowId} 附有专属 Skill（${preview}），当前会话尚未读取；提交 comfyui_run 前需先调用 comfyui_workflow({ workflowId: "${workflowId}", section: "skill" })。`,
+        )
+      }
+
       return {
         ok: true,
         call: { workflow: { id: workflowId }, vars },
@@ -467,8 +492,18 @@ export function composeTool(deps: ToolDeps): ToolSpec {
         dropped: plan.dropped.map(role => ({ role, why: '工作流没有多余的图槽放它' })),
         assumptions,
         unfilled,
+        ...(selectedSkill === undefined ? {} : {
+          hasSkill: true,
+          skillSummary: selectedSkill.summary,
+          ...(selectedSkill.highlights === '' || selectedSkill.highlights === selectedSkill.summary
+            ? {}
+            : { skillHighlights: selectedSkill.highlights }),
+          ...(skillUnread ? { skillUnread: true, recommendedInspect: { workflowId, section: 'skill' } } : {}),
+        }),
         ...(costumeId === '' ? {} : { costumeSource }),
-        next: '把 call 原样交给 comfyui_run',
+        next: skillUnread
+          ? `先调 comfyui_workflow({ workflowId: "${workflowId}", section: "skill" }) 确认约束，再把 call 交给 comfyui_run`
+          : '把 call 原样交给 comfyui_run',
       }
     },
   }

@@ -64,7 +64,7 @@ function expandGrid(grid: Record<string, unknown>, limit: number): Record<string
 /** 一条提交请求。 */
 interface RunItem {
   /** 工作流 id 或路径；不填则用外层 workflow。 */
-  workflow?: { id?: string; path?: string }
+  workflow?: { id?: string; path?: string; skillAck?: string }
   vars?: Record<string, unknown>
   outputPath?: string
 }
@@ -77,7 +77,9 @@ interface RunResultItem {
   workflowId?: string
   error?: string
   code?: string
+  reason?: string
   skillHash?: string
+  recommendedInspect?: { workflowId: string; section: 'skill' }
   /** wait=true 且到时仍未出图。已挂后台通知，不会丢。 */
   pending?: boolean
   /** wait=true 且已出图时的产物路径。 */
@@ -127,8 +129,18 @@ function defaultPromptWarning(
 
 /** 从外层和内层合成工作流标识。 */
 function mergeWorkflow(outer: unknown, inner: unknown): unknown {
-  if (inner !== undefined && inner !== null) return inner
-  return outer
+  if (inner === undefined || inner === null) return outer
+  const outRec = asRecord(outer)
+  const inRec = asRecord(inner)
+  if (
+    typeof inRec.id === 'string'
+    && inRec.id === outRec.id
+    && inRec.skillAck === undefined
+    && typeof outRec.skillAck === 'string'
+  ) {
+    return { ...inRec, skillAck: outRec.skillAck }
+  }
+  return inner
 }
 
 /**
@@ -159,7 +171,14 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
             '共用工作流，**优先用 {"id":"sdxl"}** —— 配合各条的 vars 改参数。'
             + '{"path":"…"} 只用于目录之外的临时文件且必须是 API 格式（UI 格式要先在 ComfyUI 里「Export (API)」）。'
             + '各条可各自覆盖。',
-          properties: { id: { type: 'string' }, path: { type: 'string' } },
+          properties: {
+            id: { type: 'string' },
+            path: { type: 'string' },
+            skillAck: {
+              type: 'string',
+              description: '可选：comfyui_workflow inspect 返回的 skillAck 凭证（证明当前上下文已读 Skill，抵抗服务重启与上下文压缩）。',
+            },
+          },
         },
         vars: {
           type: 'object',
@@ -179,7 +198,14 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
               workflow: {
                 type: 'object',
                 description: '这一条单独指定的工作流，覆盖外层。',
-                properties: { id: { type: 'string' }, path: { type: 'string' } },
+                properties: {
+                  id: { type: 'string' },
+                  path: { type: 'string' },
+                  skillAck: {
+                    type: 'string',
+                    description: '可选：comfyui_workflow inspect 返回的 skillAck 凭证。',
+                  },
+                },
               },
               vars: { type: 'object', description: '变量绑定，键必须是该工作流声明过的输入名；会覆盖顶层 vars 的同名键。', additionalProperties: true },
               outputPath: { type: 'string', description: '这一条的产物目录（仅接受目录路径，不要带文件名）；不填用顶层 outputPath 或会话目录。' },
@@ -301,15 +327,25 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
           const workflowArg = mergeWorkflow(args.workflow, item.workflow)
           const loaded = await loadForBatch(deps, workflowArg)
           if (loaded.fromLibrary) {
+            const ack = asString(asRecord(workflowArg).skillAck)
             const gateCheck = (deps.skillGate ?? getSharedSkillReadGate()).check({
               mode: deps.workflowSkillGate?.() ?? 'with-skill',
               sessionId: exec?.sessionId,
+              contextEpoch: exec?.contextEpoch,
               workflowId: loaded.workflowId,
               currentHash: loaded.skillHash,
+              ...(ack === '' ? {} : { ack }),
+              ...(loaded.skillAck === undefined ? {} : { expectedAck: loaded.skillAck }),
             })
             if (!gateCheck.allowed) {
-              const err = new Error(gateCheck.message) as Error & { code?: string; workflowId?: string; skillHash?: string }
+              const err = new Error(gateCheck.message) as Error & {
+                code?: string
+                reason?: string
+                workflowId?: string
+                skillHash?: string
+              }
               err.code = gateCheck.code
+              err.reason = gateCheck.reason
               err.workflowId = gateCheck.workflowId
               if (gateCheck.skillHash !== undefined) err.skillHash = gateCheck.skillHash
               throw err
@@ -474,13 +510,17 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
           // 单条失败不中断：把错误记在这一条上，继续下一条
           const code = codeOf(error) === '' ? 'run_failed' : codeOf(error)
           const message = error instanceof Error ? error.message : String(error)
-          const bag = error as { workflowId?: unknown; skillHash?: unknown } | null
+          const bag = error as { workflowId?: unknown; skillHash?: unknown; reason?: unknown } | null
           items.push({
             index,
             ok: false,
             code,
+            ...(typeof bag?.reason === 'string' ? { reason: bag.reason } : {}),
             ...(typeof bag?.workflowId === 'string' ? { workflowId: bag.workflowId } : {}),
             ...(typeof bag?.skillHash === 'string' ? { skillHash: bag.skillHash } : {}),
+            ...(code === 'workflow_skill_unread' && typeof bag?.workflowId === 'string'
+              ? { recommendedInspect: { workflowId: bag.workflowId, section: 'skill' } }
+              : {}),
             error: message,
           })
           collector?.settle({ promptId: activePromptId ?? `failed-${index}`, index, ok: false, text: message })

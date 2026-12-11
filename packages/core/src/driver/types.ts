@@ -91,7 +91,11 @@ export interface DriverWorkflows {
   updateMeta: (workflowId: string, patch: Partial<WorkflowMeta>, options?: { updatedBy?: 'user' | 'agent' }) => WorkflowMeta
   updateSchema: (workflowId: string, schema: WorkflowSchema, expectHash: string) => { schema: WorkflowSchema; workflowHash: string }
   updateWorkflow: (workflowId: string, workflow: ApiWorkflow, expectHash: string) => { workflowHash: string }
-  updateSkill?: (workflowId: string, skill: string, options?: { mode?: 'replace' | 'append'; expectSkillHash?: string }) => { skillHash: string }
+  updateSkill?: (
+    workflowId: string,
+    skill: string,
+    options?: { mode?: 'replace' | 'append'; expectSkillHash?: string },
+  ) => { skillHash: string; skillAck: string; bytes: number; overSoftLimit: boolean }
   exportBundle?: (workflowId: string, options?: Record<string, unknown>) => unknown
   importBundle?: (buffer: Buffer, options?: Record<string, unknown>) => Promise<unknown>
   remove: (workflowId: string) => boolean

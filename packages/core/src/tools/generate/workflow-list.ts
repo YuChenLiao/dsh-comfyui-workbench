@@ -14,12 +14,13 @@ import type { ToolDeps } from '../types.js'
 export function toModelItem(
   surface: WorkflowIOSurface,
   presetNames: readonly string[] = [],
-  skill?: { hash?: string; summary?: string },
+  skill?: { hash?: string; summary?: string; highlights?: string },
 ): Record<string, unknown> {
   const primary = surface.models.find(model => model.primary === true) ?? surface.models[0]
   const others = surface.models.filter(model => model !== primary).map(model => model.name)
   const hasSkill = skill !== undefined
   const skillSummary = typeof skill?.summary === 'string' ? skill.summary : ''
+  const skillHighlights = typeof skill?.highlights === 'string' ? skill.highlights : ''
   return {
     workflowId: surface.workflowId,
     title: surface.title,
@@ -27,6 +28,7 @@ export function toModelItem(
     undescribed: surface.description === '',
     hasSkill,
     ...(skillSummary === '' ? {} : { skillSummary }),
+    ...(skillHighlights === '' || skillHighlights === skillSummary ? {} : { skillHighlights }),
     models: {
       primary: primary?.name ?? '',
       kind: primary?.kind ?? '',

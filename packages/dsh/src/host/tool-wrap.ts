@@ -35,6 +35,19 @@ function extractSessionId(agent: unknown): string | undefined {
   return typeof id === 'string' && id !== '' ? id : undefined
 }
 
+function extractContextEpoch(agent: unknown): string | number | undefined {
+  if (agent === null || agent === undefined || typeof agent !== 'object') return undefined
+  const session = (agent as { session?: unknown }).session
+  if (session === null || session === undefined || typeof session !== 'object') return undefined
+  const rec = session as Record<string, unknown>
+  for (const key of ['contextEpoch', 'compactionSeq', 'compactionCount', 'epoch']) {
+    const val = rec[key]
+    if (typeof val === 'number' && Number.isFinite(val)) return val
+    if (typeof val === 'string' && val.trim() !== '') return val.trim()
+  }
+  return undefined
+}
+
 /**
  * 将宿主无关 `ToolSpec` 适配为 DSH 宿主工具规格：
  *   1. 统一挂载 DSH 要求的 `output: { schema, render }`（结构化 JSON 文本供模型与 ToolRunCard 共用）；
@@ -59,6 +72,7 @@ export function wrapToolForDsh(
       const sessionDir = exec?.sessionDir ?? deps.resolveSessionDirFor?.(exec?.agent)
       const outputDir = exec?.outputDir ?? deps.resolveOutputDirFor?.(exec?.agent)
       const sessionId = exec?.sessionId ?? extractSessionId(exec?.agent)
+      const contextEpoch = exec?.contextEpoch ?? extractContextEpoch(exec?.agent)
       const agent = exec?.agent as NotifyTarget | undefined
       const deliverNotice = exec?.deliverNotice ?? (
         agent !== undefined && typeof agent.followup === 'function'
@@ -80,6 +94,7 @@ export function wrapToolForDsh(
         ...(sessionDir === undefined ? {} : { sessionDir }),
         ...(outputDir === undefined ? {} : { outputDir }),
         ...(sessionId === undefined ? {} : { sessionId }),
+        ...(contextEpoch === undefined ? {} : { contextEpoch }),
         ...(deliverNotice === undefined ? {} : { deliverNotice }),
         ...(onDeliverables === undefined ? {} : { onDeliverables }),
       }

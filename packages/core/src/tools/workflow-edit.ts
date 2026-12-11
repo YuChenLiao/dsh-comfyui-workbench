@@ -197,7 +197,10 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
         expectHash: { type: 'string', description: 'persist=true 或写 schema 时必填：读取时拿到的 workflowHash' },
         skill: {
           type: 'string',
-          description: '工作流专属使用经验（Markdown，上限 16 KB），落盘到 <id>.skill.md。写明坑点、参数搭配、推荐采样器/提示词写法；空串表示清空（append 除外）。',
+          description:
+            '工作流专属使用经验（Markdown，硬上限 16 KB，建议控制在 4 KB 内），落盘到 <id>.skill.md。'
+            + '推荐顶部写硬约束红线（参数范围/触发词/禁忌，可选 YAML frontmatter summary），下方放调参心得；'
+            + '避免流水账式 append，条目变长时请用 replace 合并去重。空串表示清空（append 除外）。',
         },
         skillMode: {
           type: 'string',
@@ -407,6 +410,9 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
       // ── 写入工作流专属 Skill（<id>.skill.md） ──
       let skillUpdated = false
       let nextSkillHash = entry.skill?.hash ?? ''
+      let nextSkillAck = entry.skill?.ack ?? ''
+      let nextSkillBytes = entry.skill?.bytes ?? 0
+      let overSoftLimit = false
       if (typeof args.skill === 'string') {
         const skillMode = args.skillMode === 'append' ? 'append' : 'replace'
         const expectSkillHash = typeof args.expectSkillHash === 'string' ? args.expectSkillHash.trim() : undefined
@@ -417,16 +423,22 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
               ...(expectSkillHash === undefined ? {} : { expectSkillHash }),
             })
             nextSkillHash = res.skillHash
+            nextSkillAck = res.skillAck
+            nextSkillBytes = res.bytes
+            overSoftLimit = res.overSoftLimit
           } else {
             const res = writeWorkflowSkill(deps.workflowsDir, workflowId, args.skill, {
               mode: skillMode,
               ...(expectSkillHash === undefined ? {} : { expectSkillHash }),
             })
             nextSkillHash = res.skillHash
+            nextSkillAck = res.skillAck
+            nextSkillBytes = res.bytes
+            overSoftLimit = res.overSoftLimit
           }
           // 刷新本会话已读哈希；其他会话持有的旧 hash 会自动失效并在下次运行前触发重读
           const gate = deps.skillGate ?? getSharedSkillReadGate()
-          gate.markRead(exec?.sessionId, workflowId, nextSkillHash)
+          gate.markRead(exec?.sessionId, workflowId, nextSkillHash, exec?.contextEpoch)
           skillUpdated = true
         } catch (error) {
           if (error instanceof WorkflowSkillHashError) {
@@ -453,6 +465,10 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
         }
       }
 
+      const softWarning = skillUpdated && overSoftLimit
+        ? `当前 Skill 已达 ${(nextSkillBytes / 1024).toFixed(1)} KB（建议 ≤ 4 KB，上限 16 KB）；下次更新请用 skillMode: "replace" 合并精简条目，避免挤占上下文。`
+        : undefined
+
       return {
         ok: true,
         workflowId,
@@ -462,10 +478,15 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
         schemaUpdated,
         skillUpdated,
         ...(nextSkillHash === '' ? {} : { skillHash: nextSkillHash }),
+        ...(nextSkillAck === '' ? {} : { skillAck: nextSkillAck }),
+        ...(skillUpdated ? { skillBytes: nextSkillBytes } : {}),
+        ...(softWarning === undefined ? {} : { skillWarning: softWarning }),
         scope: persisted ? 'template' : 'next-run',
-        hint: persisted || schemaUpdated || skillUpdated
-          ? '已写回模板/schema/Skill，之后的运行会按最新定义生效。'
-          : '只对下一次运行生效；要写回模板请再调用一次并带 persist + expectHash。',
+        hint: softWarning !== undefined
+          ? softWarning
+          : persisted || schemaUpdated || skillUpdated
+            ? '已写回模板/schema/Skill，之后的运行会按最新定义生效。'
+            : '只对下一次运行生效；要写回模板请再调用一次并带 persist + expectHash。',
         notesUpdated: Object.keys(notes).length > 0,
       }
     },

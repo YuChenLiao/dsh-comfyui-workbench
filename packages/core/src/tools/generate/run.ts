@@ -30,6 +30,9 @@ interface LoadedWorkflow {
   /** 来自工作流目录的已入库模板（临时 path 不走 Skill 门禁）。 */
   fromLibrary: boolean
   skillHash?: string
+  skillAck?: string
+  skillSummary?: string
+  skillHighlights?: string
 }
 
 /** 从 workflow 参数里取模板：优先 { id }，其次 { path }。 */
@@ -49,7 +52,12 @@ function loadWorkflow(deps: ToolDeps, args: Record<string, unknown>): LoadedWork
       surface: entry.surface,
       presets: normalizedPresets(entry.meta?.presets),
       fromLibrary: true,
-      ...(entry.skill === undefined ? {} : { skillHash: entry.skill.hash }),
+      ...(entry.skill === undefined ? {} : {
+        skillHash: entry.skill.hash,
+        skillAck: entry.skill.ack,
+        skillSummary: entry.skill.summary,
+        skillHighlights: entry.skill.highlights,
+      }),
     }
   }
 
@@ -149,6 +157,10 @@ export function runTool(deps: ToolDeps): ToolSpec {
           properties: {
             id: { type: 'string' },
             path: { type: 'string' },
+            skillAck: {
+              type: 'string',
+              description: '可选：comfyui_workflow inspect 返回的 skillAck 凭证（证明当前上下文已读 Skill，抵抗服务重启与上下文压缩）。',
+            },
           },
         },
         vars: {
@@ -324,18 +336,24 @@ export function runTool(deps: ToolDeps): ToolSpec {
 
       const loaded = loadWorkflow(deps, args)
       if (loaded.fromLibrary) {
+        const ack = asString(asRecord(args.workflow).skillAck)
         const gateCheck = (deps.skillGate ?? getSharedSkillReadGate()).check({
           mode: deps.workflowSkillGate?.() ?? 'with-skill',
           sessionId: exec?.sessionId,
+          contextEpoch: exec?.contextEpoch,
           workflowId: loaded.workflowId,
           currentHash: loaded.skillHash,
+          ...(ack === '' ? {} : { ack }),
+          ...(loaded.skillAck === undefined ? {} : { expectedAck: loaded.skillAck }),
         })
         if (!gateCheck.allowed) {
           return {
             ok: false,
             code: gateCheck.code,
+            reason: gateCheck.reason,
             workflowId: gateCheck.workflowId,
             ...(gateCheck.skillHash === undefined ? {} : { skillHash: gateCheck.skillHash }),
+            recommendedInspect: { workflowId: gateCheck.workflowId, section: 'skill' },
             message: gateCheck.message,
           }
         }

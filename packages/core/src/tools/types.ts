@@ -15,6 +15,8 @@ export interface ToolExec {
   outputDir?: string
   /** 当前会话唯一标识（纯字符串；由宿主工具壳注入）。 */
   sessionId?: string
+  /** 当前会话上下文世代/压缩次数标记（变更时使易失已读门禁失效，防止压缩失忆）。 */
+  contextEpoch?: string | number
   /** 异步通知回调（纯文本；由宿主工具壳注入）。 */
   deliverNotice?: (text: string) => void
   /** 交付物登记回调（由宿主工具壳注入）。 */
