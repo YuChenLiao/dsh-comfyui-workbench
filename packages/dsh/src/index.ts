@@ -143,6 +143,7 @@ export { createHostToolRegistrar, HOST_ROOT_SYMBOL, HOST_TEST_CONTEXT, HostContr
 export { createHostContractCollector, describeActual } from '@cwb/core/foundation'
 export type { HostContractIssue, HostContractSeverity, HostSurface } from '@cwb/core/foundation'
 export { createDeliverablesPresenter, deliverSessionNotice, NOTICE_SOURCE_KIND, noticeMessage } from './host/session.js'
+export { wrapToolForDsh } from './host/tool-wrap.js'
 export { mountWorkbenchSkill, WORKBENCH_SKILL_DESCRIPTION, WORKBENCH_SKILL_NAME } from './host/skill.js'
 export { dedupeItems, looseKey } from '@cwb/core/assets'
 export { queryItems } from '@cwb/core/assets'

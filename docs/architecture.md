@@ -125,18 +125,23 @@ flowchart TD
 
 ## 四、DSH 双向防腐层与 `HostContractError`
 
-所有原始 DSH / Cordis 宿主 API 调用（`ctx.get`、`ctx.effect`、`slots.register`、`slots.inject`、`betterSidebar`、`Agent.followup`）均被锁死在两处适配层内，业务逻辑与组件不得直接触碰：
+所有原始 DSH / Cordis 宿主 API 调用（`ctx.get`、`ctx.effect`、`slots.register`、`slots.inject`、`sidebarRight` / `sidebarRightTabs`、`betterSidebar`、`agents` / `sessionProjections`、`Agent.followup`）均被锁死在两处适配层内，业务逻辑与组件不得直接触碰：
 
 - **服务端适配层**（[packages/dsh/src/host](../packages/dsh/src/host)）：`adapter.ts`、`session.ts`、`skill.ts`、`tool-wrap.ts`、`workspace.ts`、`types.ts`
 - **客户端适配层**（[packages/dsh/src/client/host](../packages/dsh/src/client/host)）：`slots.ts`、`props.ts`、`runtime.ts`、`types.ts`
 
-### 1. 根上下文解析（`resolveHostRoot`）
+### 1. 根上下文解析（`resolveHostRoot`）与 `0.2.x` / `0.3.0-alpha.1` 双版本协议兼容
 
 Cordis 不同版本对根上下文的暴露方式不一致：
-- **新版 Cordis**（实测 DSH `0.2.3-alpha.2` / Cordis `4.2.0-alpha.1`）：根上下文挂载于 `Symbol.for('cordis.root')`（`HOST_ROOT_SYMBOL`），直接读 `ctx.root` 会抛错；
+- **新版 Cordis**（实测 DSH `0.2.3-alpha.2` / Cordis `4.2.0-alpha.1` 与 DSH `0.3.0-alpha.1` / Cordis `4.2.0-alpha.4`）：根上下文挂载于 `Symbol.for('cordis.root')`（`HOST_ROOT_SYMBOL`），直接读 `ctx.root` 会抛错；
 - **旧版 Cordis**（实测 DSH `0.2.2-rc.5` / Cordis `4.0.2`）：无该 symbol，根上下文为普通属性 `ctx.root`。
 
 `resolveHostRoot(ctx)` 按 **Symbol 优先 → `ctx.root` 兜底** 解析共享原点上下文；仅当传入 `markTestContext(ctx)` 显式标记的测试上下文时允许直接退回 `ctx` 自身，生产环境中两者均失效会记录 `HostContractError` 并留痕告警，确保 13 条 entry 锚定在同一份 `Runtime`。
+
+此外，两处适配层按「`0.3.0-alpha.1` 优先、自动回退 `0.2.x`」方式抹平宿主协议演进：
+- **回合边界与交付物**（`session.ts`）：优先读取 `ctx.get('agents').turnBoundaryOf(session)`，避免触发 `0.3.0-alpha.1` 已弃用的 `sessionProjections.stateOf`，缺失时无感回退 `sessionProjections`；
+- **内置右侧栏与全局导航**（`slots.ts` / `runtime.ts`）：同时挂载 `0.3.0-alpha.1` 内置 `sidebarRight` + `sidebarRightTabs` + `sidebar.right.pane.tab` 与 `0.2.x` `betterSidebar`；切回对话页时按 `layout.panelInfo` 存在性决定传 `null`（`0.3.0-alpha.1`）或 `'conversation'`（`0.2.x`）；
+- **无损 JSON 与真实压缩代次**（`tool-wrap.ts`）：规整工具 Schema 与返回值（剔除 `undefined` 键、`NaN`/`Infinity` → `null`、`-0` → `0`）以适配 `0.3.0-alpha.1` `snapshotJsonValue()` 强校验，并从 `agent.session.surface.replaceGeneration` 提取真实压缩代次驱动 `SkillReadGate` 自动失效。
 
 ### 2. 分级契约策略：可选缺席 vs 契约破坏
 
@@ -145,7 +150,7 @@ Cordis 不同版本对根上下文的暴露方式不一致：
 | 依赖类别 | 涉及宿主能力 | 缺失时（未安装） | 接口契约破坏时（存在但缺少方法/结构异常） |
 | --- | --- | --- | --- |
 | **核心必选** | 服务端 `cordis.ctx.effect`、`webServer`、`tools.register`；客户端 `slots`（`inject` / `register`） | `tools` 缺席时允许纯面板启动并打日志；其余核心缺失按测试标记判定 | **Fail-Fast**：立即记录并抛出结构化 `HostContractError` |
-| **可选增强** | 服务端 `skills`、`sessionProjections`、`workingDirectory`；客户端 `betterSidebar`、`layout`、槽位 `props` 归一化 | **静默缺席**，零告警、零契约错误 | **隔离降级 + 上报**：写入去重收集器 `createHostContractCollector(50)`，不阻塞插件启动与 UI 渲染 |
+| **可选增强** | 服务端 `skills`、`agents`、`sessionProjections`、`workingDirectory`；客户端 `sidebarRight` / `sidebarRightTabs`、`betterSidebar`、`layout`、槽位 `props` 归一化 | **静默缺席**，零告警、零契约错误 | **隔离降级 + 上报**：写入去重收集器 `createHostContractCollector(50)`，不阻塞插件启动与 UI 渲染 |
 
 ### 3. 异常透出与跨 Bundle 识别
 

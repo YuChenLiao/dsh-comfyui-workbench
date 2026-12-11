@@ -17,8 +17,9 @@ import type { GalleryItem } from './types.js'
  */
 export function isVisibleElement(element: HTMLElement): boolean {
   if (!element.isConnected) return false
-  // 宿主用这个标记表示"会话还在 settling（blank / loading / subagent 可用性待定）"
-  if (element.closest('[data-phase="settling"], [data-content-phase="settling"]') !== null) return false
+  // 宿主用这个标记表示"会话还在 settling（blank / loading / subagent 可用性待定）"；
+  // DSH 0.3.0-alpha.1+ 的切走列或隐藏容器会挂 `[inert]` / `[hidden]`。
+  if (element.closest('[data-phase="settling"], [data-content-phase="settling"], [inert], [hidden]') !== null) return false
   const view = element.ownerDocument?.defaultView ?? null
   if (view !== null) {
     const style = view.getComputedStyle(element)

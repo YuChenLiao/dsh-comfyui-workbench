@@ -45,30 +45,68 @@ function extractContextEpoch(agent: unknown): string | number | undefined {
     if (typeof val === 'number' && Number.isFinite(val)) return val
     if (typeof val === 'string' && val.trim() !== '') return val.trim()
   }
+  // DSH 0.3.0-alpha.1 `Session.surface.replaceGeneration`：每次压缩替换节点时单调递增。
+  const surface = rec.surface
+  if (surface !== null && surface !== undefined && typeof surface === 'object') {
+    const gen = (surface as { replaceGeneration?: unknown }).replaceGeneration
+    if (typeof gen === 'number' && Number.isFinite(gen)) return `surface:${gen}`
+  }
   return undefined
+}
+
+/**
+ * 规整为 DSH `snapshotJsonValue`（0.3.0-alpha.1 工具执行管线）接受的无损 JSON 值：
+ * 剔除对象上的 `undefined` 键值，将 `-0` 归一化为 `0`，非有限数字转为 `null`。
+ */
+function sanitizeLosslessJson(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return value
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return null
+    return Object.is(value, -0) ? 0 : value
+  }
+  if (typeof value !== 'object') return null
+  if (seen.has(value)) return null
+  seen.add(value)
+  try {
+    if (Array.isArray(value)) {
+      return value.map(item => (item === undefined ? null : sanitizeLosslessJson(item, seen)))
+    }
+    const out: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (item === undefined || typeof item === 'function' || typeof item === 'symbol') continue
+      out[key] = sanitizeLosslessJson(item, seen)
+    }
+    return out
+  } finally {
+    seen.delete(value)
+  }
 }
 
 /**
  * 将宿主无关 `ToolSpec` 适配为 DSH 宿主工具规格：
  *   1. 统一挂载 DSH 要求的 `output: { schema, render }`（结构化 JSON 文本供模型与 ToolRunCard 共用）；
- *   2. 在闭包内把 DSH 的 `exec.agent` 翻译为 `sessionDir`、`sessionId`、`deliverNotice` 与 `onDeliverables`。
+ *   2. 规整 `parameters` 与 `execute` 返回值为无损 JSON（兼容 DSH 0.3.0-alpha.1 `snapshotJsonValue`）；
+ *   3. 在闭包内把 DSH 的 `exec.agent` 翻译为 `sessionDir`、`sessionId`、`contextEpoch`、`deliverNotice` 与 `onDeliverables`。
  */
 export function wrapToolForDsh(
   spec: ToolSpec | DshToolSpec,
   deps: WrapToolDeps = {},
 ): DshToolSpec {
   const existingOutput = (spec as { output?: DshToolOutput }).output
-  const output: DshToolOutput = existingOutput ?? {
-    schema: spec.outputSchema ?? { type: 'object', additionalProperties: true },
-    render: (_args, value) => [
+  const rawSchema = existingOutput?.schema ?? spec.outputSchema ?? { type: 'object', additionalProperties: true }
+  const output: DshToolOutput = {
+    schema: sanitizeLosslessJson(rawSchema) as Record<string, unknown>,
+    render: existingOutput?.render ?? ((_args, value) => [
       { type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) },
-    ],
+    ]),
   }
+  const parameters = sanitizeLosslessJson(spec.parameters) as Record<string, unknown>
 
   return {
     ...spec,
+    parameters,
     output,
-    execute: (args, exec?: DshToolExec) => {
+    execute: async (args, exec?: DshToolExec) => {
       const sessionDir = exec?.sessionDir ?? deps.resolveSessionDirFor?.(exec?.agent)
       const outputDir = exec?.outputDir ?? deps.resolveOutputDirFor?.(exec?.agent)
       const sessionId = exec?.sessionId ?? extractSessionId(exec?.agent)
@@ -98,7 +136,8 @@ export function wrapToolForDsh(
         ...(deliverNotice === undefined ? {} : { deliverNotice }),
         ...(onDeliverables === undefined ? {} : { onDeliverables }),
       }
-      return spec.execute(args, cleanExec)
+      const result = await spec.execute(args, cleanExec)
+      return sanitizeLosslessJson(result)
     },
   }
 }

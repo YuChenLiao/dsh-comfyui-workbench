@@ -38,7 +38,7 @@ import { addImageToConversation, addToConversation, findComposerEditor, isVisibl
 import { HostContractError, isHostContractError } from '@cwb/core/foundation/contract-error'
 import { hostLocale, navigateToConversation, navigateToWorkbench } from './host/runtime.js'
 import { composerStatusPropsFrom, inputDockPropsFrom, toolViewPropsFrom } from './host/props.js'
-import { clearClientHostContractIssues, getClientHostContractIssues, mountComposerStatus, mountInputDock, mountToolView, mountWorkbenchEntries } from './host/slots.js'
+import { clearClientHostContractIssues, getClientHostContractIssues, mountComposerStatus, mountInputDock, mountToolView, mountWorkbenchEntries, SIDEBAR_RIGHT_KIND, SIDEBAR_RIGHT_TAB_ID, TAB_ID } from './host/slots.js'
 import type { ClientHostContext } from './host/types.js'
 import { shouldAutoFill, shouldLoadMore } from './scroll.js'
 import { metaLine, planPage } from './format.js'
@@ -160,6 +160,9 @@ export const __test = {
   TAIL_LABEL,
   // 客户端 DSH 适配层：供 host-adapter.test.mjs 验证降级与槽位挂载
   mountWorkbenchEntries,
+  SIDEBAR_RIGHT_TAB_ID,
+  SIDEBAR_RIGHT_KIND,
+  TAB_ID,
   mountToolView,
   ToolRunCard,
   ComposerStatusDot,

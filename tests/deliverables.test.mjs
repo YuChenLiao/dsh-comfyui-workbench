@@ -44,9 +44,11 @@ test('createDeliverablesPresenter：未安装时静默缺席；接口契约破�
     undefined,
     '探测失败要降级成缺席而不是抛错',
   )
-  assert.equal(getErrors.length, 1)
-  assert.equal(getErrors[0].capability, 'sessionProjections')
+  assert.equal(getErrors.length, 2, 'agents 与 sessionProjections 均探测失败时应各自隔离上报')
+  assert.equal(getErrors[0].capability, 'agents')
   assert.equal(getErrors[0].feature, 'get')
+  assert.equal(getErrors[1].capability, 'sessionProjections')
+  assert.equal(getErrors[1].feature, 'get')
 })
 
 test('createDeliverablesPresenter：有 open turn 时按宿主形状写入', () => {
@@ -98,4 +100,73 @@ test('createDeliverablesPresenter：空产物列表不写、无 callId 时不带
   presenter({ session }, [{ path: 'D:/out/a.png' }])
   assert.equal(calls.length, 1)
   assert.equal('callId' in calls[0].payload, false, '没有 callId 时不该塞一个 undefined 进去')
+})
+
+test('createDeliverablesPresenter：DSH 0.3.0-alpha.1 优先使用 agents.turnBoundaryOf 且不触发 deprecated sessionProjections', () => {
+  const { calls, session } = fakeSession()
+  let legacyCalls = 0
+  const ctx = {
+    get(name) {
+      if (name === 'agents') {
+        return {
+          turnBoundaryOf: s => {
+            assert.equal(s, session)
+            return { lastTurn: 12, openTurnStartSeq: 88 }
+          },
+        }
+      }
+      if (name === 'sessionProjections') {
+        return {
+          stateOf: () => {
+            legacyCalls += 1
+            return { lastTurn: 1, openTurnStartSeq: 1 }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+
+  const presenter = createDeliverablesPresenter(ctx)
+  assert.ok(presenter)
+  presenter({ session }, [{ path: 'D:/out/v030.png' }], 'call-030')
+
+  assert.equal(legacyCalls, 0, 'agents 可用时不应再调用已废弃的 sessionProjections.stateOf')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].payload, {
+    turn: 12,
+    callId: 'call-030',
+    files: [{ path: 'D:/out/v030.png' }],
+  })
+})
+
+test('createDeliverablesPresenter：agents 接口破坏时上报 HostContractError 并安全回退或降级', () => {
+  const brokenAgentsErrors = []
+  assert.equal(
+    createDeliverablesPresenter(
+      { get: name => (name === 'agents' ? {} : undefined) },
+      err => brokenAgentsErrors.push(err),
+    ),
+    undefined,
+  )
+  assert.equal(brokenAgentsErrors.length, 1)
+  assert.equal(brokenAgentsErrors[0].capability, 'agents')
+  assert.equal(brokenAgentsErrors[0].feature, 'turnBoundaryOf')
+
+  // agents 损坏但仍存在 legacy sessionProjections 时不崩溃，可回退到 0.2.x 通道
+  const { calls, session } = fakeSession()
+  const fallbackErrors = []
+  const presenter = createDeliverablesPresenter({
+    get: name => (name === 'agents'
+      ? { bad: true }
+      : name === 'sessionProjections'
+        ? { stateOf: () => ({ lastTurn: 5, openTurnStartSeq: 20 }) }
+        : undefined),
+  }, err => fallbackErrors.push(err))
+  assert.ok(presenter)
+  presenter({ session }, [{ path: 'D:/out/fallback.png' }])
+  assert.equal(fallbackErrors.length, 1)
+  assert.equal(fallbackErrors[0].capability, 'agents')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].payload.turn, 5)
 })

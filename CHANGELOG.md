@@ -11,8 +11,12 @@
 
 ### 工作流级 Skill 与 `.cwb.zip` 整包分享（A1–A2）
 
-- **工作流专属 Skill 与必读门禁**：[skill.ts](packages/core/src/workflow/skill.ts) 支持 `<id>.skill.md`（16 KB 上限、原子写盘、`expectSkillHash` 乐观锁与 `append`/`replace` 模式），`SkillReadGate` 通过 `getProcessSlot('cwb.skillReadGate')` 跨 13 条 bundle 共享；`comfyui_run` / `comfyui_run_batch` 受 `workflowSkillGate`（默认 `'with-skill'`）约束未读拦截并返回 `workflow_skill_unread`，`comfyui_rerun` 显式豁免；工作流管理面板新增 `Skill` 徽标与折叠 Markdown 编辑区。
+- **工作流专属 Skill 与必读门禁**：[skill.ts](packages/core/src/workflow/skill.ts) 支持 `<id>.skill.md`（16 KB 上限、原子写盘、`expectSkillHash` 乐观锁与 `append`/`replace` 模式），`SkillReadGate` 通过 `getProcessSlot('cwb.skillReadGate')` 跨 13 条 bundle 共享，支持 `ackSkillHash` 上下文自证与 `contextEpoch` 压缩代次失效；`comfyui_workflow` 支持 `section`（`'all' | 'surface' | 'skill' | 'nodes'`）按需加载与超长下拉裁剪，`comfyui_compose` / `comfyui_rerun` 同步透出 Skill 摘要提示；工作流管理面板新增 `Skill` 徽标与折叠 Markdown 编辑区。
 - **`.cwb.zip` 整包分享（`cwb-workflow-bundle/v1`）**：统一下沉零依赖 ZIP 引擎至 [packages/core/src/foundation/zip.ts](packages/core/src/foundation/zip.ts)；[bundle.ts](packages/core/src/workflow/bundle.ts) 与 [bundle-api.ts](packages/dsh/src/components/panel-workflow/server/bundle-api.ts) 支持脱敏导出（自动清零 `secret` 槽位、凭据键与本机绝对路径）及两阶段导入（`?preview=1` 预检缺失节点/模型 + `modelMap` 一键替身映射）。
+
+### 宿主协议兼容（DSH `0.3.0-alpha.1` + `0.2.x`）
+
+- **DSH `0.3.0-alpha.1` 协议兼容（保留 `0.2.x` 向后兼容）**：服务端 [session.ts](packages/dsh/src/host/session.ts) 与 [tool-wrap.ts](packages/dsh/src/host/tool-wrap.ts) 优先读取 `agents.turnBoundaryOf(session)`（无感回退 `sessionProjections`）、接入 `session.surface.replaceGeneration` 作为真实压缩代次，并对工具 Schema 与返回值做无损 JSON 规整以通过 `snapshotJsonValue` 校验；客户端 [slots.ts](packages/dsh/src/client/host/slots.ts)、[runtime.ts](packages/dsh/src/client/host/runtime.ts)、[i18n.ts](packages/dsh/src/client/i18n.ts) 与 [conversation.ts](packages/dsh/src/client/conversation.ts) 同时支持 `sidebarRight` / `sidebarRightTabs` + `sidebar.right.pane.tab` 与 `betterSidebar`、`selectPanel(null)` 回会话主列、`getLocale()` 兜底以及 `[inert]` / `[hidden]` 编辑器可见性判断。
 
 ### 圈选标注改图、空白草图与冷启动打平（A3–A4）
 

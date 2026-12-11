@@ -15,6 +15,7 @@ const {
   registerHostTool,
   registerHostTools,
   resolveHostRoot,
+  wrapToolForDsh,
   HOST_ROOT_SYMBOL,
 } = await import('../lib/index.js')
 
@@ -295,6 +296,166 @@ test('客户端适配层：slots 缺失、betterSidebar 缺席与扩展槽位安
   assert.deepEqual(selectedPanels, ['comfyui-workbench'])
   assert.equal(hostLocale({ get: () => undefined }), 'zh')
   assert.equal(hostLocale({ get: () => ({ getSnapshot: () => ({ active: 'en-US' }) }) }), 'en-US')
+  assert.equal(hostLocale({ get: () => ({ getLocale: () => ({ active: 'en' }) }) }), 'en')
+  assert.equal(hostLocale({ get: () => ({ getLocale: () => 'en-GB' }) }), 'en-GB')
+
+  // DSH 0.3.0-alpha.1：navigateToConversation 根据 panelInfo 是否存在传 null 或 'conversation'
+  const convPanels030 = []
+  navigateToConversation({
+    get: name => (name === 'layout' ? { panelInfo: {}, selectPanel: id => convPanels030.push(id) } : undefined),
+  })
+  assert.deepEqual(convPanels030, [null])
+  const convPanels02x = []
+  navigateToConversation({
+    get: name => (name === 'layout' ? { selectPanel: id => convPanels02x.push(id) } : undefined),
+  })
+  assert.deepEqual(convPanels02x, ['conversation'])
+})
+
+test('客户端适配层：DSH 0.3.0-alpha.1 sidebarRight / sidebarRightTabs 与 mounted 状态处理', async () => {
+  const mod = await loadClientModule()
+  const {
+    mountWorkbenchEntries,
+    SIDEBAR_RIGHT_KIND,
+    SIDEBAR_RIGHT_TAB_ID,
+  } = mod.__test
+
+  const registeredTabs = []
+  const registeredSlots = []
+  const openedKinds = []
+  let mountedSnapshot = { activeKey: null }
+  let renderedTabProps = null
+  let disposedTabCount = 0
+  let disposedSlotCount = 0
+  const effects = []
+
+  const hostSlots = {
+    inject(slotName, fn) {
+      registeredSlots.push(slotName)
+      return fn()
+    },
+    register(opts, comp) {
+      registeredSlots.push({ name: opts.name, key: opts.key ?? null, comp })
+      return () => { disposedSlotCount += 1 }
+    },
+  }
+
+  const res = mountWorkbenchEntries(
+    {
+      get: name => (name === 'slots' ? hostSlots : undefined),
+      inject: (names, run) => {
+        if (Array.isArray(names) && names.includes('sidebarRight')) {
+          run({
+            slots: hostSlots,
+            sidebarRight: {
+              mounted: { getSnapshot: () => mountedSnapshot },
+              openTab: kind => openedKinds.push(kind),
+            },
+            sidebarRightTabs: {
+              register: def => {
+                registeredTabs.push(def)
+                return () => { disposedTabCount += 1 }
+              },
+            },
+            effect: fn => {
+              const cleanup = fn()
+              effects.push(cleanup)
+              return cleanup
+            },
+          })
+        }
+      },
+    },
+    {
+      title: () => 'ComfyUI 工作台',
+      description: () => 'Desc',
+      renderTabIcon: () => null,
+      renderPanelIcon: () => null,
+      renderTab: props => {
+        renderedTabProps = props
+        return null
+      },
+      renderMain: () => null,
+    },
+  )
+
+  assert.equal(registeredTabs.length, 1)
+  assert.equal(registeredTabs[0].id, SIDEBAR_RIGHT_TAB_ID)
+  assert.equal(registeredTabs[0].kind, SIDEBAR_RIGHT_KIND)
+  assert.equal(registeredTabs[0].multiple, false)
+  assert.equal(registeredTabs[0].priority, 'extension')
+  assert.ok(registeredSlots.includes('sidebar.right.pane.tab'))
+  const tabSlotEntry = registeredSlots.find(s => typeof s === 'object' && s.name === 'sidebar.right.pane.tab')
+  assert.ok(tabSlotEntry)
+  assert.equal(tabSlotEntry.key, SIDEBAR_RIGHT_TAB_ID)
+  tabSlotEntry.comp({ useTabInfo: () => ({ tab: { visible: true } }) })
+  assert.deepEqual(renderedTabProps, { visible: true })
+
+  // mounted 有值（会话激活）时，openSidebar 调用 sidebarRight.openTab(kind)
+  assert.equal(res.openSidebar(), true)
+  assert.deepEqual(openedKinds, [SIDEBAR_RIGHT_KIND])
+
+  // mounted 为 undefined（处于全局主面板）时，不调 openTab 并返回 false
+  mountedSnapshot = undefined
+  assert.equal(res.openSidebar(), false)
+  assert.deepEqual(openedKinds, [SIDEBAR_RIGHT_KIND])
+
+  // cleanup 同时卸载 tab 与 keyed slot
+  assert.equal(effects.length, 1)
+  effects[0]()
+  assert.equal(disposedTabCount, 1)
+  assert.equal(disposedSlotCount, 1)
+})
+
+test('wrapToolForDsh：兼容 0.3.0-alpha.1 surface.replaceGeneration 与无损 JSON 规整', async () => {
+  const received = []
+  const wrapped = wrapToolForDsh({
+    name: 'test_tool',
+    description: 'test',
+    parameters: {
+      type: 'object',
+      properties: {
+        a: { type: 'string' },
+        dropped: undefined,
+      },
+    },
+    outputSchema: {
+      type: 'object',
+      dropped: undefined,
+    },
+    execute: async (_args, exec) => {
+      received.push(exec)
+      return {
+        ok: true,
+        negZero: -0,
+        badNum: Number.NaN,
+        omitMe: undefined,
+        nested: [1, undefined, -0, Infinity],
+      }
+    },
+  })
+
+  assert.equal('dropped' in wrapped.parameters.properties, false)
+  assert.equal('dropped' in wrapped.output.schema, false)
+
+  const out = await wrapped.execute({}, {
+    agent: {
+      session: {
+        id: 'sess-030',
+        surface: { replaceGeneration: 4 },
+      },
+    },
+  })
+
+  assert.equal(received.length, 1)
+  assert.equal(received[0].sessionId, 'sess-030')
+  assert.equal(received[0].contextEpoch, 'surface:4')
+  assert.equal('omitMe' in out, false)
+  assert.equal(Object.is(out.negZero, 0), true)
+  assert.equal(out.badNum, null)
+  assert.equal(out.nested[1], null)
+  assert.equal(Object.is(out.nested[2], 0), true)
+  assert.equal(out.nested[3], null)
 })
 
 test('根上下文取法：新 cordis（symbol）与旧 cordis（ctx.root）都能锚到同一个对象', () => {

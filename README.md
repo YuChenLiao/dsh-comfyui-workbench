@@ -3,7 +3,7 @@
 **中文** · [English](README.en.md)
 
 [![npm version](https://img.shields.io/npm/v/dsh-plugin-comfyui-workbench?color=cb3837&label=npm)](https://www.npmjs.com/package/dsh-plugin-comfyui-workbench)
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20%7C%200.2.3--alpha.2-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.0--alpha.1-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -72,7 +72,7 @@ dsh plugin --profile desktop add dsh-plugin-comfyui-workbench
 
 | 插件版本 | 已验证 DSH / Cordis 版本 | 支持的 ComfyUI 生态 | Node | 说明 |
 | --- | --- | --- | --- | --- |
-| `0.10.x` | DSH `0.2.2-rc.5`（Cordis `4.0.2`） / `0.2.3-alpha.2`（Cordis `4.2.0-alpha.1`） | Checkpoint / UNET / Flux / 视频图 | `>= 20` | 当前主线；提供 npm 单包开箱安装；需宿主 `slots`，`dsh-better-sidebar` 可选 |
+| `0.10.x` | DSH `0.2.2-rc.5`（Cordis `4.0.2`） / `0.2.3-alpha.2`（Cordis `4.2.0-alpha.1`） / `0.3.0-alpha.1`（Cordis `4.2.0-alpha.4`） | Checkpoint / UNET / Flux / 视频图 | `>= 20` | 当前主线；提供 npm 单包开箱安装；同时适配 `0.3.0-alpha.1` 内置 `sidebarRight` 与 `0.2.x` `dsh-better-sidebar`（均可选） |
 | `0.9.x` | DSH `0.2.2-rc.5` / `0.2.3-alpha.2` | Checkpoint | `>= 20` | 上一版兼容线（已适配新版 `Symbol.for('cordis.root')` 与旧版 `ctx.root`） |
 
 ---

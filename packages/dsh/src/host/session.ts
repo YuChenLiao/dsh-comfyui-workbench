@@ -87,7 +87,12 @@ export type DeliverablesPresenter = (
   callId?: string,
 ) => void
 
-/** 宿主 `sessionProjections` 服务的最小面。 */
+/** 宿主 `agents` 服务的最小面（0.3.0-alpha.1 起推荐的 turnBoundary 读取入口）。 */
+interface HostAgentsLike {
+  turnBoundaryOf: (session: unknown) => unknown
+}
+
+/** 宿主 `sessionProjections` 服务的最小面（0.2.x 兼容回退）。 */
 interface SessionProjectionsLike {
   stateOf: (session: unknown, key: string) => unknown
 }
@@ -97,24 +102,43 @@ interface AppendableSession {
   append: (type: string, payload: unknown) => void
 }
 
-/**
- * 造一个"把产物登记成本轮交付物"的写入器。
- *
- * 与内置 `present` 工具写的是**同一个 durable event**（`deliverables/presented`，
- * 形状 `{ turn, callId, files }`），所以对话里会走同一套交付物渲染。
- *
- * 三条硬约束（照抄宿主 `tool-present` 的实现）：
- * 1. 必须 `openTurnStartSeq !== null` —— 回合已关闭时写进去的交付物不会有人渲染；
- * 2. `turn` 用 `turnBoundary.lastTurn`，不是自己数；
- * 3. 全程 try/catch：宿主版本没有这套投影时静默降级，不能让出图失败。
- *
- * @param ctx - 服务端上下文。
- * @returns 写入器；宿主不支持时 `undefined`。
- */
-export function createDeliverablesPresenter(
+function resolveTurnBoundary(
   ctx: HostContext,
   onContractError?: (error: HostContractError) => void,
-): DeliverablesPresenter | undefined {
+): { read: (session: unknown) => unknown; source: 'agents' | 'sessionProjections' } | undefined {
+  // 1. DSH 0.3.0-alpha.1+：`ctx.agents.turnBoundaryOf(session)` 为非废弃官方入口
+  //    （`sessionProjections.stateOf` 在 0.3.0 起会打印废弃警告）。
+  let rawAgents: unknown
+  try {
+    rawAgents = ctx.get?.('agents')
+  } catch (error) {
+    onContractError?.(new HostContractError({
+      surface: 'server',
+      capability: 'agents',
+      feature: 'get',
+      expected: 'AgentRegistry service | undefined',
+      actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
+    }))
+    rawAgents = undefined
+  }
+  if (rawAgents !== undefined && rawAgents !== null) {
+    if (typeof (rawAgents as Partial<HostAgentsLike>).turnBoundaryOf === 'function') {
+      const agents = rawAgents as HostAgentsLike
+      return {
+        source: 'agents',
+        read: session => agents.turnBoundaryOf(session),
+      }
+    }
+    onContractError?.(new HostContractError({
+      surface: 'server',
+      capability: 'agents',
+      feature: 'turnBoundaryOf',
+      expected: 'function',
+      actual: describeActual(typeof rawAgents === 'object' ? (rawAgents as { turnBoundaryOf?: unknown }).turnBoundaryOf ?? rawAgents : rawAgents),
+    }))
+  }
+
+  // 2. DSH 0.2.x 回退：`sessionProjections.stateOf(session, 'turnBoundary')`。
   let raw: unknown
   try {
     raw = ctx.get?.('sessionProjections')
@@ -142,6 +166,33 @@ export function createDeliverablesPresenter(
     return undefined
   }
   const service = raw as SessionProjectionsLike
+  return {
+    source: 'sessionProjections',
+    read: session => service.stateOf(session, 'turnBoundary'),
+  }
+}
+
+/**
+ * 造一个"把产物登记成本轮交付物"的写入器。
+ *
+ * 与内置 `present` 工具写的是**同一个 durable event**（`deliverables/presented`，
+ * 形状 `{ turn, callId, files }`），所以对话里会走同一套交付物渲染。
+ *
+ * 三条硬约束（照抄宿主 `tool-present` 的实现）：
+ * 1. 必须 `openTurnStartSeq !== null` —— 回合已关闭时写进去的交付物不会有人渲染；
+ * 2. `turn` 用 `turnBoundary.lastTurn`，不是自己数；
+ * 3. 全程 try/catch：优先走 DSH 0.3+ `agents.turnBoundaryOf`，回退 0.2.x `sessionProjections.stateOf`，
+ *    均不可用时静默降级，不能让出图失败。
+ *
+ * @param ctx - 服务端上下文。
+ * @returns 写入器；宿主不支持时 `undefined`。
+ */
+export function createDeliverablesPresenter(
+  ctx: HostContext,
+  onContractError?: (error: HostContractError) => void,
+): DeliverablesPresenter | undefined {
+  const reader = resolveTurnBoundary(ctx, onContractError)
+  if (reader === undefined) return undefined
 
   return (agent, files, callId) => {
     if (files.length === 0) return
@@ -159,13 +210,13 @@ export function createDeliverablesPresenter(
         return
       }
 
-      const boundary = service.stateOf(session, 'turnBoundary') as
+      const boundary = reader.read(session) as
         | { lastTurn?: unknown; openTurnStartSeq?: unknown }
         | undefined
       if (boundary !== undefined && boundary !== null && typeof boundary !== 'object') {
         onContractError?.(new HostContractError({
           surface: 'server',
-          capability: 'sessionProjections',
+          capability: reader.source,
           feature: 'turnBoundary',
           expected: 'object | undefined',
           actual: describeActual(boundary),
@@ -178,7 +229,7 @@ export function createDeliverablesPresenter(
       if (typeof turn !== 'number') {
         onContractError?.(new HostContractError({
           surface: 'server',
-          capability: 'sessionProjections',
+          capability: reader.source,
           feature: 'turnBoundary.lastTurn',
           expected: 'number',
           actual: describeActual(turn),

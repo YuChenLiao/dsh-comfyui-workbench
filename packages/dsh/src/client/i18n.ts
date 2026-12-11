@@ -23,8 +23,13 @@ export function makeTranslate(active: string): Translate {
  */
 export function activeLocaleOf(locale: unknown): string {
   try {
-    const bag = locale as { getSnapshot?: () => unknown } | null
-    const snapshot = typeof bag?.getSnapshot === 'function' ? bag.getSnapshot() : null
+    const bag = locale as { getSnapshot?: () => unknown; getLocale?: () => unknown } | null
+    const snapshot = typeof bag?.getSnapshot === 'function'
+      ? bag.getSnapshot()
+      : typeof bag?.getLocale === 'function'
+        ? bag.getLocale()
+        : null
+    if (typeof snapshot === 'string' && snapshot !== '') return snapshot
     const active = snapshot !== null && typeof snapshot === 'object' ? (snapshot as { active?: unknown }).active : undefined
     if (typeof active === 'string') return active
   } catch {

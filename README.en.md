@@ -3,7 +3,7 @@
 [中文](README.md) · **English**
 
 [![npm version](https://img.shields.io/npm/v/dsh-plugin-comfyui-workbench?color=cb3837&label=npm)](https://www.npmjs.com/package/dsh-plugin-comfyui-workbench)
-![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20%7C%200.2.3--alpha.2-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.0--alpha.1-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -72,7 +72,7 @@ Restart DSH after installing.
 
 | Plugin Version | Verified DSH / Cordis Versions | ComfyUI Ecosystems | Node | Notes |
 | --- | --- | --- | --- | --- |
-| `0.10.x` | DSH `0.2.2-rc.5` (Cordis `4.0.2`) / `0.2.3-alpha.2` (Cordis `4.2.0-alpha.1`) | Checkpoint / UNET / Flux / Video | `>= 20` | Current release; single-package npm install; requires host `slots`, `dsh-better-sidebar` optional |
+| `0.10.x` | DSH `0.2.2-rc.5` (Cordis `4.0.2`) / `0.2.3-alpha.2` (Cordis `4.2.0-alpha.1`) / `0.3.0-alpha.1` (Cordis `4.2.0-alpha.4`) | Checkpoint / UNET / Flux / Video | `>= 20` | Current release; single-package npm install; supports both `0.3.0-alpha.1` `sidebarRight` and `0.2.x` `dsh-better-sidebar` (both optional) |
 | `0.9.x` | DSH `0.2.2-rc.5` / `0.2.3-alpha.2` | Checkpoint | `>= 20` | Legacy line (supports both `Symbol.for('cordis.root')` and `ctx.root`) |
 
 ---

@@ -205,5 +205,28 @@ test('客户端适配层：slots 契约破坏抛错；betterSidebar / layout 破
   assert.match(html, /betterSidebar/)
   assert.match(html, /layout\.selectPanel/)
 
+  // 4. DSH 0.3.0-alpha.1 sidebarRight / sidebarRightTabs 接口损坏 → 隔离降级并记录告警
+  clearClientHostContractIssues()
+  mountWorkbenchEntries(
+    {
+      get: () => undefined,
+      inject: (names, cb) => {
+        if (Array.isArray(names) && names.includes('sidebarRight')) {
+          cb({ sidebarRight: { broken: true }, sidebarRightTabs: { register: () => () => {} } })
+        }
+      },
+    },
+    noopHandlers,
+  )
+  const rightIssues = getClientHostContractIssues()
+  assert.ok(rightIssues.some(i => i.capability === 'sidebarRight' && i.feature === 'openTab'))
+  const htmlRight = renderToStaticMarkup(React.createElement(Workbench, {
+    t: k => k,
+    visible: true,
+    goToConversation: () => {},
+    openSidebar: () => false,
+  }))
+  assert.match(htmlRight, /sidebarRight\.openTab/)
+
   clearClientHostContractIssues()
 })

@@ -31,10 +31,26 @@ function resolveLayout(ctx: ClientHostContext): LayoutServiceLike | undefined {
   return raw as LayoutServiceLike
 }
 
-/** 跳到会话面板（相册里的"加入当前对话"依赖它；面板服务缺席时由粘贴路径自行兜底）。 */
+/**
+ * 跳到会话面板（相册里的"加入当前对话"依赖它；面板服务缺席时由粘贴路径自行兜底）。
+ *
+ * DSH 0.3.0-alpha.1+ 中 `layout.panelInfo` 约定 `activePanelId === null` 表示对话视图
+ * （传 `'conversation'` 会导致 `data-global-panel` 误亮并让 `sidebarRight.mounted` 变成 `undefined`）；
+ * DSH 0.2.x 无 `panelInfo` 时仍沿用 `'conversation'`。
+ */
 export function navigateToConversation(ctx: ClientHostContext): void {
   try {
-    resolveLayout(ctx)?.selectPanel?.('conversation')
+    const layout = resolveLayout(ctx)
+    if (layout?.selectPanel === undefined) return
+    if (layout.panelInfo !== undefined) {
+      layout.selectPanel(null)
+      return
+    }
+    try {
+      layout.selectPanel('conversation')
+    } catch {
+      layout.selectPanel(null)
+    }
   } catch {
     // 面板服务缺席时由粘贴路径自行兜底
   }
