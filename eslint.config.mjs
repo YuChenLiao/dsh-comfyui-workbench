@@ -101,6 +101,36 @@ const workbenchPlugin = {
         }
       },
     },
+    'max-lines-hard': {
+      meta: {
+        type: 'problem',
+        docs: {
+          description: '强制单文件不超过 800 行硬性上限',
+        },
+        schema: [
+          {
+            type: 'object',
+            properties: { max: { type: 'integer', minimum: 1 } },
+            additionalProperties: false,
+          },
+        ],
+      },
+      create(context) {
+        const max = context.options[0]?.max ?? 800
+        return {
+          Program(node) {
+            const count = context.sourceCode.lines.length
+            if (count > max) {
+              context.report({
+                node,
+                loc: { line: max + 1, column: 0 },
+                message: `文件共 ${count} 行，已超过硬性上限 ${max} 行，请按正交职责拆出深模块。`,
+              })
+            }
+          },
+        }
+      },
+    },
   },
 }
 
@@ -159,6 +189,8 @@ export default [
     },
     rules: {
       'workbench/module-boundaries': 'error',
+      'workbench/max-lines-hard': ['error', { max: 800 }],
+      'max-lines': ['warn', { max: 500, skipBlankLines: false, skipComments: false }],
     },
   },
   // 2. 宿主双向契约隔离：@cwb/core 全域 + DSH 非适配层源码均禁止直调 DSH 原始宿主 API

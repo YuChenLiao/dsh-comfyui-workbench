@@ -12,7 +12,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   deletePersonalCollection,
   deletePersonalMaterial,
-  exportPersonalMaterialsUrl,
   fetchMaterialCollections,
   fetchMaterialEntry,
   fetchMaterialPacks,
@@ -39,14 +38,13 @@ import { DeleteConfirmModal } from './DeleteConfirmModal.js'
 import type { PendingDelete } from './DeleteConfirmModal.js'
 import { MaterialCard } from './MaterialCard.js'
 import { MaterialDetail } from './MaterialDetail.js'
+import { MaterialFilterBar } from './MaterialFilterBar.js'
 import { PersonalEditor } from './PersonalEditor.js'
 import type { PersonalEditorInitial } from './PersonalEditor.js'
 import { useMaterialFilter } from './useMaterialFilter.js'
 
 const PAGE = 40
 const DEBOUNCE_MS = 250
-
-const ROLE_FILTERS: Array<MaterialRole | ''> = ['', 'character', 'costume', 'pose', 'style', 'detail', 'scene', 'prompt']
 
 export interface MaterialsPanelProps {
   t: Translate
@@ -512,181 +510,51 @@ export function MaterialsPanel({ t, visible, goToConversation }: MaterialsPanelP
     }
   }
 
-  const totalCountAll = packs.reduce((sum, p) => sum + p.count, 0)
-  const filteringAll = activePack === 'all' && viewMode === 'entries' && (query.trim() !== '' || role !== '') && packCounts !== null
-
   return (
     <div className="cma-root" ref={scroller} onScroll={onScroll}>
-      <div className="cma-bar">
-        <div className="cma-packs" role="tablist" aria-label={t('tabMaterials')}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activePack === 'all'}
-            className={`cma-pack-btn${activePack === 'all' ? ' on' : ''}`}
-            onClick={() => selectPack('all')}
-          >
-            <span>{t('materialsAllPacks')}</span>
-            <span className="cma-pack-cnt">{filteringAll ? total : totalCountAll}</span>
-          </button>
-          {packs.map(p => {
-            const shownCount = filteringAll ? (packCounts[p.id] ?? 0) : p.count
-            const dimmed = filteringAll && shownCount === 0
-            return (
-              <button
-                key={p.id}
-                type="button"
-                role="tab"
-                aria-selected={activePack === p.id}
-                className={`cma-pack-btn${activePack === p.id ? ' on' : ''}${dimmed ? ' dim' : ''}`}
-                onClick={() => selectPack(p.id)}
-              >
-                <span>{p.name}</span>
-                <span className="cma-pack-cnt">{shownCount}</span>
-              </button>
-            )
-          })}
-        </div>
-
-        <div className="cma-controls">
-          <input
-            type="search"
-            className="cma-search"
-            value={query}
-            onChange={e => {
-              const v = e.target.value
-              setQuery(v)
-              triggerLoad({ q: v })
-            }}
-            placeholder={t('materialsSearchPh')}
-          />
-          <label className="cma-check">
-            <input type="checkbox" checked={onlySafe} onChange={e => toggleSafe(e.target.checked)} />
-            <span>{t('materialsOnlySafe')}</span>
-          </label>
-          {hasCollections ? (
-            <button
-              type="button"
-              className={`cma-chip${viewMode === 'collections' ? ' on' : ''}`}
-              onClick={() => {
-                const next = viewMode === 'collections' ? 'entries' : 'collections'
-                setViewMode(next)
-                triggerLoad({ mode: next, immediate: true })
-              }}
-            >
-              {t('materialsCollectionsTab')}
-            </button>
-          ) : null}
-          {activePack === 'personal' ? (
-            <>
-              <button
-                type="button"
-                className="cma-btn cma-btn-primary"
-                onClick={() => setEditorInitial({ role: 'character' })}
-              >
-                {t('materialsNewBtn')}
-              </button>
-              {viewMode === 'collections' ? (
-                <button
-                  type="button"
-                  className="cma-btn"
-                  onClick={() => setColEditorOpen(true)}
-                >
-                  {t('materialsNewColBtn')}
-                </button>
-              ) : null}
-              <label className="cma-btn">
-                {t('materialsImportBtn')}
-                <input
-                  type="file"
-                  accept=".zip,.json,application/zip,application/json"
-                  hidden
-                  onChange={e => { void handleImportFile(e.target.files); e.target.value = '' }}
-                />
-              </label>
-              <a className="cma-btn" href={exportPersonalMaterialsUrl()} download>
-                {t('materialsExportBtn')}
-              </a>
-            </>
-          ) : null}
-        </div>
-
-        {viewMode === 'entries' && activePack === 'all' ? (
-          <div className="cma-facets">
-            {ROLE_FILTERS.map(r => (
-              <button
-                key={r || 'all'}
-                type="button"
-                className={`cma-chip${role === r ? ' on' : ''}`}
-                onClick={() => {
-                  setRole(r)
-                  triggerLoad({ role: r, immediate: true })
-                }}
-              >
-                {r === '' ? t('materialsRoleAll') : t(`materialsRole_${r}` as Parameters<Translate>[0])}
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {viewMode === 'entries' && activePack !== 'all' && currentFacets.length > 0 ? (
-          <div className="cma-facets">
-            <button
-              type="button"
-              className={`cma-chip${category === '' ? ' on' : ''}`}
-              onClick={() => {
-                setCategory('')
-                setSubcategory('')
-                triggerLoad({ category: '', subcategory: '', immediate: true })
-              }}
-            >
-              {t('materialsAllCategories')}
-            </button>
-            {currentFacets.map(f => (
-              <button
-                key={f.name}
-                type="button"
-                className={`cma-chip${category === f.name ? ' on' : ''}`}
-                onClick={() => {
-                  setCategory(f.name)
-                  setSubcategory('')
-                  triggerLoad({ category: f.name, subcategory: '', immediate: true })
-                }}
-              >
-                {`${f.name} (${f.count})`}
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {viewMode === 'entries' && subCategories.length > 0 ? (
-          <div className="cma-facets">
-            <button
-              type="button"
-              className={`cma-chip${subcategory === '' ? ' on' : ''}`}
-              onClick={() => {
-                setSubcategory('')
-                triggerLoad({ subcategory: '', immediate: true })
-              }}
-            >
-              {t('materialsAllCategories')}
-            </button>
-            {subCategories.map(sub => (
-              <button
-                key={sub}
-                type="button"
-                className={`cma-chip${subcategory === sub ? ' on' : ''}`}
-                onClick={() => {
-                  setSubcategory(sub)
-                  triggerLoad({ subcategory: sub, immediate: true })
-                }}
-              >
-                {`${sub} (${currentFacetNode?.children?.[sub] ?? 0})`}
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </div>
+      <MaterialFilterBar
+        t={t}
+        packs={packs}
+        activePack={activePack}
+        viewMode={viewMode}
+        query={query}
+        role={role}
+        category={category}
+        subcategory={subcategory}
+        onlySafe={onlySafe}
+        total={total}
+        packCounts={packCounts}
+        currentFacets={currentFacets}
+        currentFacetNode={currentFacetNode}
+        subCategories={subCategories}
+        hasCollections={hasCollections}
+        onSelectPack={selectPack}
+        onQueryChange={v => {
+          setQuery(v)
+          triggerLoad({ q: v })
+        }}
+        onToggleSafe={toggleSafe}
+        onToggleViewMode={next => {
+          setViewMode(next)
+          triggerLoad({ mode: next, immediate: true })
+        }}
+        onOpenNewEntry={() => setEditorInitial({ role: 'character' })}
+        onOpenNewCollection={() => setColEditorOpen(true)}
+        onImportFiles={files => { void handleImportFile(files) }}
+        onSelectRole={r => {
+          setRole(r)
+          triggerLoad({ role: r, immediate: true })
+        }}
+        onSelectCategory={cat => {
+          setCategory(cat)
+          setSubcategory('')
+          triggerLoad({ category: cat, subcategory: '', immediate: true })
+        }}
+        onSelectSubcategory={sub => {
+          setSubcategory(sub)
+          triggerLoad({ subcategory: sub, immediate: true })
+        }}
+      />
 
       {notice !== '' ? <div className="cma-notice">{notice}</div> : null}
       {error !== '' ? <div className="cma-err">{error}</div> : null}
