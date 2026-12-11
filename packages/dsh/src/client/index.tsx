@@ -25,6 +25,7 @@ import { Card } from '../components/panel-gallery/client/Card.js'
 import { ConfirmBulkRemove, ConfirmRemove } from '../components/panel-gallery/client/Confirm.js'
 import { Gallery } from '../components/panel-gallery/client/Gallery.js'
 import { isEditableEventTarget, Lightbox } from '../components/panel-gallery/client/Lightbox.js'
+import { MaskEditor } from '../components/panel-gallery/client/MaskEditor.js'
 import { TrashModal } from '../components/panel-gallery/client/TrashModal.js'
 import CSS from '../components/panel-gallery/client/styles.css'
 import { Workbench } from './components/Workbench.js'
@@ -116,6 +117,7 @@ export const __test = {
   Gallery,
   Card,
   Lightbox,
+  MaskEditor,
   isEditableEventTarget,
   TrashModal,
   ConfirmRemove,

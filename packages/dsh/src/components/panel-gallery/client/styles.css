@@ -206,3 +206,15 @@ video.cfa-thumb{object-fit:cover;background:#000}
 .cfa-lb-audio audio{width:100%}
 .cfa-thumb-broken{padding:0 8px;font-size:.72em;line-height:1.3;text-align:center}
 .cfa-lb-audio-path{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.75em;color:var(--dsw-alias-label-secondary)}
+/* MaskEditor 三模式（圈选标注 / 蒙版 / 空白草图） */
+.cmf-mode-tabs{display:flex;align-items:center;gap:6px}
+.cmf-stage-sketch{background:var(--dsw-alias-bg-layer-2);padding:12px}
+.cmf-sketch-bg{width:min(540px,78vw);max-height:60vh;background:#ffffff;border-radius:6px;box-shadow:0 2px 12px rgba(0,0,0,.18)}
+.cmf-layer-pass{pointer-events:none}
+.cmf-colors{display:flex;align-items:center;gap:5px}
+.cmf-swatch{width:20px;height:20px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}
+.cmf-swatch.on{border-color:#ffffff;box-shadow:0 0 0 2px var(--dsw-alias-brand-primary)}
+.cmf-regions{display:flex;flex-direction:column;gap:5px;max-height:120px;overflow:auto}
+.cmf-region-row{display:flex;align-items:center;gap:6px}
+.cmf-region-idx{min-width:26px;font-size:.8em;font-weight:600;color:var(--dsw-alias-brand-primary)}
+.cmf-region-input,.cmf-note-input{flex:1;min-width:0;padding:5px 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:inherit;font:inherit;font-size:.82em}

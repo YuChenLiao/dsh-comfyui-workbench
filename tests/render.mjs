@@ -76,7 +76,7 @@ assert.deepEqual(mod.inject, ['slots'])
 assert.equal(typeof mod.apply, 'function')
 assert.ok(mod.__test, '应当导出 __test 便于自检')
 
-const { Gallery, Card, Lightbox, isEditableEventTarget, TrashModal, ConfirmRemove, ConfirmBulkRemove, metaLine, planPage, WorkflowRow, ToolRunCard, ComposerStatusDot, parseToolResult, artifactPathsOf, trackedPromptIdsOf, isVideoPath, statusLabel, dotKind } = mod.__test
+const { Gallery, Card, Lightbox, MaskEditor, isEditableEventTarget, TrashModal, ConfirmRemove, ConfirmBulkRemove, metaLine, planPage, WorkflowRow, ToolRunCard, ComposerStatusDot, parseToolResult, artifactPathsOf, trackedPromptIdsOf, isVideoPath, statusLabel, dotKind } = mod.__test
 const t = key => key
 
 // ── Card：缩略图 + 四个悬浮动作 ──
@@ -889,3 +889,21 @@ assert.match(stripSource, /startService/, '工作流状态条离线时应能直�
 const importSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-workflow/client/ImportModal.tsx'), 'utf8')
 assert.match(importSource, /cwa-confirm-bar/, '工作流同名覆盖导入应使用内联确认条')
 assert.match(mod.__test.WORKBENCH_CSS, /\.cwf-ghost\{[^}]*display:inline-flex[^}]*align-items:center/, '.cwf-ghost 必须使用 inline-flex 居中对齐，防止内部 block 图标与文字换行')
+
+// ── MaskEditor 三模式（annotate / mask / sketch）与入口按钮 ──
+assert.match(lightboxHtml, /annotateBtn/, '灯箱动作栏应有圈选改图按钮')
+const toolbarSource = fs.readFileSync(path.join(here, '..', 'packages/dsh/src/components/panel-gallery/client/Toolbar.tsx'), 'utf8')
+assert.match(toolbarSource, /sketchBtn/, '相册顶栏应有画草图入口')
+for (const initialMode of ['annotate', 'mask', 'sketch']) {
+  const meHtml = renderToStaticMarkup(React.createElement(MaskEditor, {
+    ...(initialMode === 'sketch' ? {} : { src: '/file?path=test.png' }),
+    initialMode,
+    t,
+    onCancel() {},
+  }))
+  assert.match(meHtml, /class="cmf-root"/, `MaskEditor(${initialMode}) 应正常渲染`)
+  if (initialMode === 'sketch') {
+    assert.match(meHtml, /cmf-sketch-bg/, '草图模式应渲染空白背景')
+    assert.match(meHtml, /cmf-swatch/, '草图模式应渲染四色画笔切换')
+  }
+}

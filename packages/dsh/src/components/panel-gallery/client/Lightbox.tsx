@@ -274,6 +274,7 @@ export function Lightbox(props: LightboxProps): React.ReactElement {
               反推提示词要有画面、吃图工作流的槽位只收图片 —— 对 mp4 点了只会报错。 */}
           {isImage ? <button type="button" className="cfa-btn" onClick={act('copyImage')}><Icon name="copy" size={14} />{t('copyImage')}</button> : null}
           <button type="button" className="cfa-btn" onClick={act('copyPrompt')}><Icon name="text" size={14} />{t('copyPrompt')}</button>
+          {isImage ? <button type="button" className="cfa-btn" onClick={act('annotate')} title={t('annotateHint')}><Icon name="chat" size={14} />{t('annotateBtn')}</button> : null}
           {isImage ? <button type="button" className="cfa-btn" onClick={act('mask')} title={t('maskHint')}><Icon name="image" size={14} />{t('maskEditor')}</button> : null}
           {isImage ? <button type="button" className="cfa-btn" onClick={act('sendToWorkflow')} title={t('sendHint')}><Icon name="workflow" size={14} />{t('sendToWorkflow')}</button> : null}
           {isImage ? <button type="button" className="cfa-btn" onClick={act('saveAsMaterial')}><Icon name="album" size={14} />{t('saveAsMaterial')}</button> : null}

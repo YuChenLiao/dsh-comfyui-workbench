@@ -13,6 +13,8 @@ import CSS from './styles.css'
 import type { ActionKind, GalleryItem } from '../../../client/types.js'
 import { BulkBar } from './BulkBar.js'
 import { MaskEditor } from './MaskEditor.js'
+import type { AnnotationRegion, EditorMode, SketchAspect } from './MaskEditor.js'
+import { buildAnnotateComposerText, buildSketchComposerText } from './mask-canvas.js'
 import { SendToWorkflow } from './SendToWorkflow.js'
 import { TrashModal } from './TrashModal.js'
 import { CompareModal } from './CompareModal.js'
@@ -63,8 +65,8 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
   const [activePath, setActivePath] = useState<string | null>(null)
   const [busy, setBusy] = useState('')
   const [pendingDelete, setPendingDelete] = useState<GalleryItem | null>(null)
-  /** 涂蒙版的目标图；非 null 时渲染画笔弹层。 */
-  const [maskTarget, setMaskTarget] = useState<GalleryItem | null>(null)
+  /** 画布弹层（涂蒙版 / 圈选改图 / 空白草图）；非 null 时渲染编辑器。 */
+  const [editorTarget, setEditorTarget] = useState<{ mode: EditorMode; item?: GalleryItem } | null>(null)
   /** 「送入其他吃图工作流」的目标图。 */
   const [sendTarget, setSendTarget] = useState<GalleryItem | null>(null)
   /** 「存为个人素材」的目标图（相册 Lightbox 一键复制入库）。 */
@@ -259,9 +261,9 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
     }
     // 涂蒙版：打开画笔弹层。**先把灯箱关掉** —— 弹层虽然提了 z-index，
     // 但两个全屏层叠着只会让人不知道自己在哪一层；而且关掉灯箱后 Esc / 点背景的行为才不歧义。
-    if (kind === 'mask') {
+    if (kind === 'mask' || kind === 'annotate') {
       setActivePath(null)
-      setMaskTarget(item)
+      setEditorTarget({ mode: kind, item })
       return
     }
     // 送入其他吃图工作流（放大 / 去背景 / 线稿提取）
@@ -336,7 +338,7 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
         { goToConversation },
       )
       if (!pasted) await addImageToConversation(mask, saved.name, { goToConversation }, saved.path)
-      setMaskTarget(null)
+      setEditorTarget(null)
       setNotice({
         kind: 'ok',
         text: `${t('maskSaved')}\n${t('maskPasteBase')} ${item.path}\n${t('maskPasteMask')} ${saved.path}`,
@@ -344,6 +346,51 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
     } catch (reason) {
       setNotice({ kind: 'err', text: reason instanceof Error ? reason.message : String(reason) })
       // 让 MaskEditor 知道失败：它不会关弹层，画面还在
+      throw reason
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const onAnnotateDone = async (
+    item: GalleryItem,
+    result: { previewBlob: Blob; maskBlob?: Blob; regions: AnnotationRegion[]; note: string },
+  ): Promise<void> => {
+    setBusy(`annotate:${item.path}`)
+    try {
+      const base = item.name.replace(/\.[^.]+$/, '')
+      const maskSaved = result.maskBlob === undefined ? undefined : await uploadImage(result.maskBlob, `mask-${base}.png`)
+      const previewExt = result.previewBlob.type === 'image/jpeg' ? 'jpg' : 'webp'
+      await addImageToConversation(result.previewBlob, `annotate-${base}.${previewExt}`, { goToConversation })
+      const text = buildAnnotateComposerText({
+        basePath: item.path,
+        ...(maskSaved === undefined ? {} : { maskPath: maskSaved.path }),
+        regions: result.regions,
+        generalNote: result.note,
+      })
+      await sendTextToComposer(text, { goToConversation })
+      setEditorTarget(null)
+      setNotice({ kind: 'ok', text: t('annotateSent') })
+    } catch (reason) {
+      setNotice({ kind: 'err', text: reason instanceof Error ? reason.message : String(reason) })
+      throw reason
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const onSketchDone = async (
+    result: { sketchBlob: Blob; aspect: SketchAspect; note: string },
+  ): Promise<void> => {
+    setBusy('sketch:new')
+    try {
+      const saved = await uploadImage(result.sketchBlob, `sketch-${Date.now()}.png`)
+      await addImageToConversation(result.sketchBlob, saved.name, { goToConversation }, saved.path)
+      await sendTextToComposer(buildSketchComposerText(saved.path, result.aspect, result.note), { goToConversation })
+      setEditorTarget(null)
+      setNotice({ kind: 'ok', text: t('sketchSent') })
+    } catch (reason) {
+      setNotice({ kind: 'err', text: reason instanceof Error ? reason.message : String(reason) })
       throw reason
     } finally {
       setBusy('')
@@ -551,6 +598,7 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
         onFacetWorkflow={value => setFacetWorkflow(value)}
         onFacetCheckpoint={value => setFacetCheckpoint(value)}
         onFacetAspect={value => setFacetAspect(value)}
+        onSketch={() => setEditorTarget({ mode: 'sketch' })}
         onOpenSidebar={openInSidebar}
       />
       <div className="cfa-body" ref={gallery.scrollRef}>
@@ -614,13 +662,17 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
           onNext={() => stepActive(1)}
         />
       ) : null}
-      {maskTarget !== null ? (
+      {editorTarget !== null ? (
         <MaskEditor
-          src={fileUrl(maskTarget.path)}
+          {...(editorTarget.item === undefined ? {} : { src: fileUrl(editorTarget.item.path) })}
+          initialMode={editorTarget.mode}
           t={t}
-          onCancel={() => setMaskTarget(null)}
-          // 原样返回 Promise：失败要让画笔弹层知道（它留在原地显示错误，不关）
-          onDone={(mask) => onMaskDone(maskTarget, mask)}
+          onCancel={() => setEditorTarget(null)}
+          {...(editorTarget.item === undefined ? {} : {
+            onDone: mask => onMaskDone(editorTarget.item as GalleryItem, mask),
+            onAnnotateDone: result => onAnnotateDone(editorTarget.item as GalleryItem, result),
+          })}
+          onSketchDone={onSketchDone}
         />
       ) : null}
       {sendTarget !== null ? (

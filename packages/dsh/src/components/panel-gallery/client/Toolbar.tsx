@@ -38,6 +38,7 @@ export interface ToolbarProps {
   /** 被隐藏的条数（按钮上显示，让用户知道藏了多少）。 */
   hiddenNsfwCount: number
   onToggleNsfw: () => void
+  onSketch?: () => void
   onOpenSidebar: () => void
 }
 
@@ -104,6 +105,11 @@ export function Toolbar(props: ToolbarProps): React.ReactElement {
         <button type="button" className="cfa-btn" title={t('trashTitle')} aria-label={t('trashTitle')} onClick={props.onTrash}>
           <Icon name="trash" size={15} />
         </button>
+        {props.onSketch === undefined ? null : (
+          <button type="button" className="cfa-chip" title={t('sketchHint')} onClick={props.onSketch}>
+            {t('sketchBtn')}
+          </button>
+        )}
         {/* 结构化筛选：与搜索框互补 —— 搜索是"我记得点什么"，这里是"我只要这一类" */}
         <select
           className="cfa-select cfa-facet"
