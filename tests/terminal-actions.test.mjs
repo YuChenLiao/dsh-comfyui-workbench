@@ -163,7 +163,7 @@ test('supervisor：starting 期间被 stop() 取消，不能被 start() 轮询�
         baseUrl: 'http://127.0.0.1:9',
         autoDetect: true,
         autoStart: true,
-        startCommand: [process.execPath, '-e', 'setTimeout(() => {}, 10000)'],
+        startCommand: [process.execPath, '-e', 'setTimeout(() => {}, 10000)', '--'],
         readyTimeoutMs: 5_000,
         idleShutdownMs: 0,
       })
@@ -194,7 +194,7 @@ test('supervisor：starting 期间被 stop() 取消，不能被 start() 轮询�
         baseUrl: 'http://127.0.0.1:9',
         autoDetect: true,
         autoStart: true,
-        startCommand: [process.execPath, '-e', 'setTimeout(() => {}, 10000)'],
+        startCommand: [process.execPath, '-e', 'setTimeout(() => {}, 10000)', '--'],
         readyTimeoutMs: 5_000,
         idleShutdownMs: 0,
       })
@@ -232,7 +232,7 @@ test('supervisor：starting 期间被 stop() 取消，不能被 start() 轮询�
         baseUrl: 'http://127.0.0.1:9',
         autoDetect: true,
         autoStart: true,
-        startCommand: [process.execPath, '-e', 'setTimeout(() => {}, 10000)'],
+        startCommand: [process.execPath, '-e', 'setTimeout(() => {}, 10000)', '--'],
         readyTimeoutMs: 5_000,
         idleShutdownMs: 0,
       })

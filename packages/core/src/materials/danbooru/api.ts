@@ -72,10 +72,13 @@ export async function fetchJson(path: string, init?: RequestInit): Promise<Respo
   for (let step = 0; step < total; step += 1) {
     const index = (preferred + step) % total
     const host = mirrors[index] as string
-    const timeout = AbortSignal.timeout(timeoutMs)
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+    }, timeoutMs)
     const signal = init?.signal === undefined || init.signal === null
-      ? timeout
-      : AbortSignal.any([init.signal, timeout])
+      ? controller.signal
+      : AbortSignal.any([init.signal, controller.signal])
     try {
       const res = await fetch(host + path, {
         ...init,
@@ -101,6 +104,8 @@ export async function fetchJson(path: string, init?: RequestInit): Promise<Respo
         throw failure
       }
       lastError = failure instanceof Error ? failure : new Error(String(caught))
+    } finally {
+      clearTimeout(timer)
     }
   }
   throw lastError ?? new Error(`Danbooru 请求失败：${path}`)

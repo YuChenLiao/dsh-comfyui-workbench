@@ -90,7 +90,12 @@ test('路径分隔符形态不影响匹配（正斜杠 / 尾斜杠）', () => {
     ]
     for (const paths of variants) {
       const guess = workspaceDirOf(fakeCtx(paths))
-      assert.equal(path.resolve(String(guess?.dir)), path.resolve(child), `形态 ${JSON.stringify(paths)} 应当选中最深的 child`)
+      assert.equal(guess?.dir, paths[1], `形态 ${JSON.stringify(paths)} 应当原样选中最深的 child`)
+      assert.equal(
+        path.resolve(String(guess?.dir).replace(/[\\/]+$/, '')),
+        path.resolve(child),
+        `形态 ${JSON.stringify(paths)} 应当选中最深的 child`,
+      )
     }
   } finally {
     process.chdir(before)
