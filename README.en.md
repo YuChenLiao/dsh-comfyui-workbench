@@ -144,7 +144,7 @@ See [docs/architecture.md](docs/architecture.md) and [docs/README.md](docs/READM
 - **[docs/architecture.md](docs/architecture.md)**: Lightweight Monorepo topology, 12-domain DAG, anti-corruption boundaries & standalone `@cwb/core` (Chinese)
 - **[docs/execution-and-workflows.md](docs/execution-and-workflows.md)**: Workflow IO inference, live progress, cancellation & timeout state machine (Chinese)
 - **[docs/development.md](docs/development.md)**: Directory layout, scripts, gate matrix & npm publishing workflow (Chinese)
-- **[docs/roadmap-v0.9-v1.x.md](docs/roadmap-v0.9-v1.x.md)** · **[CHANGELOG.md](CHANGELOG.md)** · **[Archive](docs/archive/)**
+- **[docs/roadmap-v0.10-v1.x.md](docs/roadmap-v0.10-v1.x.md)** · **[CHANGELOG.md](CHANGELOG.md)** · **[Archive](docs/archive/)**
 
 ---
 

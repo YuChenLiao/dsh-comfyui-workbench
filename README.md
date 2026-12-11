@@ -144,7 +144,7 @@ npm install agent-comfyui-workbench-core
 - **[docs/architecture.md](docs/architecture.md)**：轻量化 Monorepo 拓扑、12 域 DAG、防腐层契约与 `@cwb/core` 独立复用
 - **[docs/execution-and-workflows.md](docs/execution-and-workflows.md)**：工作流 IO 反推、取消信号、实时进度与下载超时状态机
 - **[docs/development.md](docs/development.md)**：目录速查、开发命令、门禁矩阵与双包发布流程
-- **[docs/roadmap-v0.9-v1.x.md](docs/roadmap-v0.9-v1.x.md)** · **[CHANGELOG.md](CHANGELOG.md)** · **[历史归档](docs/archive/)**
+- **[docs/roadmap-v0.10-v1.x.md](docs/roadmap-v0.10-v1.x.md)** · **[CHANGELOG.md](CHANGELOG.md)** · **[历史归档](docs/archive/)**
 
 ---
 

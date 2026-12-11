@@ -11,7 +11,7 @@
 | **普通用户 / DSH 插件使用者** | [首页速查](../README.md)（[English](../README.en.md)） → [面板与素材 / 标签库详述](panels-and-materials.md) → [配置参考与 Entry 清单](configuration.md) |
 | **模型调用 / Prompt 编排 / 工作流调优** | [内嵌 Skill（`comfyui-workbench`）](../packages/core/src/foundation/workbench.skill.md) → [工作流 IO 引擎 v2 与执行链路](execution-and-workflows.md) → [面板与素材 / 标签库详述](panels-and-materials.md) |
 | **架构理解 / 二次开发 / AI 协作者** | [v0.10 Monorepo 架构全景](architecture.md) → [工作流 IO 引擎 v2 与执行链路](execution-and-workflows.md) → [开发者与门禁指南](development.md) |
-| **演进规划与历史背景** | [后续演进产品企划书](roadmap-v0.9-v1.x.md) · [CHANGELOG](../CHANGELOG.md) · [早期设计归档](archive/design.md) · [工具瘦身 RFC 归档](archive/tool-consolidation-plan.md) |
+| **演进规划与历史背景** | [后续演进产品企划书（v0.10 → v1.x）](roadmap-v0.10-v1.x.md) · [CHANGELOG](../CHANGELOG.md) · [v0.9 企划归档](archive/roadmap-v0.9-v1.x.md) · [早期设计归档](archive/design.md) · [工具瘦身 RFC 归档](archive/tool-consolidation-plan.md) |
 
 ---
 
@@ -27,6 +27,6 @@
 | [architecture.md](architecture.md) | Monorepo 架构全景 | Monorepo 三层包划分、12 域单向 DAG、`HostContractError` 双向防腐层、`WorkbenchDriver` 5 域契约、构建流水线、裸 Node 复用 `@cwb/core` |
 | [execution-and-workflows.md](execution-and-workflows.md) | 核心引擎与执行状态机 | IO 反推引擎 v2、`/object_info` 渐进增强、`.schema.json` 持久化、实时进度、宿主 `AbortSignal` 转后台、`skipEnsure` 与 `output_timeout` 容错矩阵 |
 | [development.md](development.md) | 工程与门禁指南 | 目录映射、开发/数据/验收脚本、ESLint + `arch.mjs` + `arch-write-routes.mjs` + 构建门禁、高频改动 Checklist、历史踩坑红线 |
-| [roadmap-v0.9-v1.x.md](roadmap-v0.9-v1.x.md) | 演进路线图 | `v0.10.0` 阶段收口状态、独立后端 `comfyui-workbench-server` 规划、`v0.10.x` / `v0.11.x` 云托管与多 Harness 扩展 |
+| [roadmap-v0.10-v1.x.md](roadmap-v0.10-v1.x.md) | 演进路线图 | `v0.10.0` 基线收口、`v0.10.1` 协作体验与驱动契约一次定型、`v0.11.x` `packages/mcp` 多 Harness 与无卡托管云破圈、独立后端 `comfyui-workbench-server` 轨道 |
 | [workbench.skill.md](../packages/core/src/foundation/workbench.skill.md) | 模型运行时知识层 | 注册给 DSH Agent 的操作心智（四层分工、标准路径、常见误用、执行与安全规则） |
-| [archive/](archive/) | 只读历史归档 | 已完成历史阶段的原始设计稿（[design.md](archive/design.md)）与工具合并讨论（[tool-consolidation-plan.md](archive/tool-consolidation-plan.md)），仅作溯源参考 |
+| [archive/](archive/) | 只读历史归档 | 已完成历史阶段的原始设计稿（[design.md](archive/design.md)）、工具合并讨论（[tool-consolidation-plan.md](archive/tool-consolidation-plan.md)）与上一代路线图（[roadmap-v0.9-v1.x.md](archive/roadmap-v0.9-v1.x.md)），仅作溯源参考 |
