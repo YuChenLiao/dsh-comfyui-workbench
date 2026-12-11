@@ -63,6 +63,7 @@
 | 字段 | 默认值 | 区间 / 类型 | 说明 |
 | --- | --- | --- | --- |
 | `strictVars` | `true` | `boolean` | 未绑定变量是否报错；关掉则保留 `{{var}}` 原样 |
+| `workflowSkillGate` | `'with-skill'` | `'with-skill' \| 'always' \| 'off'` | 工作流专属 `.skill.md` 必读门禁策略（默认含 Skill 工作流首次/更新后需先 `inspect`） |
 | `runMode` | `'conversation'` | `'conversation' \| 'direct'` | 面板点生成去向：进对话由模型执行，或 UI 直连执行 |
 | `returnImages` | `'first'` | `'first' \| 'all' \| 'none'` | **已弃用**：工具响应现只交付路径，字段仅为兼容旧配置保留解析 |
 | `timeoutMs` | `120000`（[cordis.patch.yml](../cordis.patch.yml) 模板值 `300000`） | `1000 – 3600000`（ms） | 单次通用 HTTP 请求超时（如 `/object_info` / `/prompt`），**不是**同步等待上限 |
@@ -87,7 +88,7 @@
 
 | 字段 | 默认值 | 区间 / 类型 | 说明 |
 | --- | --- | --- | --- |
-| `mode` | `'local'` | `'local' \| 'remote'` | 驱动模式：`local` 为本机默认模式；`remote` 预留对接独立后端 `comfyui-workbench-server` |
+| `mode` | `'local'` | `'local' \| 'remote' \| 'cloud'` | 驱动模式：`local` 为本机默认模式；`remote` 对接独立后端；`cloud` 预留托管云 |
 | `remote` | `{ endpoint: '', apiKey: '' }` | `{ endpoint: string; apiKey: string }` | `remote` 模式下后端地址与 API 凭据（`remote` 实现未接通前会显式校验并提示切回 `local`） |
 
 ---

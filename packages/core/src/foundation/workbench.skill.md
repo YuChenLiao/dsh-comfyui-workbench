@@ -5,7 +5,7 @@
 
 | 层 | 在哪 | 规矩 |
 |---|---|---|
-| 模板 | `workflows/` 下的 **API 格式** JSON（`.meta.json` 存启用/备注/`presets`；`.schema.json` 存固化槽位） | 改参数用 `vars`；要把新值或 `.schema.json` **存回模板**才用 `comfyui_workflow_edit` |
+| 模板 | `workflows/` 下的 **API 格式** JSON（`.meta.json` 存启用/备注/`presets`；`.schema.json` 存固化槽位；`.skill.md` 存专属使用经验） | 改参数用 `vars`；要把新值、`.schema.json` 或经验 `.skill.md` **存回模板**才用 `comfyui_workflow_edit` |
 | 变量 | 模板的输入面 | `comfyui_run` 的 `vars`（可用 `preset` 铺底），键名来自 `inputs`（支持 1:N `bind` 联动） |
 | 产物 | `outputDir`（图片 / 视频 / 音频）+ 同名 `.json` sidecar | 只读，sidecar 是复现凭据；`tags` 在同步与异步路径都会写进 sidecar 与索引 |
 | 素材 | 统一素材中心（个人素材库 + 外观图鉴 7539 词条/246 组合卡 + 衣装 1407+1320 + 姿势 288 组 + 角色 20 设定板）+ Danbooru 标签 99372 | 外部库只读按需代理；个人素材库受控可写与导入，全部可经 `comfyui_material` 检索并接入 `comfyui_compose` |
@@ -20,11 +20,11 @@
 
 ## 跑一次图的标准路径
 
-1. `comfyui_workflow` 列清单挑模板 —— 看 `models.primary`（底模）、`description`（用途）与可用的 `presets`（预设名）；找吃图模板传 `{ inputs: "image" }`。
+1. `comfyui_workflow` 列清单挑模板 —— 看 `models.primary`（底模）、`description`（用途）、`hasSkill`/`skillSummary`（是否附带专属经验）与可用的 `presets`（预设名）；找吃图模板传 `{ inputs: "image" }`。
 2. 需要查本机模型或 LoRA 触发词时调 `comfyui_workflow { models: true }`（或传 `'lora'` / `'checkpoint'`）。
-3. 第一次用模板先用 `comfyui_workflow { workflowId }` 对清 `inputs` 键名、类型、枚举、`min`/`max`/`step` 与 `hint`。
-4. `comfyui_run { workflow: { id }, preset?, vars: {...}, tags? }`；批量扫参直接用 `comfyui_run_batch { workflow: { id }, grid: {...} }`。
-5. 按返回路径读原图；微调重跑用 `comfyui_rerun`。
+3. **先读后跑**：首次使用（或工具报 `workflow_skill_unread`）时调用 `comfyui_workflow { workflowId }` 读全量 `inputs` 槽位与专属 `skill` 经验；读过同一 `skillHash` 后同会话直接放行。
+4. `comfyui_run { workflow: { id }, preset?, vars: {...}, tags? }`；批量扫参直接用 `comfyui_run_batch { workflow: { id }, grid: {...} }`。若踩到坑并总结出更优参数/提示词套路，用 `comfyui_workflow_edit { workflowId, skill, skillMode: "append" | "replace", expectSkillHash? }` 反写回 `<id>.skill.md`（上限 16 KB）。
+5. 按返回路径读原图；微调重跑用 `comfyui_rerun`（`rerun` 对 Skill 门禁显式豁免）。若用户从相册用「圈选改图」传来了标注图 + 原图路径 + 二值蒙版路径 + `#1` 归一化 `bbox` 坐标与批注，直接结合标注图语义与 `bbox`/蒙版映射 `comfyui_compose` 或 `comfyui_run` 的重绘槽位。
 
 ## 三种常见误用
 

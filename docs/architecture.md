@@ -108,12 +108,12 @@ flowchart TD
 
 | 域 | 核心模块 | 关键约束与对外契约 |
 | --- | --- | --- |
-| `foundation` | `config.ts` / `contract-error.ts` / `paths.ts` / `data-dir.ts` / `toggles.ts` / `workbench.skill.md` | 最底层；`prefs.ts` 与 `contract-error.ts` 保持零 `node:*` 依赖以供浏览器端复用 |
+| `foundation` | `config.ts` / `contract-error.ts` / `paths.ts` / `data-dir.ts` / `process-state.ts` / `zip.ts` / `workbench.skill.md` | 最底层；`prefs.ts` 与 `contract-error.ts` 保持零 `node:*` 依赖供浏览器端复用；`zip.ts` 为全仓唯一零依赖 ZIP 引擎 |
 | `search` | `fallback.ts` | 关键词尾部虚词剥离与前缀回退检索 |
 | `media` | `png-text.ts` / `mime.ts` / `constants.ts` | PNG `tEXt`/`zTXt`/`iTXt` 块解析与媒体 MIME 判定 |
 | `gallery` | `nsfw.ts` | 纯算法 NSFW 强弱信号判定（跳过负向提示词） |
 | `authz` | `roots.ts` / `authorize.ts` / `legacy-paths.ts` | 授权根聚合、`excludeRoots` / `autoRoots` 过滤与读写路径防穿越校验 |
-| `workflow` | `infer.ts` / `surface.ts` / `from-ui.ts` / `variables.ts` / `store.ts` | IO 反推引擎 v2、UI→API 转换、`.meta.json`/`.schema.json` 读写与 `matchesBind` 变量替换 |
+| `workflow` | `infer.ts` / `surface.ts` / `from-ui.ts` / `variables.ts` / `store.ts` / `skill.ts` / `bundle.ts` | IO 反推引擎 v2、`.meta.json`/`.schema.json`/`.skill.md` 读写、`SkillReadGate` 与 `.cwb.zip` 分享包 |
 | `materials` | `registry.ts` / `personal-store.ts` / `atlas-pack.ts` / `crop.ts` / `zip.ts` / `danbooru/` | `cwb-material-pack/v1` 注册表、个人可写库、图鉴/姿势/衣装/角色适配器、Danbooru 索引 |
 | `assets` | `scan/` / `assets/` / `store/` | 媒体目录扫描、两段式与 SHA-256 去重、回收站、ZIP 导出、JSONL 资产索引 |
 | `comfy` | `client.ts` / `supervisor.ts` / `progress.ts` / `doctor.ts` / `audit.ts` / `errors.ts` | ComfyUI HTTP/WS 客户端、端口顺延换绑托管、5+1 项 `Doctor` 自检、全库体检 |
@@ -162,15 +162,15 @@ Cordis 不同版本对根上下文的暴露方式不一致：
 
 | 领域 | 接口 | 核心能力 |
 | --- | --- | --- |
-| **工作流** | `DriverWorkflows` | `list` / `get` / `inspect` / `importValue` / `updateMeta` / `updateSchema` / `updateWorkflow` / `remove` / `audit` / `bootstrap` |
+| **工作流** | `DriverWorkflows` | `list` / `get` / `inspect` / `importValue` / `updateMeta` / `updateSchema` / `updateWorkflow` / `updateSkill` / `exportBundle` / `importBundle` / `remove` / `audit` / `bootstrap` |
 | **运行与任务** | `DriverRuns` | `list` / `get` / `activeCount` / `preview` / `submit` / `recordSubmit` / `recordUpdate` / `interrupt` / `free` / `assertWritable` / `resolveOutputDir` |
 | **资产** | `DriverAssets` | `roots` / `isAuthorizedPath` / `listItems` / `getMeta` / `deleteAsset` / `deleteMany` / `listTrash` / `restoreTrash` / `emptyTrash` / `rebuildIndex` |
 | **素材与标签** | `DriverMaterials` | `listPacks` / `search` / `getEntry` / `listCollections` / `fetchImage` / `materialize` / `schema` / `uploadsDir` / `personal()` / `searchTags` / `tagStats` |
-| **节点与健康** | `DriverNodes` | `baseUrl` / `status` / `start` / `stop` / `recheckExternal` / `objectInfo` / `lastInfoWasCached` / `systemStats` / `queue` / `doctor` / `terminalSince` / `clearTerminal` |
+| **节点与健康** | `DriverNodes` | `baseUrl` / `status` / `start` / `stop` / `recheckExternal` / `objectInfo` / `lastInfoWasCached` / `systemStats` / `queue` / `doctor` / `discover` / `terminalSince` / `clearTerminal` |
 
 **委托解耦与模式路由**：
-- `LocalDriver`（[local-driver.ts](../packages/core/src/driver/local-driver.ts)）默认接管本地文件系统、`ComfyClient`、`ComfySupervisor`、`RunRegistry`、`TerminalBuffer` 与 `MaterialRegistry`。资产扫描/标签检索等组件侧能力通过 `LocalDriverDelegates`（由 `gallery`、`tags`、`materials` 等 entry 上线时动态挂载进 `rt.driverDelegates`）反向注入，保持 `@cwb/core` 对组件层的零反向依赖。
-- `createWorkbenchDriver(deps)` 读取 `settings.mode`：`local`（默认）返回 `createLocalDriver(deps)`；`remote` 会校验 `remote.endpoint` 非空并在 `comfyui-workbench-server` M2 `RemoteDriver` 接通前给出显式报错引导。
+- `LocalDriver`（[local-driver.ts](../packages/core/src/driver/local-driver.ts)）暴露 `capabilities: DriverCapabilities` 并默认接管本地文件系统、`ComfyClient`、`ComfySupervisor`、`RunRegistry`、`TerminalBuffer` 与 `MaterialRegistry`。资产扫描/标签检索等组件侧能力通过 `LocalDriverDelegates`（由 `gallery`、`tags`、`materials` 等 entry 上线时动态挂载进 `rt.driverDelegates`）反向注入，保持 `@cwb/core` 对组件层的零反向依赖。
+- `createWorkbenchDriver(deps)` 读取 `settings.mode`：`local`（默认）返回 `createLocalDriver(deps)`；`remote` 与预留的 `cloud` 在独立后端接通前会显式校验并提示切回 `local`。
 
 ---
 
@@ -202,4 +202,4 @@ Cordis 不同版本对根上下文的暴露方式不一致：
    - 默认返回 9 个常驻工具：`comfyui_workflow`、`comfyui_compose`、`comfyui_runs`、`comfyui_node_search`、`comfyui_run`、`comfyui_workflow_edit`、`comfyui_material`、`danbooru_lookup`、`danbooru_sync`；
    - 传入 `options.client` 时自动追加 `comfyui_run_batch` 与 `comfyui_rerun`（共 11 个核心工具）；
    - 按需传入 `options.poses` / `options.costumes` / `options.characters` 时追加对应工具（全量最多 14 个工具）。
-4. **执行上下文适配**：工具 `execute(args, exec?: ToolExec)` 仅依赖宿主无关字段（`sessionDir`、`signal`、`deliverNotice`、`onDeliverables`、`onProgress`）；DSH 侧通过 [tool-wrap.ts](../packages/dsh/src/host/tool-wrap.ts) 的 `wrapToolForDsh()` 将宿主 `exec.agent` 桥接成上述标准回调。
+4. **执行上下文适配**：工具 `execute(args, exec?: ToolExec)` 返回宿主无关结构化 JSON（零 DSH `output.render` / `ToolBlock` 残留），仅依赖宿主无关字段（`sessionDir`、`outputDir`、`sessionId`、`signal`、`deliverNotice`、`onDeliverables`、`onProgress`）；DSH 侧通过 [tool-wrap.ts](../packages/dsh/src/host/tool-wrap.ts) 的 `wrapToolForDsh()` 与 `createHostToolRegistrar` 统一注入 `output.render` 并将 `exec.agent` 桥接成上述标准字段与回调。

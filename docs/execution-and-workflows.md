@@ -12,10 +12,12 @@
 
 - **格式识别与自动转换**：[detect.ts](../packages/core/src/workflow/detect.ts) 与 [from-ui.ts](../packages/core/src/workflow/from-ui.ts) 支持 API 格式 JSON、ComfyUI UI 工程 JSON（含 `nodes` + `links`，面板拖放导入时调用 `convertUiToApi` 转成 API 格式）以及内嵌工作流元数据的 ComfyUI 原图 PNG。
 - **内容哈希**：`hashWorkflow(workflow)` 计算 API 工作流的 SHA-256，用于缓存失效、`.schema.json` 防漂移及 `comfyui_workflow_edit` 的 `expectHash` 并发锁。
-- **模板目录（`~/.dsh-comfyui-workbench/workflows/`）三件套**：
+- **模板目录（`~/.dsh-comfyui-workbench/workflows/`）四件套与整包分享**：
   - `<id>.json`：API 格式工作流本体；
   - `<id>.meta.json`：启用状态、标题/备注、`tags`、`presets`（`updatedBy: 'user' | 'agent'`）；
-  - `<id>.schema.json`：可选人工或模型固化声明（绑 `workflowHash`）。
+  - `<id>.schema.json`：可选人工或模型固化声明（绑 `workflowHash`）；
+  - `<id>.skill.md`：工作流专属使用经验（Markdown，上限 16 KB），由 [skill.ts](../packages/core/src/workflow/skill.ts) 与 `SkillReadGate`（经 `getProcessSlot('cwb.skillReadGate')` 跨 bundle 共享）管理必读门禁（`workflowSkillGate: 'with-skill' | 'always' | 'off'`），写回支持 `expectSkillHash` 乐观锁与 `append`/`replace`；
+  - `.cwb.zip` 整包（`cwb-workflow-bundle/v1`，[bundle.ts](../packages/core/src/workflow/bundle.ts)）：导出时自动清零 `secret` 槽位与本机绝对路径，导入时两阶段预检缺失节点/模型并支持 `modelMap` 替身映射。
 
 ### 1.2 离线纯同步反推（`inferSurface`）
 

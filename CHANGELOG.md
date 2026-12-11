@@ -1,5 +1,24 @@
 # CHANGELOG
 
+## Unreleased (v0.10.1-dev)
+
+阶段 A 收口：打通人机协作体验闭环，并一次定型 `@cwb/core` / `WorkbenchDriver` 对外契约（ESLint 同步新增单文件 500 行软警告与 800 行硬限制）。
+
+### 契约定型与去 DSH 化（A0）
+
+- **核心工具彻底宿主无关**：移除 `@cwb/core` 内 14 个工具的 `output.render`、`ToolBlock`、`ToolRunCard` 与 `exec.agent` 耦合，改为返回纯结构化 JSON + `outputSchema`；DSH 侧统一收口到 [tool-wrap.ts](packages/dsh/src/host/tool-wrap.ts) 与 `createHostToolRegistrar`，保证全部 entry 自动挂载 `output.render` 并翻译 `sessionDir` / `outputDir` / `sessionId` / `deliverNotice` / `onDeliverables`。
+- **`WorkbenchDriver` 能力矩阵**：新增 `DriverMode`（`'local' | 'remote' | 'cloud'`）与 `DriverCapabilities`，`LocalDriver` 实现 `updateSkill`、`exportBundle`、`importBundle` 与 `nodes.discover`。
+
+### 工作流级 Skill 与 `.cwb.zip` 整包分享（A1–A2）
+
+- **工作流专属 Skill 与必读门禁**：[skill.ts](packages/core/src/workflow/skill.ts) 支持 `<id>.skill.md`（16 KB 上限、原子写盘、`expectSkillHash` 乐观锁与 `append`/`replace` 模式），`SkillReadGate` 通过 `getProcessSlot('cwb.skillReadGate')` 跨 13 条 bundle 共享；`comfyui_run` / `comfyui_run_batch` 受 `workflowSkillGate`（默认 `'with-skill'`）约束未读拦截并返回 `workflow_skill_unread`，`comfyui_rerun` 显式豁免；工作流管理面板新增 `Skill` 徽标与折叠 Markdown 编辑区。
+- **`.cwb.zip` 整包分享（`cwb-workflow-bundle/v1`）**：统一下沉零依赖 ZIP 引擎至 [packages/core/src/foundation/zip.ts](packages/core/src/foundation/zip.ts)；[bundle.ts](packages/core/src/workflow/bundle.ts) 与 [bundle-api.ts](packages/dsh/src/components/panel-workflow/server/bundle-api.ts) 支持脱敏导出（自动清零 `secret` 槽位、凭据键与本机绝对路径）及两阶段导入（`?preview=1` 预检缺失节点/模型 + `modelMap` 一键替身映射）。
+
+### 圈选标注改图、空白草图与冷启动打平（A3–A4）
+
+- **三模式 `MaskEditor`**：抽离 [mask-canvas.ts](packages/dsh/src/components/panel-gallery/client/mask-canvas.ts)，相册灯箱新增「圈选改图」支持矢量圈选/方框/箭头、自动编号、逐圈批注及**双产物导出**（标注预览 WebP 附入对话 + 二值蒙版 PNG 落盘，连同原图/蒙版路径与归一化 `bbox` 回填输入框）；顶栏新增 4 档比例空白草图板；保留传统红笔涂蒙版切换。
+- **冷启动修复与引导**：修复 `bootstrapWorkflows` 写 `note` 漏写 `description` 与纯 UNET/Diffusion 模型无法一键生成模板的两处问题（补充 CLIP/VAE 缺失精准报错、生成 `quick-unet-txt2img` 与基础 `.skill.md`）；新增只读端口发现 [discover.ts](packages/core/src/comfy/discover.ts)（`POST /service/discover` 探测 `:8188`/`:8000` 与常见安装路径）、动作化 `DoctorModal` 以及自动收起的首启 3 步卡片 [OnboardingStrip.tsx](packages/dsh/src/components/panel-workflow/client/OnboardingStrip.tsx)（含「托管云 / 远程」预留位）。
+
 ## 0.10.0 — 2026-12-10
 
 插件侧完成 `v0.10.0` Phase 1–5 架构演进、真机链路修复与工程化收口，根发布壳继续保持运行时零依赖与向后兼容。
@@ -130,7 +149,7 @@
 ### 文档与演进路线图
 
 - **README 架构图重绘**：同步更新 [README.md](README.md) 与 [README.en.md](README.en.md) 的三张 Mermaid 架构图（装配拓扑显性化 DSH 双向适配层、数据流标注 `shared/host/session` 投递、模块依赖边界补齐入口层与宿主隔离门禁）以及目录结构与边界说明。
-- **产品演进企划书**：归档 [docs/roadmap-v0.9-v1.x.md](docs/roadmap-v0.9-v1.x.md)（v0.9 → v1.x 路线图与里程碑）。
+- **产品演进企划书**：归档 [docs/archive/roadmap-v0.9-v1.x.md](docs/archive/roadmap-v0.9-v1.x.md)（v0.9 → v1.x 路线图与里程碑）。
 
 ## 0.8.0 — 2026-11-22
 
