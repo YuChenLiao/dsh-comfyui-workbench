@@ -576,10 +576,7 @@ export function materialTool(deps: MaterialToolDeps): ToolSpec {
         mode: { type: 'string', enum: ['merge', 'rename'], description: 'import_bundle 冲突策略：merge（默认，同 id 跳过）或 rename（同 id 改名追加）。' },
       },
     },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    outputSchema: { type: 'object', additionalProperties: true },
     execute: async args => {
       const action = asString(args.action).trim()
       if (action === 'schema') {

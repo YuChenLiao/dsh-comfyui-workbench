@@ -32,7 +32,15 @@ import type {
 } from '../workflow/types.js'
 import type { WorkflowEntry } from '../workflow/store.js'
 
-export type DriverMode = 'local' | 'remote'
+export type DriverMode = 'local' | 'remote' | 'cloud'
+
+export interface DriverCapabilities {
+  readonly graphEdit: boolean
+  readonly localService: boolean
+  readonly wsPreview: boolean
+  readonly workflowBundle: boolean
+  readonly objectInfo: boolean
+}
 
 export interface DriverWorkflowInspectResult {
   entry: WorkflowEntry
@@ -83,6 +91,9 @@ export interface DriverWorkflows {
   updateMeta: (workflowId: string, patch: Partial<WorkflowMeta>, options?: { updatedBy?: 'user' | 'agent' }) => WorkflowMeta
   updateSchema: (workflowId: string, schema: WorkflowSchema, expectHash: string) => { schema: WorkflowSchema; workflowHash: string }
   updateWorkflow: (workflowId: string, workflow: ApiWorkflow, expectHash: string) => { workflowHash: string }
+  updateSkill?: (workflowId: string, skill: string, options?: { mode?: 'replace' | 'append'; expectSkillHash?: string }) => { skillHash: string }
+  exportBundle?: (workflowId: string, options?: Record<string, unknown>) => unknown
+  importBundle?: (buffer: Buffer, options?: Record<string, unknown>) => Promise<unknown>
   remove: (workflowId: string) => boolean
   audit: (options?: { refresh?: boolean; timeoutMs?: number }) => Promise<DriverAuditReport>
   bootstrap: (options?: { kinds?: readonly BootstrapKind[] }) => Promise<BootstrapResult>
@@ -210,11 +221,13 @@ export interface DriverNodes {
   doctor: (options?: { refresh?: boolean; hostContractErrors?: readonly HostContractIssue[] }) => Promise<DoctorReport>
   terminalSince: (since: number) => { lines: unknown[]; cursor: number; dropped: number; epoch: string }
   clearTerminal: () => void
+  discover?: () => Promise<unknown>
 }
 
-/** 统一工作台驱动边界（5 组契约）。 */
+/** 统一工作台驱动边界（5 组契约 + 能力矩阵）。 */
 export interface WorkbenchDriver {
   readonly mode: DriverMode
+  readonly capabilities: DriverCapabilities
   readonly workflows: DriverWorkflows
   readonly runs: DriverRuns
   readonly assets: DriverAssets

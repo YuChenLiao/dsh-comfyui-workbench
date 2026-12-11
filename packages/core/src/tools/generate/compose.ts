@@ -13,7 +13,7 @@ import path from 'node:path'
 
 import type { MaterialRegistry } from '../../materials/types.js'
 import type { MaterialItem, ToolDeps, ToolSpec } from '../types.js'
-import { asRecord, asString, jsonOutput } from '../types.js'
+import { asRecord, asString } from '../types.js'
 import { readEntry } from '../../workflow/index.js'
 import type { IOSlot } from '../../workflow/types.js'
 import { buildPrompt } from './compose-prompt.js'
@@ -280,7 +280,7 @@ export function composeTool(deps: ToolDeps): ToolSpec {
         extraVars: { type: 'object', additionalProperties: true, description: '原样并入 vars，优先级最高（用它覆盖任何推断）。' },
       },
     },
-    output: jsonOutput(),
+    outputSchema: { type: 'object', additionalProperties: true },
     execute: async args => {
       const registry: MaterialLookupSource | undefined = deps.driver?.materials ?? deps.getMaterialRegistry?.()
       const uploads = deps.uploadsDir?.() ?? deps.driver?.materials.uploadsDir() ?? deps.outputDir

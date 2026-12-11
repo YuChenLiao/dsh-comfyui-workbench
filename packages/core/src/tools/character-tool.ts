@@ -66,10 +66,7 @@ export function characterTool(deps: CharacterToolDeps): ToolSpec {
         limit: { type: 'integer', description: '搜索返回条数，默认 20，上限 100。' },
       },
     },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    outputSchema: { type: 'object', additionalProperties: true },
     async execute(args) {
       const id = asString(args.id).trim()
       if (id !== '') {

@@ -178,10 +178,7 @@ export function poseTool(deps: PoseToolDeps): ToolSpec {
       },
       additionalProperties: false,
     },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    outputSchema: { type: 'object', additionalProperties: true },
     execute: async args => {
       const id = asString(args.id).trim()
       if (id !== '') return fetchView(deps, id, args.size)

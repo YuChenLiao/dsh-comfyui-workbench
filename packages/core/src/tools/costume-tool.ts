@@ -186,10 +186,7 @@ export function costumeTool(deps: CostumeToolDeps): ToolSpec {
       },
       additionalProperties: false,
     },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    outputSchema: { type: 'object', additionalProperties: true },
     execute: async args => {
       const id = asString(args.id).trim()
       // source 决定查哪个库。写实版 1407 套（实拍照风），动画版 1320 套（二次元画风）——

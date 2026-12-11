@@ -147,6 +147,13 @@ export function createLocalDriver(deps: LocalDriverDeps): WorkbenchDriver {
 
   return {
     mode: 'local',
+    capabilities: {
+      graphEdit: true,
+      localService: true,
+      wsPreview: true,
+      workflowBundle: true,
+      objectInfo: true,
+    },
 
     workflows: {
       list: async options => {

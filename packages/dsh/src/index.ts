@@ -25,6 +25,7 @@ import type { HostContext } from './host/types.js'
 import { mountHostRoutes, onHostDispose } from './host/adapter.js'
 import { mountWorkbenchSkill } from './host/skill.js'
 import { wrapToolForDsh } from './host/tool-wrap.js'
+import type { DshToolSpec } from './host/tool-wrap.js'
 import { readToggles, writeToggles } from '@cwb/core/foundation'
 import { rerunTool as coreRerunTool, runBatchTool as coreRunBatchTool, runTool as coreRunTool } from '@cwb/core/tools'
 import type { ToolDeps, ToolSpec } from '@cwb/core/tools'
@@ -156,7 +157,7 @@ export { bytesOfMessage, parsePreviewFrame } from '@cwb/core/comfy'
 export type { ProgressTick } from '@cwb/core/comfy'
 export { nodeSearchTool, resetNodeIndexCache } from '@cwb/core/tools'
 export { planOrder } from '@cwb/core/tools'
-export function runBatchTool(deps: ToolDeps): ToolSpec {
+export function runBatchTool(deps: ToolDeps): DshToolSpec {
   return wrapToolForDsh(coreRunBatchTool(deps), deps)
 }
 export { composeTool, CHARACTER_VIEWS } from '@cwb/core/tools'
@@ -165,7 +166,7 @@ export { catalogModels, readTriggers } from '@cwb/core/comfy'
 export { planSlots, ROLE_CN } from '@cwb/core/tools'
 export { buildPrompt } from '@cwb/core/tools'
 export { runsTool } from '@cwb/core/tools'
-export function rerunTool(deps: ToolDeps): ToolSpec {
+export function rerunTool(deps: ToolDeps): DshToolSpec {
   return wrapToolForDsh(coreRerunTool(deps), deps)
 }
 export { loadWorkflowForBatch } from '@cwb/core/tools'
@@ -189,7 +190,7 @@ export { LogTail, readTail } from '@cwb/core/comfy'
 export { createTerminalRoutes } from './components/panel-terminal/server/routes.js'
 export { bootstrapWorkflows, diffusionModelsOf, enumOf, gpuSummary, img2imgWorkflow, inpaintWorkflow, runDoctor, txt2imgWorkflow } from '@cwb/core/comfy'
 export { availableModels, missingModels, suggestModels } from '@cwb/core/comfy'
-export function runTool(deps: ToolDeps): ToolSpec {
+export function runTool(deps: ToolDeps): DshToolSpec {
   return wrapToolForDsh(coreRunTool(deps), deps)
 }
 export { createGalleryRoutes } from './components/panel-gallery/server/routes.js'

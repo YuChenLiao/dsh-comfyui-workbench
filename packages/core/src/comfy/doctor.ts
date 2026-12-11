@@ -236,7 +236,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       title: '宿主接口契约',
       level: hasFatal ? 'fail' : 'warn',
       detail: `检测到 ${hostErrors.length} 项宿主契约异常：${summary}`,
-      fix: 'DSH 宿主或可选扩展接口与插件预期不一致，请核对宿主版本或更新工作台插件。',
+      fix: '宿主或可选扩展接口与工作台预期不一致，请核对宿主版本或更新插件。',
     })
   }
 

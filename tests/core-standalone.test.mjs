@@ -260,6 +260,14 @@ describe('@cwb/core standalone', () => {
       description: 'Standalone bare-node verification workflow',
     })
 
+    assert.deepEqual(driver.capabilities, {
+      graphEdit: true,
+      localService: true,
+      wsPreview: true,
+      workflowBundle: true,
+      objectInfo: true,
+    })
+
     const tools = createCoreTools(driver, {
       client,
       workflowsDir,
@@ -276,6 +284,7 @@ describe('@cwb/core standalone', () => {
       assert.equal(typeof tool.name, 'string')
       assert.equal(typeof tool.execute, 'function')
       assert.ok(tool.parameters && typeof tool.parameters === 'object')
+      assert.equal('output' in tool, false, `${tool.name} 不应包含 DSH 专属 output.render`)
     }
 
     const byName = new Map(tools.map(t => [t.name, t]))
@@ -327,5 +336,21 @@ describe('@cwb/core standalone', () => {
     assert.ok(fs.existsSync(`${outFile}.json`), `sidecar 应随图落盘：${outFile}.json`)
     assert.equal(delivered.length, 1, 'onDeliverables 应收到 1 条交付物路径')
     assert.equal(delivered[0].path, outFile)
+
+    // 静态断言：packages/core/src/tools/ 彻底去 DSH 化（不含 ToolBlock / output.render / ToolRunCard）
+    const toolsDir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'packages', 'core', 'src', 'tools')
+    const walkTs = (dir) => {
+      const files = []
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) files.push(...walkTs(full))
+        else if (entry.name.endsWith('.ts')) files.push(full)
+      }
+      return files
+    }
+    for (const file of walkTs(toolsDir)) {
+      const text = fs.readFileSync(file, 'utf8')
+      assert.doesNotMatch(text, /\bToolBlock\b|\boutput\.render\b|\bToolRunCard\b/, `${file} 不应再出现 DSH 专属工具概念`)
+    }
   })
 })

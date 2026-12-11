@@ -1,7 +1,7 @@
 import { syncKind } from '../../materials/danbooru/sync.js'
 import type { SyncOptions, SyncProgress } from '../../materials/danbooru/sync.js'
 import { readStore, storePath } from '../../materials/danbooru/store.js'
-import { asString, jsonOutput } from '../types.js'
+import { asString } from '../types.js'
 import type { ToolSpec } from '../types.js'
 import type { DanbooruDeps, TagCache } from './lookup.js'
 
@@ -87,7 +87,7 @@ export function danbooruSyncTool(deps: DanbooruDeps & { cache: TagCache }, defau
       },
       additionalProperties: false,
     },
-    output: jsonOutput(),
+    outputSchema: { type: 'object', additionalProperties: true },
     execute: async (args) => {
       const kindArg = asString(args.kind, 'all')
       const kinds: Array<'character' | 'artist'> = kindArg === 'character' ? ['character'] : kindArg === 'artist' ? ['artist'] : ['character', 'artist']

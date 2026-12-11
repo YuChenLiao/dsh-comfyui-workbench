@@ -87,10 +87,7 @@ export function nodeSearchTool(deps: NodeSearchDeps): ToolSpec {
         detail: { type: 'boolean', description: 'true 时附带输入输出结构（默认只给一行摘要）' },
       },
     },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    outputSchema: { type: 'object', additionalProperties: true },
     async execute(args) {
       const query: NodeQuery = {
         query: asString(args.query).trim() === '' ? undefined : asString(args.query).trim(),

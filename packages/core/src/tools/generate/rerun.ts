@@ -112,10 +112,7 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
         tags: { type: 'array', items: { type: 'string' }, description: '给产物打的标签，进资产索引。' },
       },
     },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    outputSchema: { type: 'object', additionalProperties: true },
     async execute(args, exec) {
       const from = asString(args.from).trim()
       if (from === '') return { ok: false, code: 'bad_input', error: 'from 不能为空：给产物路径或 sidecar 路径。' }
@@ -191,11 +188,11 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
         seedPlan = originalSeed === undefined ? [undefined] : [originalSeed]
       }
 
-      const sessionDir = exec?.sessionDir ?? deps.resolveSessionDirFor?.(exec?.agent)
+      const sessionDir = exec?.sessionDir ?? deps.resolveSessionDirFor?.(undefined)
       const count = asInt(args.count, 1, 1, MAX_COUNT)
-      const fallbackDir = deps.driver !== undefined
+      const fallbackDir = exec?.outputDir ?? (sessionDir !== undefined && deps.driver !== undefined
         ? deps.driver.runs.resolveOutputDir(sessionDir)
-        : (deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir)
+        : (deps.resolveOutputDirFor?.(sessionDir) ?? deps.outputDir))
       let outputDir: string
       try {
         outputDir = resolveOutputDir(
@@ -204,7 +201,7 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
           fallbackDir,
         )
         if (deps.driver !== undefined) deps.driver.runs.assertWritable(outputDir, sessionDir)
-        else deps.assertWritable(outputDir, exec?.agent)
+        else deps.assertWritable(outputDir, sessionDir)
       } catch (error) {
         const code = (error as { code?: unknown }).code === 'invalid_output_path' ? 'invalid_output_path' : 'forbidden_output'
         return { ok: false, code, message: error instanceof Error ? error.message : String(error) }
@@ -213,8 +210,6 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
       const deliverNotice = exec?.deliverNotice
       const canNotify = deliverNotice !== undefined
       const onDeliverables = exec?.onDeliverables
-        ?? ((files: ReadonlyArray<{ path: string; description?: string }>) =>
-          deps.presentDeliverables?.(exec?.agent, files, exec?.callId))
       const tags = Array.isArray(args.tags) ? args.tags.filter((tag): tag is string => typeof tag === 'string') : []
 
       /**
@@ -232,7 +227,7 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
           ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
         })
         // 异步重跑的产物由 watcher 收，交付物也在这里登记（exec 在闭包里）。
-        onDeliverables(outcome.artifacts.map(artifact => ({ path: artifact.path })))
+        onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
       }
 
       // 与 comfyui_run 共用同一份解析（规则见 parseWait）。

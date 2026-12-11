@@ -62,10 +62,7 @@ export function runsTool(deps: Pick<ToolDeps, 'runs' | 'driver'>): ToolSpec {
         limit: { type: 'integer', description: '最多几条，默认 10，上限 50。' },
       },
     },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    outputSchema: { type: 'object', additionalProperties: true },
     async execute(args) {
       const stateArg = asString(args.state).trim()
       if (stateArg !== '' && !STATES.includes(stateArg as RunState)) {

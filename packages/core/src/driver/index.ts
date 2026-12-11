@@ -16,6 +16,7 @@ export type {
   DriverAssets,
   DriverAuditReport,
   DriverAuditRow,
+  DriverCapabilities,
   DriverMaterials,
   DriverMode,
   DriverNodes,
@@ -43,6 +44,9 @@ export function createWorkbenchDriver(deps: LocalDriverDeps): WorkbenchDriver {
       throw new Error('mode="remote" 必须配置 remote.endpoint（例如 http://127.0.0.1:8090）。')
     }
     throw new Error(`RemoteDriver 尚未接通（endpoint=${endpoint}）；当前版本仅 local 模式可直接运行，将在 comfyui-workbench-server M2 阶段激活 remote。`)
+  }
+  if (deps.settings.mode === 'cloud') {
+    throw new Error('CloudDriver 尚未接通；当前版本仅 local 模式可直接运行。')
   }
   return createLocalDriver(deps)
 }

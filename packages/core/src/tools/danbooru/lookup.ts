@@ -246,10 +246,7 @@ export function danbooruLookupTool(deps: DanbooruDeps & { cache: TagCache }): To
       required: [],
       additionalProperties: false,
     },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    outputSchema: { type: 'object', additionalProperties: true },
     execute: async (args) => {
       // 批量路径先分派：给了 queries 就是批量（只查本地，不联网）
       const queries = Array.isArray(args.queries) ? args.queries : []

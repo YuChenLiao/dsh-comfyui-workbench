@@ -165,21 +165,10 @@ export function runTool(deps: ToolDeps): ToolSpec {
 
       },
     },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      // 与 `comfyui_run_batch` / `comfyui_rerun` 保持一致：返回结构化 JSON。
-      //
-      // 这里原来返回中文摘要，模型读起来舒服，但对话卡片（`ToolRunCard`）的
-      // `parseToolResult` 只认 `{` 开头的文本 —— 拿不到 `promptId` 就不会去
-      // 轮询 `/run-status`，卡片于是永远停在"已完成"，实时进度与潜空间预览
-      // 全部失效。工具输出是给宿主和卡片共用的契约，格式必须统一。
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    outputSchema: { type: 'object', additionalProperties: true },
     async execute(args, exec) {
-      const sessionDir = exec?.sessionDir ?? deps.resolveSessionDirFor?.(exec?.agent)
+      const sessionDir = exec?.sessionDir ?? deps.resolveSessionDirFor?.(undefined)
       const onDeliverables = exec?.onDeliverables
-        ?? ((files: ReadonlyArray<{ path: string; description?: string }>) =>
-          deps.presentDeliverables?.(exec?.agent, files, exec?.callId))
 
       // 续查：上一次调用超时返回 pending 后，用 promptId 回来问结果。
       const resumeId = asString(args.promptId).trim()
@@ -188,9 +177,9 @@ export function runTool(deps: ToolDeps): ToolSpec {
         try {
           // 续查也要用会话级目录，否则用户手动带 promptId 回来问结果时，产物会落到
           // 启动期那个（多工作区下不相关的）目录里。
-          const fallbackDir = deps.driver !== undefined
+          const fallbackDir = exec?.outputDir ?? (sessionDir !== undefined && deps.driver !== undefined
             ? deps.driver.runs.resolveOutputDir(sessionDir)
-            : (deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir)
+            : (deps.resolveOutputDirFor?.(sessionDir) ?? deps.outputDir))
           resumeOutputDir = resolveOutputDir(
             asString(args.outputPath),
             sessionDir,
@@ -201,7 +190,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
         }
         try {
           if (deps.driver !== undefined) deps.driver.runs.assertWritable(resumeOutputDir, sessionDir)
-          else deps.assertWritable(resumeOutputDir, exec?.agent)
+          else deps.assertWritable(resumeOutputDir, sessionDir)
         } catch (error) {
           return { ok: false, code: 'forbidden_output', message: error instanceof Error ? error.message : String(error) }
         }
@@ -268,7 +257,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
                       ...(resumeTags === undefined || resumeTags.length === 0 ? {} : { tags: resumeTags }),
                       ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
                     })
-                    onDeliverables(collected.artifacts.map(artifact => ({ path: artifact.path })))
+                    onDeliverables?.(collected.artifacts.map(artifact => ({ path: artifact.path })))
                   },
                   ...(deps.logger === undefined ? {} : { logger: deps.logger }),
                 })
@@ -306,7 +295,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
             ...(known?.tags === undefined ? {} : { tags: known.tags }),
             ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
           })
-          onDeliverables(outcome.artifacts.map(artifact => ({ path: artifact.path })))
+          onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
           return formatOutcome(outcome, deps)
         } catch (error) {
           // 续查失败同样按二维判据收敛：确定的写 failed，网络类写 unknown
@@ -325,9 +314,9 @@ export function runTool(deps: ToolDeps): ToolSpec {
 
       const loaded = loadWorkflow(deps, args)
 
-      const fallbackDir = deps.driver !== undefined
+      const fallbackDir = exec?.outputDir ?? (sessionDir !== undefined && deps.driver !== undefined
         ? deps.driver.runs.resolveOutputDir(sessionDir)
-        : (deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir)
+        : (deps.resolveOutputDirFor?.(sessionDir) ?? deps.outputDir))
       let outputDir: string
       try {
         outputDir = resolveOutputDir(
@@ -355,7 +344,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
       // 用户改完权限重跑，参数会静默回到模板值，而他以为自己改过。
       try {
         if (deps.driver !== undefined) deps.driver.runs.assertWritable(outputDir, sessionDir)
-        else deps.assertWritable(outputDir, exec?.agent)
+        else deps.assertWritable(outputDir, sessionDir)
       } catch (error) {
         return { ok: false, code: 'forbidden_output', message: error instanceof Error ? error.message : String(error) }
       }
@@ -418,7 +407,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
               ...(tags.length === 0 ? {} : { tags }),
               ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
             })
-            onDeliverables(outcome.artifacts.map(artifact => ({ path: artifact.path })))
+            onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
           }
           const formatted = formatOutcome(outcome, deps)
           const notes = Array.isArray(formatted.notes)
@@ -474,7 +463,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
                 ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
               })
               // `exec` 仍在闭包里，callId 能对上对话里那张卡片。
-              onDeliverables(collected.artifacts.map(artifact => ({ path: artifact.path })))
+              onDeliverables?.(collected.artifacts.map(artifact => ({ path: artifact.path })))
             },
             ...(deps.logger === undefined ? {} : { logger: deps.logger }),
           })
@@ -569,7 +558,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
            * 一张红色 `ABORTED` 卡片，而图其实白跑了。
            *
            * 注意**不能**像超时分支那样写 `state: 'unknown'` —— 那是终态，
-           * `ToolRunCard` 会停表并显示"状态未知"，后台收图后就再也刷不出来。
+           * 前端状态卡片会停表并显示"状态未知"，后台收图后就再也刷不出来。
            */
           if (outcome.aborted === true) {
             const pendingDeliver = exec?.deliverNotice
@@ -637,7 +626,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
         // 登记本轮交付物：与内置 `present` 写同一个 durable event
         // （`deliverables/presented`），对话里才会走同一套交付物渲染。
         // 仅在真的等到产物（同步成功）时登记；异步路径由 watcher 收图，那里没有 callId。
-        onDeliverables(outcome.artifacts.map(artifact => ({ path: artifact.path })))
+        onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
 
         // wait 成功：这条必须收敛成终态，否则记录永远停在 queued。
         // watcher 只在"异步 + 有 agent"时才挂，wait 路径完全绕过它。

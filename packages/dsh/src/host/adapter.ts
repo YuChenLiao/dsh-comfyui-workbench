@@ -1,5 +1,8 @@
 import { describeActual, HostContractError, HOST_TEST_CONTEXT, isHostContractError, isTestContext, markTestContext } from '@cwb/core/foundation'
 import type { LoggerLike } from '@cwb/core/foundation'
+import type { ToolSpec } from '@cwb/core/tools'
+import { wrapToolForDsh } from './tool-wrap.js'
+import type { DshToolSpec, WrapToolDeps } from './tool-wrap.js'
 import type { Disposer, HostContext } from './types.js'
 
 export { HOST_TEST_CONTEXT, HostContractError, isHostContractError, isTestContext, markTestContext }
@@ -28,6 +31,8 @@ export interface RegisterHostToolOptions {
   throwOnError?: boolean
   /** 宿主服务契约破坏回调（必选服务契约破坏仍会抛出 `HostContractError`）。 */
   onContractError?: (error: HostContractError) => void
+  /** 为无 `output.render` 的核心 `ToolSpec` 自动包装 DSH 适配器时的附加依赖。 */
+  wrapDeps?: WrapToolDeps
   /** 预留给 v0.9.0 deliverables/presented（局部探测 `sessionProjections`）的挂钩点。 */
   onRegistered?: (spec: HostToolSpec, ctx: HostContext) => void
 }
@@ -115,19 +120,26 @@ export function registerHostTool(
     return false
   }
 
+  const adaptedSpec: HostToolSpec = (
+    typeof (spec as Partial<ToolSpec>).execute === 'function'
+    && (spec as Partial<DshToolSpec>).output === undefined
+  )
+    ? wrapToolForDsh(spec as ToolSpec, options?.wrapDeps)
+    : spec
+
   try {
-    const dispose = tools.register(spec)
+    const dispose = tools.register(adaptedSpec)
     if (options?.track !== undefined) {
       options.track(dispose)
     } else if (typeof dispose === 'function') {
-      onHostDispose(ctx, `${options?.label ?? 'host'}: tool ${spec.name}`, dispose)
+      onHostDispose(ctx, `${options?.label ?? 'host'}: tool ${adaptedSpec.name}`, dispose)
     }
-    options?.onRegistered?.(spec, ctx)
+    options?.onRegistered?.(adaptedSpec, ctx)
     return true
   } catch (error) {
     if (options?.throwOnError === true) throw error
     const message = error instanceof Error ? error.message : String(error)
-    warn(`[comfyui-workbench] 工具 ${spec.name} 未注册：${message}`)
+    warn(`[comfyui-workbench] 工具 ${adaptedSpec.name} 未注册：${message}`)
     return false
   }
 }

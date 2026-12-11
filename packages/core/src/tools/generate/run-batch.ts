@@ -200,10 +200,7 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
         },
       },
     },
-    output: {
-      schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-    },
+    outputSchema: { type: 'object', additionalProperties: true },
     async execute(args, exec) {
       // `grid`：外层 workflow 一套，按给出的维度做笛卡尔展开。
       // 与 `runs` 二选一 —— 两者同时给时以 `runs` 为准（调用方显然是想精确控制每一条）。
@@ -225,10 +222,10 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
       const sharedOutputPath = asString(args.outputPath).trim()
       const tags = Array.isArray(args.tags) ? args.tags.filter((tag): tag is string => typeof tag === 'string') : []
 
-      const resolvedSessionDir = exec?.sessionDir ?? deps.resolveSessionDirFor?.(exec?.agent)
-      const sessionDir = deps.driver !== undefined
+      const resolvedSessionDir = exec?.sessionDir ?? deps.resolveSessionDirFor?.(undefined)
+      const sessionDir = exec?.outputDir ?? (resolvedSessionDir !== undefined && deps.driver !== undefined
         ? deps.driver.runs.resolveOutputDir(resolvedSessionDir)
-        : (deps.resolveOutputDirFor?.(exec?.agent) ?? deps.outputDir)
+        : (deps.resolveOutputDirFor?.(resolvedSessionDir) ?? deps.outputDir))
       // 与 comfyui_run / rerun 共用同一份解析，并且**用它决定同步与否** ——
       // 上一版只解析不消费，`wait: 3000` 会立刻返回，参数等于摆设。
       const parsedWait = resolveWait(deps, args.wait)
@@ -237,7 +234,6 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
       const deliverNotice = exec?.deliverNotice
       const canNotify = deliverNotice !== undefined
       const onFlushed = exec?.onDeliverables
-        ?? ((files: Array<{ path: string }>) => deps.presentDeliverables?.(exec?.agent, files, exec?.callId))
 
       const batchId = `batch-${Date.now().toString(36)}`
       const items: RunResultItem[] = []
@@ -292,7 +288,7 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
           )
           try {
             if (deps.driver !== undefined) deps.driver.runs.assertWritable(outputDir, resolvedSessionDir)
-            else deps.assertWritable(outputDir, exec?.agent)
+            else deps.assertWritable(outputDir, resolvedSessionDir)
           } catch (error) {
             // 与单次工具报同一个 code，别让调用方按 code 分支时对不上
             const denied = new Error(error instanceof Error ? error.message : String(error)) as Error & { code?: string }

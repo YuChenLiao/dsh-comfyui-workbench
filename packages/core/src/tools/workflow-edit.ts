@@ -1,6 +1,6 @@
 import { bindTargetsOf, hashWorkflow, matchesBind, readEntry, writeMeta, writeSchema, writeWorkflow } from '../workflow/index.js'
 import type { ApiWorkflow, IOSlot, ModelRef, VarType, WorkflowMeta, WorkflowSchema } from '../workflow/types.js'
-import { asRecord, asString, jsonOutput } from './types.js'
+import { asRecord, asString } from './types.js'
 import type { Override, ToolDeps, ToolSpec } from './types.js'
 
 const VALID_VAR_TYPES = new Set<VarType>(['string', 'number', 'boolean', 'enum', 'image', 'mask'])
@@ -229,7 +229,7 @@ export function workflowEditTool(deps: ToolDeps): ToolSpec {
         },
       },
     },
-    output: jsonOutput(),
+    outputSchema: { type: 'object', additionalProperties: true },
     async execute(args) {
       const workflowId = asString(args.workflowId).trim()
       if (workflowId === '') return { ok: false, message: '需要 workflowId。' }

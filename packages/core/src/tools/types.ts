@@ -4,36 +4,16 @@ import type { WorkbenchDriver } from '../driver/types.js'
 import type { LoggerLike } from '../foundation/logger.js'
 import type { MaterialRegistry } from '../materials/types.js'
 
-/** 文本块。 */
-export interface ToolText {
-  type: 'text'
-  text: string
-}
-
-/**
- * 工具响应块：只有文本。
- *
- * MCP 风格的 `{ type: 'image', data, mimeType }` 块不是宿主认可的模型内容：请求装配按
- * `{ type: 'image', attachment }` 重建请求，裸 base64 块会让它读到空 attachment 而抛错，
- * 被 LLM 适配器包装成 TRANSPORT 失败；该块一旦落进会话历史，之后每次请求都失败。
- * 图片只能以文件路径交付。
- */
-export type ToolBlock = ToolText
-
-/** 宿主要求的输出声明。 */
-export interface ToolOutput {
-  schema: Record<string, unknown>
-  render: (args: unknown, value: unknown) => ToolBlock[]
-}
-
-/** 执行上下文：标准宿主无关参数为主（sessionDir/信号/回调），DSH 侧兼顾 agent/callId 透传。 */
+/** 宿主无关的执行上下文：仅通过标准字符串与回调与宿主通信。 */
 export interface ToolExec {
-  /** 发起这次调用的 Agent（仅 DSH 宿主壳兼容透传，core 工具不应读取其内部结构）。 */
-  agent?: unknown
-  /** 这次调用的 id（与 `tool.call.toolview` 收到的 `callId` 同源）。 */
+  /** 这次调用的 id（与上层界面工具卡片收到的 `callId` 同源）。 */
   callId?: string
   /** 当前会话项目根目录（纯字符串；由宿主工具壳注入）。 */
   sessionDir?: string
+  /** 当前会话默认产物目录（纯字符串；由宿主工具壳按会话工作区预先解析）。 */
+  outputDir?: string
+  /** 当前会话唯一标识（纯字符串；由宿主工具壳注入）。 */
+  sessionId?: string
   /** 异步通知回调（纯文本；由宿主工具壳注入）。 */
   deliverNotice?: (text: string) => void
   /** 交付物登记回调（由宿主工具壳注入）。 */
@@ -47,12 +27,12 @@ export interface ToolExec {
 /** 宿主无关的工具执行上下文别名。 */
 export type ToolExecContext = ToolExec
 
-/** 工具规格（形状对齐 memory-ledger 的 ToolSpec）。 */
+/** 宿主无关的工具规格（返回结构化 JSON 对象，不耦合特定宿主的 render 形状）。 */
 export interface ToolSpec {
   name: string
   description: string
   parameters: Record<string, unknown>
-  output: ToolOutput
+  outputSchema?: Record<string, unknown>
   execute: (args: Record<string, unknown>, exec?: ToolExec) => Promise<unknown>
 }
 
@@ -158,16 +138,6 @@ export interface ToolDeps {
 
   // ── 诊断 ──
   logger?: LoggerLike | undefined
-}
-
-/** 统一输出：结果按 JSON 文本渲染。 */
-export function jsonOutput(): ToolOutput {
-  return {
-    schema: { type: 'object', additionalProperties: true },
-    render: (_args, value) => [
-      { type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) },
-    ],
-  }
 }
 
 /** 取字符串参数。 */

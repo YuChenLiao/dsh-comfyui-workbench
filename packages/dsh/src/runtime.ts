@@ -269,8 +269,10 @@ function create(ctx: HostContext, config: unknown): Runtime {
     return dir
   }
 
-  const resolveOutputDirFor = (agent: unknown): string =>
-    resolveOutputDirFromSession(resolveSessionDirFor(agent))
+  const resolveOutputDirFor = (sessionOrAgent: unknown): string =>
+    resolveOutputDirFromSession(
+      typeof sessionOrAgent === 'string' ? sessionOrAgent : resolveSessionDirFor(sessionOrAgent),
+    )
 
   // 终端面板的数据源：supervisor 往里写，面板路由从这里读。
   // 放在 runtime 上而不是组件里 —— 进程是 runtime 拉起的，组件可能还没加载。
@@ -345,8 +347,11 @@ function create(ctx: HostContext, config: unknown): Runtime {
     throw new Error(`输出目录不在授权范围内：${dir}。请在配置的 assetRoots 里加上它，或改用 workspace 内的目录。`)
   }
 
-  const assertWritable = (dir: string, agent?: unknown): void =>
-    assertWritableFromSession(dir, resolveSessionDirFor(agent))
+  const assertWritable = (dir: string, sessionOrAgent?: unknown): void =>
+    assertWritableFromSession(
+      dir,
+      typeof sessionOrAgent === 'string' ? sessionOrAgent : resolveSessionDirFor(sessionOrAgent),
+    )
 
   // track 用调用方的 ctx：创建者 entry 卸载后，rt.ctx 已失效，再挂 effect 会抛
   // `cannot create effect on inactive context`。

@@ -74,6 +74,7 @@ export function apply(ctx: HostContext, config: unknown): void {
     enabled: TOOL_GROUPS.filter(group => group.component === 'tool.generate').map(group => group.name),
     register: spec => registerHost(wrapToolForDsh(spec as ToolSpec, {
       resolveSessionDirFor: rt.resolveSessionDirFor,
+      resolveOutputDirFor: rt.resolveOutputDirFor,
       presentDeliverables,
       logger: rt.logger,
     })),

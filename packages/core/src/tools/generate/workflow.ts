@@ -20,7 +20,7 @@
  * **降档必须报错，不能静默**：只给 `nodeId` 不给 `workflowId` 时，如果照旧回列表，
  * 模型会以为自己看的是某个节点的配置。这类"参数给错但拿到 200"最费调试时间。
  */
-import { asString, jsonOutput } from '../types.js'
+import { asString } from '../types.js'
 import type { ToolDeps, ToolSpec } from '../types.js'
 import { auditWorkflows } from './workflow-audit.js'
 import { inspectWorkflow } from './workflow-inspect.js'
@@ -76,7 +76,7 @@ export function workflowTool(deps: ToolDeps): ToolSpec {
         },
       },
     },
-    output: jsonOutput(),
+    outputSchema: { type: 'object', additionalProperties: true },
     async execute(args) {
       // 体检优先：它和 workflowId 同时给时以体检为准（体检扫的是全库，workflowId 无意义）
       if (wantsAudit(args.audit)) {

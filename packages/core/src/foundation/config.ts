@@ -119,9 +119,9 @@ export interface Settings {
   /** 额外挂载的本地 `cwb-material-pack/v1` 自定义素材包目录列表（含 pack.json 的目录或其父目录）。 */
   customMaterialPackDirs: string[]
 
-  // ── 运行模式（双模式驱动边界，默认 local） ──
-  /** 驱动模式：local（默认本机直连/托管）| remote（对接独立后端 comfyui-workbench-server）。 */
-  mode: 'local' | 'remote'
+  // ── 运行模式（多模式驱动边界，默认 local） ──
+  /** 驱动模式：local（默认本机直连/托管）| remote（对接独立后端 comfyui-workbench-server）| cloud（预留托管云）。 */
+  mode: 'local' | 'remote' | 'cloud'
   /** remote 模式连接参数（endpoint + apiKey）。 */
   remote: { endpoint: string; apiKey: string }
 }
@@ -251,7 +251,7 @@ export function resolveSettings(input: unknown, env: NodeJS.ProcessEnv = process
       ? raw.personalMaterialsDir.trim()
       : null,
     customMaterialPackDirs: listOf(raw.customMaterialPackDirs),
-    mode: oneOf(raw.mode, ['local', 'remote'] as const, 'local'),
+    mode: oneOf(raw.mode, ['local', 'remote', 'cloud'] as const, 'local'),
     remote: {
       endpoint: str(rawRemote.endpoint, '').replace(/\/+$/, ''),
       apiKey: typeof rawRemote.apiKey === 'string' ? rawRemote.apiKey.trim() : '',

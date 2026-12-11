@@ -128,7 +128,7 @@ export interface CreateCoreToolsOptions extends CreateToolDepsOptions {
 /**
  * 宿主无关的标准工具集合工厂（供 MCP、OpenCode、Pi、DSH 壳复用）。
  *
- * 所有工具共享同一份 `WorkbenchDriver`，仅返回标准的 `{ name, description, parameters, output, execute }`。
+ * 所有工具共享同一份 `WorkbenchDriver`，仅返回宿主无关的标准工具规格（不含特定宿主的 render 封装）。
  */
 export function createCoreTools(driver: WorkbenchDriver, options: CreateCoreToolsOptions = {}): ToolSpec[] {
   const dataDir = options.dataDir ?? pluginDataDir()
