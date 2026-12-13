@@ -19,7 +19,8 @@ export {
   submitWorkflow,
   waitForRun,
 } from './runner.js'
-export { formatNoticeEnvelope, hasWatcher, NOTICE_HEADER, stopAllWatchers, stopWatcher, sweepRun, watchRun } from './notify.js'
+export { reuseDoneOutcome, saveExternalArtifacts } from './artifacts.js'
+export { formatNoticeEnvelope, hasWatcher, NOTICE_HEADER, registerBackgroundWatcher, stopAllWatchers, stopWatcher, sweepRun, watchRun } from './notify.js'
 export type { CollectedCallback } from './notify.js'
 export { recordArtifacts } from './record.js'
 export type { RecordableOutcome, RecordOptions } from './record.js'
@@ -36,4 +37,5 @@ export { RunRegistry } from './registry.js'
 export type { RunRecord, RunState } from './registry.js'
 export { applyOverrides, overrideNotes } from './overrides.js'
 export type { OverrideOutcome } from './overrides.js'
-export { BG_WATCH_MAX_MS, codeOf, codeOrDefault, finalStateOf, giveUpMessage, isFatalRunError, isRetryable, SWEEP_MIN_BUDGET_MS, sweepBudgetOf, TRANSIENT_FINAL_STATE, TRANSIENT_LIMIT } from './policy.js'
+export { attachPromptId, BG_WATCH_MAX_MS, codeOf, codeOrDefault, finalStateOf, giveUpMessage, isFatalRunError, isRetryable, promptIdOf, settleRunError, SWEEP_MIN_BUDGET_MS, sweepBudgetOf, TRANSIENT_FINAL_STATE, TRANSIENT_LIMIT } from './policy.js'
+export type { SettleErrorRegistry, SettleErrorResult } from './policy.js'

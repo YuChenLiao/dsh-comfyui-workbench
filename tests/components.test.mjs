@@ -88,6 +88,19 @@ test('默认全开：两组路由与十四个工具都在', async () => {
   }
 })
 
+test('关掉云端面板：/cloud/profiles 404，panel.cloud 关闭且工作流仍可用', async () => {
+  const d = dirs()
+  const app = await boot({ ...baseConfig(d), disabledComponents: ['panel.cloud'] })
+  try {
+    assert.equal((await app.get('/comfyui-workbench/api/cloud/profiles')).status, 404)
+    assert.equal((await app.get('/comfyui-workbench/api/workflows')).status, 200)
+    const config = await app.get('/comfyui-workbench/api/config')
+    assert.equal(config.body.config.components['panel.cloud'], false)
+  } finally {
+    await app.close()
+  }
+})
+
 test('关掉相册：/items 404，工作流仍可用', async () => {
   const d = dirs()
   const app = await boot({ ...baseConfig(d), disabledComponents: ['panel.gallery'] })
@@ -97,6 +110,19 @@ test('关掉相册：/items 404，工作流仍可用', async () => {
     const config = await app.get('/comfyui-workbench/api/config')
     assert.equal(config.body.config.components['panel.gallery'], false)
     assert.equal(config.body.config.components['panel.workflow'], true)
+  } finally {
+    await app.close()
+  }
+})
+
+test('关掉云端面板：/cloud/profiles 404，panel.cloud 关闭且工作流仍可用', async () => {
+  const d = dirs()
+  const app = await boot({ ...baseConfig(d), disabledComponents: ['panel.cloud'] })
+  try {
+    assert.equal((await app.get('/comfyui-workbench/api/cloud/profiles')).status, 404)
+    assert.equal((await app.get('/comfyui-workbench/api/workflows')).status, 200)
+    const config = await app.get('/comfyui-workbench/api/config')
+    assert.equal(config.body.config.components['panel.cloud'], false)
   } finally {
     await app.close()
   }
@@ -115,12 +141,38 @@ test('关掉工作流面板：/workflows 与 /run 404，相册仍可用', async 
   }
 })
 
+test('关掉云端面板：/cloud/profiles 404，panel.cloud 关闭且工作流仍可用', async () => {
+  const d = dirs()
+  const app = await boot({ ...baseConfig(d), disabledComponents: ['panel.cloud'] })
+  try {
+    assert.equal((await app.get('/comfyui-workbench/api/cloud/profiles')).status, 404)
+    assert.equal((await app.get('/comfyui-workbench/api/workflows')).status, 200)
+    const config = await app.get('/comfyui-workbench/api/config')
+    assert.equal(config.body.config.components['panel.cloud'], false)
+  } finally {
+    await app.close()
+  }
+})
+
 test('关掉工作流编辑：那个工具不注册，生图工具照常', async () => {
   const d = dirs()
   const app = await boot({ ...baseConfig(d), disabledComponents: ['tool.workflow-edit'] })
   try {
     assert.ok(app.tools.includes('comfyui_run'), '生图工具应在线')
     assert.ok(!app.tools.includes('comfyui_workflow_edit'), '编辑工具应被关掉')
+  } finally {
+    await app.close()
+  }
+})
+
+test('关掉云端面板：/cloud/profiles 404，panel.cloud 关闭且工作流仍可用', async () => {
+  const d = dirs()
+  const app = await boot({ ...baseConfig(d), disabledComponents: ['panel.cloud'] })
+  try {
+    assert.equal((await app.get('/comfyui-workbench/api/cloud/profiles')).status, 404)
+    assert.equal((await app.get('/comfyui-workbench/api/workflows')).status, 200)
+    const config = await app.get('/comfyui-workbench/api/config')
+    assert.equal(config.body.config.components['panel.cloud'], false)
   } finally {
     await app.close()
   }
@@ -173,7 +225,7 @@ test('使用说明注册成 skill：名字、描述、正文都在', async () =>
     const content = skill.content
     const panels = (await import('../lib/index.js')).componentStateOf
     for (const [needle, label] of [
-      [/五个顶层面板/, '顶层面板数（与 Workbench 的 5 个 TABS 对齐）'],
+      [/六个顶层面板/, '顶层面板数（与 Workbench 的 6 个 TABS 对齐）'],
       [/十四个工具/, '工具数'],
       [/7539/, '外观图鉴词条数'],
       [/246/, '外观图鉴组合卡数'],
@@ -200,6 +252,19 @@ test('使用说明注册成 skill：名字、描述、正文都在', async () =>
     ]) {
       assert.match(content, needle, `正文缺段：${label}`)
     }
+  } finally {
+    await app.close()
+  }
+})
+
+test('关掉云端面板：/cloud/profiles 404，panel.cloud 关闭且工作流仍可用', async () => {
+  const d = dirs()
+  const app = await boot({ ...baseConfig(d), disabledComponents: ['panel.cloud'] })
+  try {
+    assert.equal((await app.get('/comfyui-workbench/api/cloud/profiles')).status, 404)
+    assert.equal((await app.get('/comfyui-workbench/api/workflows')).status, 200)
+    const config = await app.get('/comfyui-workbench/api/config')
+    assert.equal(config.body.config.components['panel.cloud'], false)
   } finally {
     await app.close()
   }

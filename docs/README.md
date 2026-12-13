@@ -27,6 +27,6 @@
 | [architecture.md](architecture.md) | Monorepo 架构全景 | Monorepo 三层包划分、12 域单向 DAG、`HostContractError` 双向防腐层、`WorkbenchDriver` 5 域契约、构建流水线、裸 Node 复用 `@cwb/core` |
 | [execution-and-workflows.md](execution-and-workflows.md) | 核心引擎与执行状态机 | IO 反推引擎 v2、`/object_info` 渐进增强、`.schema.json` 持久化、实时进度、宿主 `AbortSignal` 转后台、`skipEnsure` 与 `output_timeout` 容错矩阵 |
 | [development.md](development.md) | 工程与门禁指南 | 目录映射、开发/数据/验收脚本、ESLint + `arch.mjs` + `arch-write-routes.mjs` + 构建门禁、高频改动 Checklist、历史踩坑红线 |
-| [roadmap-v0.10-v1.x.md](roadmap-v0.10-v1.x.md) | 演进路线图 | `v0.10.0` 基线收口、`v0.10.1` 协作体验与驱动契约一次定型、`v0.11.x` `packages/mcp` 多 Harness 与无卡托管云破圈、独立后端 `comfyui-workbench-server` 轨道 |
+| [roadmap-v0.10-v1.x.md](roadmap-v0.10-v1.x.md) | 演进路线图 | `v0.10.2` 基线收口、`v0.11.0` 双破圈（`comfyui-workbench-mcp` 多 Harness 薄壳 + 无卡托管云双层接入）、`v0.12.x` 高阶深化与独立后端 `comfyui-workbench-server` 轨道 |
 | [workbench.skill.md](../packages/core/src/foundation/workbench.skill.md) | 模型运行时知识层 | 注册给 DSH Agent 的操作心智（四层分工、标准路径、常见误用、执行与安全规则） |
 | [archive/](archive/) | 只读历史归档 | 已完成历史阶段的原始设计稿（[design.md](archive/design.md)）、工具合并讨论（[tool-consolidation-plan.md](archive/tool-consolidation-plan.md)）与上一代路线图（[roadmap-v0.9-v1.x.md](archive/roadmap-v0.9-v1.x.md)），仅作溯源参考 |

@@ -7,10 +7,10 @@ import { LogTail } from '@cwb/core/comfy'
 import { isAuthorized } from '@cwb/core/authz'
 import { rootsOf } from '@cwb/core/authz'
 import type { HostRootDirs } from '@cwb/core/authz'
-import type { Settings } from '@cwb/core/foundation'
+import type { CloudProfile, CloudProfilesFile, Settings } from '@cwb/core/foundation'
 import type { MaterialRegistry } from '@cwb/core/materials'
 import { createMaterialRegistry } from '@cwb/core/materials'
-import { resolveSettings } from '@cwb/core/foundation'
+import { cloudProfilesPath, resolveEffectiveCloudSettings, resolveSettings } from '@cwb/core/foundation'
 import { canonical, ensureDir, pluginDataDir, workflowsDir } from '@cwb/core/foundation'
 import { createHostContractCollector, describeActual, HostContractError } from '@cwb/core/foundation'
 import type { HostContractCollector, HostContractIssue, HostContractSeverity } from '@cwb/core/foundation'
@@ -22,7 +22,7 @@ import { createWorkbenchDriver } from '@cwb/core/driver'
 import type { LocalDriverDelegates } from '@cwb/core/driver'
 import type { WorkbenchDriver } from '@cwb/core/driver'
 import { AssetIndex } from '@cwb/core/assets'
-import { stopAllWatchers } from '@cwb/core/run'
+import { markInterrupted, promptIdOf, stopAllWatchers, stopWatcher } from '@cwb/core/run'
 import { buildComponentState } from './components-manifest.js'
 import type { PrefixRouteDef, RouteDef, RouteHandler, RouteTable } from './http/route-def.js'
 import * as httpModule from './http/router.js'
@@ -70,8 +70,14 @@ export interface Runtime {
   exportWorkflows?: RouteHandler
   /** 各工具 entry 的注册结果（供 /config 展示）。 */
   tools: { registered: string[]; failed: Array<{ name: string; message: string }>; skipped: string[] }
-  /** 统一工作台驱动边界（本地模式下为 LocalDriver；远端模式为 RemoteDriver）。 */
+  /** 统一工作台驱动边界（支持本机 ↔ 云端免重启热切换）。 */
   driver: WorkbenchDriver
+  /** 当前激活的云端档案（本机模式为 null）。 */
+  activeCloudProfile: CloudProfile | null
+  /** 重新读取 cloud-profiles.json（或预演候选档案）并原子热切活跃驱动（无需重启 DSH）。 */
+  refreshDriver: (options?: { store?: CloudProfilesFile; commit?: () => void }) => void
+  /** 查询某条任务是否由按任务独立取消的驱动（如 RunningHub）托管。 */
+  isPerTaskPrompt: (promptId: string) => boolean
   /** 组件挂接的可选委托包（相册/标签/个人库等组件在上线时挂载，保持 shared/driver 零反向组件依赖）。 */
   driverDelegates: LocalDriverDelegates
   /** 宿主契约告警汇总（可选服务破坏或早期边界异常，供 /doctor 与面板告警条展示）。 */
@@ -231,7 +237,12 @@ export function release(ctx: HostContext): void {
 }
 
 function create(ctx: HostContext, config: unknown): Runtime {
-  const settings = resolveSettings(config, process.env)
+  const baseSettings = resolveSettings(config, process.env)
+  const initialCloud = resolveEffectiveCloudSettings(baseSettings, process.env, {
+    filePath: cloudProfilesPath(pluginDataDir()),
+  })
+  let settings = initialCloud.settings
+  let activeCloudProfile = initialCloud.activeProfile
   const logger = resolveLogger(ctx, 'comfyui-workbench')
   const warn = (message: string): void => { logger?.warn?.(message) }
   const info = (message: string): void => { logger?.info?.(message) }
@@ -295,6 +306,8 @@ function create(ctx: HostContext, config: unknown): Runtime {
   // 定时拉一次：成本只是 stat + 可能的增量读，比"让用户干等"划算得多。
   const logTailRef: { current: LogTail | undefined } = { current: undefined }
   const pumpLog = (): void => {
+    // 仅本机模式下读取本机日志；云端模式不扫本机 ComfyUI 日志。
+    if (settings.mode !== 'local') return
     // 自己拉起的进程已经把 stdout 接过来了；ComfyUI 的 logger 同时挂 StreamHandler 与
     // FileHandler，两边都读就是每行两份。所以只在"不是我们拉起的"时才看日志。
     if (supervisor.status().managed) return
@@ -367,11 +380,9 @@ function create(ctx: HostContext, config: unknown): Runtime {
   const driverDelegates: LocalDriverDelegates = {
     hostContractErrors: () => contractCollector.list(),
   }
-  const driver = createWorkbenchDriver({
-    settings,
-    client,
-    supervisor,
-    terminal,
+  const buildDriver = (targetSettings: Settings): WorkbenchDriver => createWorkbenchDriver({
+    settings: targetSettings,
+    ...(targetSettings.mode === 'local' ? { client, supervisor, terminal } : {}),
     runs,
     workflowsDir: flowDir,
     outputDir,
@@ -383,9 +394,141 @@ function create(ctx: HostContext, config: unknown): Runtime {
     logger,
     delegates: driverDelegates,
   })
+  let driverRef: { current: WorkbenchDriver }
+  try {
+    driverRef = { current: buildDriver(settings) }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    warn(`[comfyui-workbench] 云端驱动初始化失败（${reason}），已自动降级到本机模式以便打开面板修复配置。`)
+    activeCloudProfile = null
+    try {
+      settings = baseSettings
+      driverRef = { current: buildDriver(baseSettings) }
+    } catch {
+      const localFallback: Settings = { ...baseSettings, mode: 'local' }
+      settings = localFallback
+      driverRef = { current: buildDriver(localFallback) }
+    }
+  }
 
-  return {
-    settings,
+  const MAX_TASK_DRIVERS = 200
+  const taskDrivers = new Map<string, WorkbenchDriver>()
+  const rememberTaskDriver = (promptId: string, drv: WorkbenchDriver): void => {
+    if (promptId === '') return
+    if (taskDrivers.has(promptId)) taskDrivers.delete(promptId)
+    if (taskDrivers.size >= MAX_TASK_DRIVERS) {
+      let evictKey: string | undefined
+      for (const key of taskDrivers.keys()) {
+        const st = runs.get(key)?.state
+        if (st !== 'queued' && st !== 'running') {
+          evictKey = key
+          break
+        }
+      }
+      if (evictKey === undefined) evictKey = taskDrivers.keys().next().value
+      if (evictKey !== undefined) taskDrivers.delete(evictKey)
+    }
+    taskDrivers.set(promptId, drv)
+  }
+
+  const liveRuns: WorkbenchDriver['runs'] = {
+    list: filter => driverRef.current.runs.list(filter),
+    get: promptId => driverRef.current.runs.get(promptId),
+    activeCount: () => driverRef.current.runs.activeCount(),
+    preview: promptId => driverRef.current.runs.preview(promptId),
+    submit: async input => {
+      const target = driverRef.current
+      try {
+        const outcome = await target.runs.submit(input)
+        rememberTaskDriver(outcome.promptId, target)
+        return outcome
+      } catch (error) {
+        const failedId = promptIdOf(error)
+        if (failedId !== undefined) rememberTaskDriver(failedId, target)
+        throw error
+      }
+    },
+    poll: async (promptId, opts) => {
+      const target = taskDrivers.get(promptId) ?? driverRef.current
+      if (target.runs.poll === undefined) {
+        throw new Error('当前驱动未实现 runs.poll 续查能力。')
+      }
+      return await target.runs.poll(promptId, opts)
+    },
+    cancel: async promptId => {
+      const target = taskDrivers.get(promptId) ?? driverRef.current
+      return target.runs.cancel !== undefined
+        ? await target.runs.cancel(promptId)
+        : await target.runs.interrupt()
+    },
+    recordSubmit: (promptId, workflowId, batchId, callId) => {
+      rememberTaskDriver(promptId, driverRef.current)
+      driverRef.current.runs.recordSubmit(promptId, workflowId, batchId, callId)
+    },
+    recordUpdate: (promptId, patch) => driverRef.current.runs.recordUpdate(promptId, patch),
+    interrupt: async () => {
+      const active = runs.list({ limit: 200 }).filter(r => r.state === 'queued' || r.state === 'running')
+      if (active.length === 0) return await driverRef.current.runs.interrupt()
+      const groups = new Map<WorkbenchDriver, typeof active>()
+      for (const row of active) {
+        const target = taskDrivers.get(row.promptId) ?? driverRef.current
+        const list = groups.get(target)
+        if (list !== undefined) list.push(row)
+        else groups.set(target, [row])
+      }
+      const results: boolean[] = []
+      for (const [target, rows] of groups) {
+        if (!target.capabilities.objectInfo) {
+          const perTask = await Promise.all(rows.map(async row => {
+            const ok = target.runs.cancel !== undefined
+              ? await target.runs.cancel(row.promptId)
+              : await target.runs.interrupt()
+            if (ok) {
+              markInterrupted(row.promptId)
+              stopWatcher(row.promptId, { cancelled: true })
+            }
+            return ok
+          }))
+          results.push(perTask.some(Boolean))
+        } else {
+          const ok = await target.runs.interrupt()
+          if (ok) {
+            for (const row of rows) {
+              if (row.state !== 'running') continue
+              markInterrupted(row.promptId)
+              runs.update(row.promptId, {
+                state: 'cancelled',
+                finishedAt: Date.now(),
+                queuePosition: undefined,
+                progress: undefined,
+                error: { code: 'execution_interrupted', message: '任务已被用户手动中断。' },
+              })
+              stopWatcher(row.promptId, { cancelled: true })
+            }
+          }
+          results.push(ok)
+        }
+      }
+      return results.some(Boolean)
+    },
+    free: () => driverRef.current.runs.free(),
+    assertWritable: (dir, sessionDir) => driverRef.current.runs.assertWritable(dir, sessionDir),
+    resolveOutputDir: sessionDir => driverRef.current.runs.resolveOutputDir(sessionDir),
+  }
+
+  const liveDriver: WorkbenchDriver = {
+    get mode() { return driverRef.current.mode },
+    get capabilities() { return driverRef.current.capabilities },
+    get workflows() { return driverRef.current.workflows },
+    runs: liveRuns,
+    get assets() { return driverRef.current.assets },
+    get materials() { return driverRef.current.materials },
+    get nodes() { return driverRef.current.nodes },
+  }
+
+  const rt: Runtime = {
+    get settings() { return settings },
+    set settings(next: Settings) { settings = next },
     client,
     supervisor,
     terminal,
@@ -406,7 +549,22 @@ function create(ctx: HostContext, config: unknown): Runtime {
     info,
     track,
     materialRegistry,
-    driver,
+    driver: liveDriver,
+    get activeCloudProfile() { return activeCloudProfile },
+    refreshDriver: options => {
+      const next = resolveEffectiveCloudSettings(baseSettings, process.env, {
+        filePath: cloudProfilesPath(pluginDataDir()),
+        ...(options?.store === undefined ? {} : { store: options.store }),
+      })
+      const nextDriver = buildDriver(next.settings)
+      options?.commit?.()
+      settings = next.settings
+      activeCloudProfile = next.activeProfile
+      client.invalidateObjectInfo()
+      driverRef.current = nextDriver
+      info(`[comfyui-workbench] 驱动热切换完成：mode=${driverRef.current.mode}${activeCloudProfile !== null ? ` (${activeCloudProfile.name})` : ''}`)
+    },
+    isPerTaskPrompt: promptId => !(taskDrivers.get(promptId) ?? driverRef.current).capabilities.objectInfo,
     driverDelegates,
     tools: { registered: [], failed: [], skipped: [] },
     get hostContractErrors(): HostContractIssue[] {
@@ -414,4 +572,5 @@ function create(ctx: HostContext, config: unknown): Runtime {
     },
     recordHostContractError,
   }
+  return rt
 }

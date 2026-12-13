@@ -67,7 +67,8 @@ export function apply(ctx: HostContext, config: unknown): void {
     // 用户关掉工作流面板后，那条路由不在，点「关机」会 404。
     stop: () => rt.driver.nodes.stop(),
     recheckExternal: () => rt.driver.nodes.recheckExternal(),
-    busy: busyOf,
+    busy: baseUrl => (rt.driver.capabilities.objectInfo ? busyOf(baseUrl) : Promise.resolve(false)),
+    capabilities: () => rt.driver.capabilities,
   })
 
   mountHostRoutes(ctx, 'terminal: routes', () => mountRoutes(ctx, 'panel.terminal', { exact: table }))

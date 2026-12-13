@@ -20,6 +20,9 @@ import DOT_CSS from './ComposerStatusDot.css'
 /** `/service/stats` 里我们关心的部分。 */
 interface StatsPayload {
   ok: boolean
+  mode?: string
+  capabilities?: { localService?: boolean }
+  activeCloud?: { id?: string; name?: string; provider?: string } | null
   service: { state?: string; managed?: boolean; detail?: string }
   active?: Array<{ promptId?: string; state?: string }>
 }
@@ -62,6 +65,7 @@ export function ComposerStatusDot(props: ComposerStatusDotProps): React.ReactEle
   const [state, setState] = useState<string | undefined>(undefined)
   const [failed, setFailed] = useState(false)
   const [running, setRunning] = useState(0)
+  const [cloudName, setCloudName] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -108,6 +112,7 @@ export function ComposerStatusDot(props: ComposerStatusDotProps): React.ReactEle
         if (!alive || data.ok !== true) return
         setState(data.service?.state)
         setFailed(false)
+        setCloudName(data.mode === 'cloud' ? (data.activeCloud?.name ?? 'Cloud') : null)
         const active = Array.isArray(data.active) ? data.active : []
         setRunning(active.filter(row => row.state === 'running' || row.state === 'queued').length)
       } catch {
@@ -131,9 +136,13 @@ export function ComposerStatusDot(props: ComposerStatusDotProps): React.ReactEle
   }, [])
 
   const effective = failed ? 'failed' : state
-  const label = failed ? '未连接' : statusLabel(effective, running)
+  const label = failed
+    ? '未连接'
+    : cloudName !== null && running === 0
+      ? `☁️ 云端在线 · ${cloudName}`
+      : statusLabel(effective, running)
   const kind = dotKind(effective, running)
-  const canStart = (effective === 'unknown' || effective === 'failed' || failed) && !busy
+  const canStart = cloudName === null && (effective === 'unknown' || effective === 'failed' || failed) && !busy
 
   const start = async (): Promise<void> => {
     setBusy(true)

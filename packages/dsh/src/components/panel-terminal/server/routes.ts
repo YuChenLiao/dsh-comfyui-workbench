@@ -13,6 +13,7 @@
  * `LogTail.locate` 只认 `<安装目录>/user/comfyui.log`；若用 `--user-directory` 或
  * `--base-directory` 改过位置，这里就找不到（能接受：找不到就是没日志，面板会说明）。
  */
+import type { DriverCapabilities } from '@cwb/core/driver'
 import type { TerminalBuffer } from '@cwb/core/comfy'
 import type { ServiceStatus } from '@cwb/core/comfy'
 import { route } from '../../../http/route-def.js'
@@ -60,6 +61,8 @@ export interface TerminalRouteDeps {
    * 那个状态本来就没有关机按钮，多一次请求只会拖慢面板。
    */
   busy?: (baseUrl: string) => Promise<boolean>
+  /** 当前驱动能力（用于在云端模式下展示降级提示）。 */
+  capabilities?: () => DriverCapabilities
 }
 
 /**
@@ -127,6 +130,7 @@ export function createTerminalRoutes(deps: TerminalRouteDeps): Record<string, Ro
         epoch: slice.epoch,
         busy,
         status,
+        ...(deps.capabilities === undefined ? {} : { capabilities: deps.capabilities() }),
       })
     }),
   }

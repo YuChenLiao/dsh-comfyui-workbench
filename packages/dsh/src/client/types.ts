@@ -81,6 +81,8 @@ export interface WorkflowListItem {
   /** 本机没有的模型（拿不到 object_info 时不出现）。 */
   missingModels?: string[]
   modelHint?: string
+  /** RunningHub 云端映射（webappId / workflowId）。 */
+  cloud?: { provider: 'runninghub'; workflowId?: string; webappId?: string }
 }
 
 /** 一个输入槽位（GET /workflows/{id} 的 surface.inputs）。 */
@@ -112,6 +114,7 @@ export interface WorkflowSurface {
   models: Array<{ name: string; kind: string; primary?: boolean }>
   inputs: SurfaceSlot[]
   outputs: Array<{ nodeId: string; key: string; kind: string; count: number | string; label?: string }>
+  cloud?: { provider: 'runninghub'; workflowId?: string; webappId?: string }
   meta: { nodeCount: number; missingNodes: string[]; source: 'declared' | 'inferred' }
 }
 

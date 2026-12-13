@@ -1,6 +1,6 @@
-# 配置参考、12 条 Entry 与部署迁移
+# 配置参考、13 条 Entry 与部署迁移
 
-> 本文为 `dsh-comfyui-workbench` 配置项、Cordis entry 与组件开关的单一事实来源（SSOT），内容与 [config.ts](../packages/core/src/foundation/config.ts)、[cordis.patch.yml](../cordis.patch.yml) 及 [runtime.ts](../packages/dsh/src/runtime.ts) 逐字段对齐。
+> 本文为 `dsh-comfyui-workbench` 配置项、Cordis entry 与组件开关的单一事实来源（SSOT），内容与 [config.ts](../packages/core/src/foundation/config.ts)、[cloud-store.ts](../packages/core/src/foundation/cloud-store.ts)、[cordis.patch.yml](../cordis.patch.yml) 及 [runtime.ts](../packages/dsh/src/runtime.ts) 逐字段对齐。
 
 ---
 
@@ -8,7 +8,7 @@
 
 `resolveSettings(input, env)` 解析全部配置，缺失字段使用内置默认，越界数值自动夹取到安全区间（配置写错不会阻止 DSH 启动）。
 
-**优先级**：`profile 配置（cordis.patch.yml） > 环境变量 > 内置默认`
+**优先级**：`~/.dsh-comfyui-workbench/cloud-profiles.json 活跃云端档案 > 环境变量 CWB_CLOUD_* > profile 配置（cordis.patch.yml） > 环境变量 COMFYUI_* > 内置默认`
 
 | 环境变量 | 映射配置项 | 说明 |
 | --- | --- | --- |
@@ -17,6 +17,13 @@
 | `COMFYUI_RUN_WAIT` | `runWait` | `async` \| `sync`（注意：[cordis.patch.yml](../cordis.patch.yml) 显式写了 `runWait: async` 会覆盖该环境变量，需使用环境变量时请删去或注释该行） |
 | `COMFYUI_PROGRESS_WS` | `progressStream` | `0`/`false`/`off` 关闭或 `1`/`true`/`on` 开启 `/ws` 实时进度与潜空间预览 |
 | `CWB_DATA_DIR` | （随包只读目录） | 由 `resolveDataDir()` 读取，覆盖默认随仓 `data/` 资产根目录定位 |
+| `CWB_MODE` | `mode` | `local` \| `cloud` \| `remote` |
+| `CWB_CLOUD_PROVIDER` | `cloud.provider` | `none` \| `comfy-cloud` \| `runninghub` \| `custom-comfy` |
+| `CWB_CLOUD_ENDPOINT` | `cloud.endpoint` | 云端服务根地址（强制 `https://`，回环调试地址除外） |
+| `CWB_CLOUD_API_KEY` | `cloud.apiKey` | 云端 API 密钥（仅进程内注入鉴权头，永不写入日志/响应/Bundle） |
+| `CWB_CLOUD_API_PREFIX` | `cloud.apiPrefix` | 云端 API 路径前缀（如 Comfy Cloud 的 `/api`） |
+| `CWB_CLOUD_AUTH_HEADER` / `CWB_CLOUD_AUTH_SCHEME` | `cloud.authHeader` / `authScheme` | 自定义鉴权头（默认 `X-API-Key` 或 `Authorization` + `Bearer`） |
+| `CWB_CLOUD_WS_TOKEN_PARAM` | `cloud.wsTokenParam` | `/ws` 握手 Token query 参数名（如 `token`；日志严格脱敏） |
 
 ---
 
@@ -85,12 +92,13 @@
 | `personalMaterialsDir` | `null` | `string \| null` | 个人素材库目录（默认 `~/.dsh-comfyui-workbench/personal-materials`） |
 | `customMaterialPackDirs` | `[]` | `string[]` | 额外挂载的本地 `cwb-material-pack/v1` 自定义素材包目录列表（含 `pack.json` 或其父目录） |
 
-### 2.6 双模式驱动（2 项）
+### 2.6 双模式与托管云驱动（3 项）
 
 | 字段 | 默认值 | 区间 / 类型 | 说明 |
 | --- | --- | --- | --- |
-| `mode` | `'local'` | `'local' \| 'remote' \| 'cloud'` | 驱动模式：`local` 为本机默认模式；`remote` 对接独立后端；`cloud` 预留托管云 |
-| `remote` | `{ endpoint: '', apiKey: '' }` | `{ endpoint: string; apiKey: string }` | `remote` 模式下后端地址与 API 凭据（`remote` 实现未接通前会显式校验并提示切回 `local`） |
+| `mode` | `'local'` | `'local' \| 'remote' \| 'cloud'` | 驱动模式：`local` 为本机默认模式；`cloud` 接入托管云/云反代；`remote` 预留对接独立后端 |
+| `remote` | `{ endpoint: '', apiKey: '' }` | `{ endpoint: string; apiKey: string }` | `remote` 模式下后端地址与 API 凭据 |
+| `cloud` | `{ provider: 'none', endpoint: '', apiKey: '', apiPrefix: '', authHeader: '', authScheme: '', wsTokenParam: '', runninghub: { defaultAppId: '', pollIntervalMs: 2000 } }` | `CloudSettings` | 托管云配置：支持 Comfy Cloud 官方云（`comfy-cloud`）、RunningHub 节点覆写（`runninghub`）及仙宫云/AutoDL 等反代镜像（`custom-comfy`）；面板「云端配置」页签将多档案与活跃 ID 保存在 `~/.dsh-comfyui-workbench/cloud-profiles.json`（`0o600`），与 `comfyui-workbench-mcp` 共用并支持免重启热切换 |
 
 ---
 
@@ -103,9 +111,9 @@
 
 ---
 
-## 四、12 条 Cordis Entry 与 13 组件对照
+## 四、13 条 Cordis Entry 与 14 组件对照
 
-[cordis.patch.yml](../cordis.patch.yml) 通过 YAML 锚点 `&cwf` 为全部 12 条 entry 共享同一份配置；其中仅包根 `comfyui-workbench:core` 携带浏览器端 `exports["./client"]`：
+[cordis.patch.yml](../cordis.patch.yml) 通过 YAML 锚点 `&cwf` 为全部 13 条 entry 共享同一份配置；其中仅包根 `comfyui-workbench:core` 携带浏览器端 `exports["./client"]`：
 
 | Cordis Entry ID | 包路径导出 | 形态 | 静态 `inject` | 对应 `disabledComponents` ID |
 | --- | --- | --- | --- | --- |
@@ -117,13 +125,14 @@
 | `comfyui-workbench:costumes` | `./costumes` | 素材子库 + 工具 | `['webServer', 'workspaceRegistry', 'tools']` | `panel.costumes` |
 | `comfyui-workbench:characters` | `./characters` | 素材子库 + 工具 | `['webServer', 'workspaceRegistry', 'tools']` | `panel.characters` |
 | `comfyui-workbench:tags` | `./tags` | 顶层面板 | `['webServer', 'workspaceRegistry']` | `panel.tags` |
+| `comfyui-workbench:cloud` | `./cloud` | 顶层面板 | `['webServer', 'workspaceRegistry']` | `panel.cloud` |
 | `comfyui-workbench:terminal` | `./terminal` | 顶层面板 | `['webServer', 'workspaceRegistry']` | `panel.terminal` |
 | `comfyui-workbench:generate` | `./generate` | 模型工具（7 个） | `['tools', 'workspaceRegistry']` | `tool.generate` |
 | `comfyui-workbench:edit` | `./edit` | 模型工具（1 个） | `['tools', 'workspaceRegistry']` | `tool.workflow-edit` |
 | `comfyui-workbench:danbooru` | `./danbooru` | 模型工具（2 个，不建 Runtime） | `['tools']` | `tool.danbooru` |
 
-**13 个可关闭组件 ID 汇总**：
-- 5 个顶层面板：`panel.gallery`、`panel.workflow`、`panel.materials`、`panel.tags`、`panel.terminal`
+**14 个可关闭组件 ID 汇总**：
+- 6 个顶层面板：`panel.gallery`、`panel.workflow`、`panel.materials`、`panel.tags`、`panel.cloud`、`panel.terminal`
 - 5 个素材子包：`panel.personal`、`panel.atlas`、`panel.costumes`、`panel.poses`、`panel.characters`（全部关闭时自动隐藏「素材库」顶层页签）
 - 3 个工具组：`tool.generate`、`tool.workflow-edit`、`tool.danbooru`
 

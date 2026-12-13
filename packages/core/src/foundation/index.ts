@@ -3,8 +3,24 @@ import skillBody from './workbench.skill.md'
 
 export const WORKBENCH_SKILL_BODY: string = skillBody
 
-export { resolveSettings } from './config.js'
-export type { NotifyMode, Settings } from './config.js'
+export { maskSecret, normalizeApiPrefix, normalizeCloudEndpoint, redactSettingsForView, resolveSettings } from './config.js'
+export type { CloudProvider, CloudSettings, NotifyMode, Settings } from './config.js'
+export {
+  cloudProfilesPath,
+  cloudSettingsFromProfile,
+  deleteCloudProfile,
+  normalizeCloudProfile,
+  prepareActiveCloudProfile,
+  prepareCloudProfileUpsert,
+  prepareDeleteCloudProfile,
+  readCloudProfiles,
+  resolveEffectiveCloudSettings,
+  setActiveCloudProfile,
+  toPublicCloudProfile,
+  upsertCloudProfile,
+  writeCloudProfiles,
+} from './cloud-store.js'
+export type { CloudProfile, CloudProfilesFile, PublicCloudProfile, StoredCloudProvider } from './cloud-store.js'
 export { createHostContractCollector, describeActual, HOST_TEST_CONTEXT, HostContractError, isHostContractError, isTestContext, markTestContext } from './contract-error.js'
 export type { HostContractCollector, HostContractIssue, HostContractSeverity, HostSurface } from './contract-error.js'
 export { resolveDataDir } from './data-dir.js'

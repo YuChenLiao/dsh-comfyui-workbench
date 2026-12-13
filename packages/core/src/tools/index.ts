@@ -2,7 +2,8 @@ import type { AssetIndex } from '../assets/store/index.js'
 import type { ComfyClient } from '../comfy/client.js'
 import type { WorkbenchDriver } from '../driver/types.js'
 import type { LoggerLike } from '../foundation/logger.js'
-import type { NotifyMode } from '../foundation/config.js'
+import type { NotifyMode, Settings } from '../foundation/config.js'
+import { resolveSettings } from '../foundation/config.js'
 import { pluginDataDir, workflowsDir as defaultWorkflowsDir } from '../foundation/paths.js'
 import type { MaterialRegistry } from '../materials/types.js'
 import { characterTool } from './character-tool.js'
@@ -12,6 +13,7 @@ import type { CostumeToolDeps } from './costume-tool.js'
 import { createTagCache, danbooruLookupTool } from './danbooru/lookup.js'
 import { danbooruSyncTool } from './danbooru/sync-tool.js'
 import { DEFAULT_SYNC } from './danbooru/index.js'
+import { doctorTool } from './doctor-tool.js'
 import { composeTool } from './generate/compose.js'
 import { nodeSearchTool } from './generate/node-search.js'
 import { createTools, registerTools, TOOL_GROUPS } from './generate/registry.js'
@@ -53,6 +55,7 @@ export type { CostumeToolDeps } from './costume-tool.js'
 export { characterTool } from './character-tool.js'
 export type { CharacterToolDeps } from './character-tool.js'
 export * from './danbooru/index.js'
+export { doctorTool } from './doctor-tool.js'
 
 export interface CreateToolDepsOptions {
   workflowsDir?: string
@@ -125,6 +128,7 @@ export interface CreateCoreToolsOptions extends CreateToolDepsOptions {
   dataDir?: string
   canReadFile?: (filePath: string) => boolean
   customPackDirs?: () => string[]
+  getSettings?: () => Settings
   poses?: PoseToolDeps
   costumes?: CostumeToolDeps
   characters?: CharacterToolDeps
@@ -139,8 +143,10 @@ export function createCoreTools(driver: WorkbenchDriver, options: CreateCoreTool
   const dataDir = options.dataDir ?? pluginDataDir()
   const danbooruCache = createTagCache(dataDir)
   const deps = createToolDepsFromDriver(driver, options)
+  const getSettings = options.getSettings ?? (() => ({ ...resolveSettings({}, process.env), mode: driver.mode }))
 
   const tools: ToolSpec[] = [
+    doctorTool({ driver, getSettings }),
     workflowTool(deps),
     composeTool(deps),
     runsTool(deps),
@@ -156,11 +162,10 @@ export function createCoreTools(driver: WorkbenchDriver, options: CreateCoreTool
     }),
     danbooruLookupTool({ dataDir, cache: danbooruCache, ...(options.logger === undefined ? {} : { logger: options.logger }) }),
     danbooruSyncTool({ dataDir, cache: danbooruCache, ...(options.logger === undefined ? {} : { logger: options.logger }) }, DEFAULT_SYNC),
+    runBatchTool(deps),
+    rerunTool(deps),
   ]
 
-  if (options.client !== undefined) {
-    tools.push(runBatchTool(deps), rerunTool(deps))
-  }
   if (options.poses !== undefined) tools.push(poseTool(options.poses))
   if (options.costumes !== undefined) tools.push(costumeTool(options.costumes))
   if (options.characters !== undefined) tools.push(characterTool(options.characters))

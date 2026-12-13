@@ -2,12 +2,13 @@ import fs from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import type { ComfyClient } from '@cwb/core/comfy'
+import type { WorkbenchDriver } from '@cwb/core/driver'
 import type { Settings } from '@cwb/core/foundation'
 import { resolveOutputDir } from '@cwb/core/foundation'
 import { effectiveProgressStream } from '@cwb/core/foundation'
 import type { Toggles } from '@cwb/core/foundation'
 import type { LoggerLike } from '@cwb/core/foundation'
-import { recallRun, resumeRun, recordArtifacts, submitWorkflow, sweepBudgetOf, sweepRun } from '@cwb/core/run'
+import { recallRun, resumeRun, recordArtifacts, settleRunError, submitWorkflow, sweepBudgetOf, sweepRun } from '@cwb/core/run'
 import { readEntry } from '@cwb/core/workflow'
 import { readJsonBody, sendJson } from '../../../http/respond.js'
 
@@ -25,7 +26,9 @@ export type ArtifactIndexSink = NonNullable<Parameters<typeof recordArtifacts>[1
 /** `submitAndTrack` 需要的依赖。 */
 interface SubmitDeps {
   client: ComfyClient
+  driver?: WorkbenchDriver | undefined
   settings: Settings
+  getSettings?: (() => Settings) | undefined
   /** 可选日志：后台 sweep 的降级与连续失败都靠它留痕。 */
   logger?: LoggerLike | undefined
   /** 面板开关（覆盖配置默认值）；每次提交时读，所以改完下一次就生效。 */
@@ -57,6 +60,10 @@ interface SubmitDeps {
  * @param options - 已加载的工作流、变量与产物目录。
  * @returns 提交结果。
  */
+function useDriverRuns(driver: WorkbenchDriver | undefined): driver is WorkbenchDriver {
+  return driver !== undefined && (driver.mode !== 'local' || !driver.capabilities.objectInfo)
+}
+
 async function submitAndTrack(
   deps: SubmitDeps,
   options: {
@@ -69,6 +76,67 @@ async function submitAndTrack(
     workflowHash: string
   },
 ): Promise<{ promptId: string; effective: Record<string, unknown>; notes: string[] }> {
+  const activeSettings = deps.getSettings?.() ?? deps.settings
+  const progressStream = effectiveProgressStream(activeSettings, deps.toggles?.read() ?? {})
+  if (useDriverRuns(deps.driver)) {
+    const driver = deps.driver
+    const runsApi = driver.runs
+    const budgetMs = sweepBudgetOf(options.timeoutMs)
+    const submitted = await runsApi.submit({
+      workflowId: options.workflowId,
+      workflow: options.workflow,
+      slots: [...options.slots],
+      vars: options.vars,
+      outputDir: options.outputDir,
+      workflowHash: options.workflowHash,
+      timeoutMs: 0,
+      pollIntervalMs: activeSettings.pollIntervalMs,
+      progressStream,
+    })
+    if ('pending' in submitted && runsApi.poll !== undefined) {
+      const index = deps.index
+      void runsApi.poll(submitted.promptId, {
+        outputDir: options.outputDir,
+        workflowId: options.workflowId,
+        workflowHash: options.workflowHash,
+        timeoutMs: budgetMs,
+        pollIntervalMs: activeSettings.pollIntervalMs,
+        progressStream,
+      }).then(outcome => {
+        if (!('pending' in outcome) && index !== undefined) {
+          recordArtifacts(outcome, {
+            index,
+            workflowId: outcome.workflowId !== '' ? outcome.workflowId : options.workflowId,
+            workflowHash: options.workflowHash,
+            ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
+          })
+        }
+      }).catch((error: unknown) => {
+        settleRunError(deps.runs, submitted.promptId, error)
+        deps.logger?.warn?.(`[comfyui-workbench] 云端后台盯守失败 (${submitted.promptId}): ${error instanceof Error ? error.message : String(error)}`)
+      })
+    } else if (!('pending' in submitted) && deps.index !== undefined) {
+      recordArtifacts(submitted, {
+        index: deps.index,
+        workflowId: options.workflowId,
+        workflowHash: options.workflowHash,
+        ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
+      })
+    }
+    const baseNotes = 'notes' in submitted && Array.isArray(submitted.notes) ? submitted.notes : []
+    const effective = !('pending' in submitted)
+      ? (submitted.effective as Record<string, unknown>)
+      : ((recallRun(submitted.promptId)?.effective as Record<string, unknown> | undefined) ?? options.vars)
+    return {
+      promptId: submitted.promptId,
+      effective,
+      notes: [
+        ...baseNotes,
+        `后台盯守 ${Math.round(budgetMs / 60_000)} 分钟${budgetMs > options.timeoutMs ? '（timeoutMs 只放宽不收紧）' : ''}`,
+      ],
+    }
+  }
+
   const submitted = await submitWorkflow({
     client: deps.client,
     workflow: options.workflow,
@@ -76,7 +144,7 @@ async function submitAndTrack(
     vars: options.vars,
     outputDir: options.outputDir,
     timeoutMs: options.timeoutMs,
-    pollIntervalMs: deps.settings.pollIntervalMs,
+    pollIntervalMs: activeSettings.pollIntervalMs,
     workflowId: options.workflowId,
     workflowHash: options.workflowHash,
   })
@@ -111,11 +179,11 @@ async function submitAndTrack(
     promptId: submitted.promptId,
     workflowId: options.workflowId,
     outputDir: options.outputDir,
-    intervalMs: deps.settings.pollIntervalMs,
+    intervalMs: activeSettings.pollIntervalMs,
     // 调用方的 `timeoutMs` 只放宽盯守时长，不收紧 —— 见 `sweepBudgetOf` 的说明。
     maxWaitMs: sweepBudgetOf(options.timeoutMs),
     // 进度默认关；面板开关覆盖配置默认值（改完下一次提交就生效）。
-    progressStream: effectiveProgressStream(deps.settings, deps.toggles?.read() ?? {}),
+    progressStream: effectiveProgressStream(activeSettings, deps.toggles?.read() ?? {}),
     // 不传 logger 的话，订阅降级（Node 20 无全局 WebSocket）与连续失败都零日志 ——
     // 用户设了 `COMFYUI_PROGRESS_WS=1` 却永远 0 事件时无从发现。
     ...(deps.logger === undefined ? {} : { logger: deps.logger }),
@@ -161,8 +229,10 @@ interface RunBody {
  */
 export function createRunHandler(deps: {
   client: ComfyClient
+  driver?: WorkbenchDriver | undefined
   workflowDir: string
   settings: Settings
+  getSettings?: (() => Settings) | undefined
   /** 输出目录校验：必须在授权根内，否则等于给任意路径写入开后门。 */
   assertWritable: (dir: string) => void
   /** 默认产物目录（配置没写 outputDir 时用它）。 */
@@ -199,10 +269,11 @@ export function createRunHandler(deps: {
       return
     }
 
+    const activeSettings = deps.getSettings?.() ?? deps.settings
     const resolveRequestedOutput = (): string => resolveOutputDir(
       typeof body.outputPath === 'string' ? body.outputPath : undefined,
       deps.sessionDir?.(),
-      deps.settings.outputDir ?? deps.defaultOutputDir,
+      activeSettings.outputDir ?? deps.defaultOutputDir,
     )
 
     // 续查：UI 提交后按 promptId 轮询，避免一个请求挂几分钟。
@@ -222,7 +293,9 @@ export function createRunHandler(deps: {
         return
       }
       try {
-        const outcome = await resumeRun(deps.client, resumeId, { outputDir: resumeDir })
+        const outcome = useDriverRuns(deps.driver) && deps.driver.runs.poll !== undefined
+          ? await deps.driver.runs.poll(resumeId, { outputDir: resumeDir, timeoutMs: 0 })
+          : await resumeRun(deps.client, resumeId, { outputDir: resumeDir })
         if ('pending' in outcome) {
           sendJson(res, 200, { ok: true, pending: true, promptId: resumeId })
           return
@@ -247,6 +320,7 @@ export function createRunHandler(deps: {
           effectiveVars: outcome.effective,
         })
       } catch (error) {
+        settleRunError(deps.runs, resumeId, error, { keepActiveOnTransient: true })
         const bag = error !== null && typeof error === 'object' ? (error as { code?: unknown; hint?: unknown }) : null
         sendJson(res, 200, {
           ok: false,
@@ -289,7 +363,7 @@ export function createRunHandler(deps: {
     }
     const timeoutMs = typeof body.timeoutMs === 'number' && Number.isFinite(body.timeoutMs)
       ? Math.min(3_600_000, Math.max(1_000, Math.round(body.timeoutMs)))
-      : deps.settings.timeoutMs
+      : activeSettings.timeoutMs
 
     try {
       deps.assertWritable(outputPath)
@@ -350,8 +424,10 @@ export function createRunHandler(deps: {
  */
 export function createRerunHandler(deps: {
   client: ComfyClient
+  driver?: WorkbenchDriver | undefined
   workflowDir: string
   settings: Settings
+  getSettings?: (() => Settings) | undefined
   assertWritable: (dir: string) => void
   defaultOutputDir: string
   runs?: SubmitDeps['runs']
@@ -454,11 +530,12 @@ export function createRerunHandler(deps: {
       }
     }
 
+    const activeSettings = deps.getSettings?.() ?? deps.settings
     // rerun 没有 outputPath 入参，用配置默认值
-    const outputPath = deps.settings.outputDir ?? deps.defaultOutputDir
+    const outputPath = activeSettings.outputDir ?? deps.defaultOutputDir
     const timeoutMs = typeof body.timeoutMs === 'number' && Number.isFinite(body.timeoutMs)
       ? Math.min(3_600_000, Math.max(1_000, Math.round(body.timeoutMs)))
-      : deps.settings.timeoutMs
+      : activeSettings.timeoutMs
 
     try {
       deps.assertWritable(outputPath)

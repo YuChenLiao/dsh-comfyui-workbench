@@ -20,6 +20,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const CORE_ROOT = path.join(ROOT, 'packages', 'core')
 const CORE_SRC = path.join(CORE_ROOT, 'src')
 const DSH_SRC = path.join(ROOT, 'packages', 'dsh', 'src')
+const MCP_ROOT = path.join(ROOT, 'packages', 'mcp')
+const MCP_SRC = path.join(MCP_ROOT, 'src')
 const watch = process.argv.includes('--watch')
 
 const CORE_SUBPATHS = [
@@ -189,6 +191,7 @@ const jobs = [
   entryJob('generate'),
   entryJob('edit'),
   entryJob('danbooru'),
+  entryJob('cloud'),
   entryJob('terminal'),
   hostJob,
   clientJob,
@@ -196,6 +199,19 @@ const jobs = [
   domainJob('store', 'assets/store/index.ts'),
   domainJob('run', 'run/index.ts'),
   domainJob('comfy', 'comfy/index.ts'),
+  {
+    entryPoints: [path.join(MCP_SRC, 'server.ts'), path.join(MCP_SRC, 'cli.ts')],
+    outdir: path.join(MCP_ROOT, 'dist'),
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: 'node20',
+    external: ['node:*', '@modelcontextprotocol/sdk', '@modelcontextprotocol/sdk/*', 'sharp'],
+    plugins: [coreInlinePlugin],
+    loader: { '.md': 'text' },
+    sourcemap: false,
+    logLevel: 'info',
+  },
 ]
 
 /** 确保 `node_modules/@cwb/core` 链接到 `packages/core`，使裸 Node 测试可直接 import('@cwb/core')。 */
@@ -265,6 +281,7 @@ function emitCoreDeclarations() {
 
 fs.mkdirSync(path.join(ROOT, 'lib'), { recursive: true })
 fs.mkdirSync(path.join(CORE_ROOT, 'dist'), { recursive: true })
+fs.mkdirSync(path.join(MCP_ROOT, 'dist'), { recursive: true })
 
 if (watch) {
   ensureCoreWorkspaceLink()

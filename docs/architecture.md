@@ -10,9 +10,10 @@
 
 | 层级 / 包 | 目录 | `private` | `dependencies` | 职责与消费方 |
 | --- | --- | --- | --- | --- |
-| **发布壳**（`dsh-comfyui-workbench`） | 仓库根 | `false` | `{}` | 保留根 [package.json](../package.json)、15 个子路径 `exports`、`lib/**` 自包含构建产物、`data/**` 只读元数据与 [cordis.patch.yml](../cordis.patch.yml)。老用户 `dsh plugin add github:YuChenLiao/dsh-comfyui-workbench` 100% 零破坏 |
-| **核心引擎包**（`@cwb/core`） | [packages/core](../packages/core) | `true` | `{}` | 零 DSH / Cordis / React 依赖的纯 Node ESM 库（仅允许 `node:*`）。承载 12 个业务域、工作流 IO 反推引擎 v2、执行状态机、`WorkbenchDriver` 抽象与宿主无关工具工厂 `createCoreTools`。另导出两个**零 `node:*` 依赖**的浏览器安全子路径：`@cwb/core/foundation/prefs` 与 `@cwb/core/foundation/contract-error` |
-| **DSH 宿主适配壳**（`@cwb/dsh`） | [packages/dsh](../packages/dsh) | `true` | `{}`（仅 `devDependencies` 引用 `"@cwb/core": "workspace:*"`） | 承载 DSH 双向防腐层（`host/` 与 `client/host/`）、12 条 Cordis entry、HTTP 路由器、5 页签 React 工作台与对话流槽位组件；构建期由 esbuild 通过 `coreInlinePlugin` 将 `@cwb/core` 全量内联至 `lib/**` |
+| **发布壳**（`dsh-comfyui-workbench`） | 仓库根 | `false` | `{}` | 保留根 [package.json](../package.json)、16 个子路径 `exports`、`lib/**` 自包含构建产物、`data/**` 只读元数据与 [cordis.patch.yml](../cordis.patch.yml)。老用户 `dsh plugin add github:YuChenLiao/dsh-comfyui-workbench` 100% 零破坏 |
+| **核心引擎包**（`@cwb/core` / `agent-comfyui-workbench-core`） | [packages/core](../packages/core) | `true`（staging 发布） | `{}` | 零 DSH / Cordis / React 依赖的纯 Node ESM 库（仅允许 `node:*`）。承载 12 个业务域、`standalone.ts` 独立装配、双层云驱动（`CloudComfyDriver` / `RunningHubDriver`）与宿主无关工具工厂 `createCoreTools`。另导出两个**零 `node:*` 依赖**的浏览器安全子路径：`@cwb/core/foundation/prefs` 与 `@cwb/core/foundation/contract-error` |
+| **DSH 宿主适配壳**（`@cwb/dsh` / `dsh-plugin-comfyui-workbench`） | [packages/dsh](../packages/dsh) | `true`（staging 发布） | `{}`（仅 `devDependencies` 引用 `"@cwb/core": "workspace:*"`） | 承载 DSH 双向防腐层（`host/` 与 `client/host/`）、13 条 Cordis entry、HTTP 路由器、6 页签 React 工作台（含独立「云端配置」面板）与对话流槽位组件；构建期由 esbuild 通过 `coreInlinePlugin` 将 `@cwb/core` 全量内联至 `lib/**` |
+| **MCP 多宿主适配壳**（`comfyui-workbench-mcp`） | [packages/mcp](../packages/mcp) | `true`（staging 发布） | `{"@modelcontextprotocol/sdk": "^1.32.2"}` | 通过 `createStandaloneRuntime` 复用 `@cwb/core` + 根 `data/`，提供 `stdio`（stderr-safe）与 `Streamable HTTP`（回环 + Bearer + Origin 防护）传输、15 个标准工具（含 `comfyui_doctor`）、Progress 转发与 `cwb://skill/*` Resources，开箱对接 Antigravity / Claude Code / Cursor / Codex / VS Code |
 
 **未来生态扩展位（不进本仓重依赖）**：
 - **多 Harness 适配壳**：未来在 `packages/mcp`（及按需扩展的薄壳）直接复用 `@cwb/core` 与根 `data/`，一次对接 AGY / Claude Code / Codex / Cursor 等宿主；
@@ -36,14 +37,14 @@ flowchart LR
     end
 
     subgraph WebUI["Web 工作台与对话流 (packages/dsh/src/client)"]
-        Workbench["Workbench.tsx\n(5 页签外壳 + 契约告警条)"]
+        Workbench["Workbench.tsx\n(6 页签外壳 + 契约告警条)"]
         Slots["ToolRunCard & ComposerStatusDot\n(tool.call.toolview / conversation.input.left)"]
     end
 
     subgraph DshServer["DSH 服务端运行时 (packages/dsh/src)"]
         CoreEntry["index.ts & runtime.ts\n(共享 Runtime 锚定 resolveHostRoot)"]
         Router["http/router.ts\n(/comfyui-workbench/api)"]
-        Entries["12 条组件 entries/*.ts\n(面板后端与工具包装注册)"]
+        Entries["13 条组件 entries/*.ts\n(面板后端与工具包装注册)"]
     end
 
     subgraph CorePkg["@cwb/core 纯 Node 核心 (packages/core/src)"]
@@ -171,7 +172,8 @@ flowchart TD
 
 **委托解耦与模式路由**：
 - `LocalDriver`（[local-driver.ts](../packages/core/src/driver/local-driver.ts)）暴露 `capabilities: DriverCapabilities` 并默认接管本地文件系统、`ComfyClient`、`ComfySupervisor`、`RunRegistry`、`TerminalBuffer` 与 `MaterialRegistry`。资产扫描/标签检索等组件侧能力通过 `LocalDriverDelegates`（由 `gallery`、`tags`、`materials` 等 entry 上线时动态挂载进 `rt.driverDelegates`）反向注入，保持 `@cwb/core` 对组件层的零反向依赖。
-- `createWorkbenchDriver(deps)` 读取 `settings.mode`：`local`（默认）返回 `createLocalDriver(deps)`；`remote` 与预留的 `cloud` 在独立后端接通前会显式校验并提示切回 `local`。
+- `createWorkbenchDriver(deps)` 读取 `settings.mode`：`local`（默认）返回 `createLocalDriver(deps)`；`cloud` 按 `settings.cloud.provider` 路由至 `createCloudComfyDriver`（Comfy Cloud 官方云 / 反代镜像，302 跨域自动剥离鉴权头）或 `createRunningHubDriver`（节点覆写与异步轮询）；`remote` 在独立后端接通前显式校验提示。
+- DSH 面板支持通过 [cloud-store.ts](../packages/core/src/foundation/cloud-store.ts)（`~/.dsh-comfyui-workbench/cloud-profiles.json`）在「云端配置」面板免重启热切换 `local` / `cloud` 档案，全工作台按 `driver.capabilities` 自动降级/隐藏本机专属入口。
 
 ---
 
@@ -193,14 +195,9 @@ flowchart TD
 
 ---
 
-## 七、裸 Node 独立复用 `@cwb/core`（面向 MCP / 外设壳）
+## 七、裸 Node 独立复用 `@cwb/core` 与 `comfyui-workbench-mcp`
 
-`@cwb/core` 支持完全脱离 DSH、Cordis 与 React，在纯 Node 环境下独立运行（已在 [tests/core-standalone.test.mjs](../tests/core-standalone.test.mjs) 端到端验证）：
+`@cwb/core` 支持完全脱离 DSH、Cordis 与 React，在纯 Node 环境下独立运行（[standalone.ts](../packages/core/src/standalone.ts) + [packages/mcp](../packages/mcp)）：
 
-1. **解析随包资产目录**：`resolveDataDir()` 按 `显式 override > 环境变量 CWB_DATA_DIR > 向上回溯包含 data/ 的工作区根` 定位只读数据集。
-2. **构建驱动与核心组件**：`resolveSettings()` → `ComfyClient` + `ComfySupervisor` + `RunRegistry` + `TerminalBuffer` + `MaterialRegistry` → `createLocalDriver(deps)`。
-3. **生成宿主无关工具集**：调用 `createCoreTools(driver, options)`（[packages/core/src/tools/index.ts](../packages/core/src/tools/index.ts)）：
-   - 默认返回 9 个常驻工具：`comfyui_workflow`、`comfyui_compose`、`comfyui_runs`、`comfyui_node_search`、`comfyui_run`、`comfyui_workflow_edit`、`comfyui_material`、`danbooru_lookup`、`danbooru_sync`；
-   - 传入 `options.client` 时自动追加 `comfyui_run_batch` 与 `comfyui_rerun`（共 11 个核心工具）；
-   - 按需传入 `options.poses` / `options.costumes` / `options.characters` 时追加对应工具（全量最多 14 个工具）。
-4. **执行上下文适配**：工具 `execute(args, exec?: ToolExec)` 返回宿主无关结构化 JSON（零 DSH `output.render` / `ToolBlock` 残留），仅依赖宿主无关字段（`sessionDir`、`outputDir`、`sessionId`、`signal`、`deliverNotice`、`onDeliverables`、`onProgress`）；DSH 侧通过 [tool-wrap.ts](../packages/dsh/src/host/tool-wrap.ts) 的 `wrapToolForDsh()` 与 `createHostToolRegistrar` 统一注入 `output.render` 并将 `exec.agent` 桥接成上述标准字段与回调。
+1. **一步独立装配 `createStandaloneRuntime(options)`**：自动合并配置、`cloud-profiles.json` 与 `CWB_*` 环境变量，挂载全部随包 `data/` 素材子库与本地个人库，输出 `{ driver, tools, settings, materialRegistry, dispose() }` 与全套 **15 个宿主无关标准工具**（原 14 工具 + 无 UI `comfyui_doctor`）。
+2. **`comfyui-workbench-mcp` 三包并行发布**：根仓库（`dsh-comfyui-workbench`，零依赖）、核心包（`agent-comfyui-workbench-core`，零依赖）、DSH 插件（`dsh-plugin-comfyui-workbench`，零依赖）、MCP 服务（`comfyui-workbench-mcp`，仅依赖 `@modelcontextprotocol/sdk`），共享同一份 `~/.dsh-comfyui-workbench/` 数据与云端档案。

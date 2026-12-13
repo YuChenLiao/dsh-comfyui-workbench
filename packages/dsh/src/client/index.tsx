@@ -11,10 +11,14 @@
  * 打包后整体被 `window.__ModuleLoader__.load` 包住（见 scripts/build.mjs 的 banner），
  * React 由宿主通过 factory 的 require 注入。
  */
+import { OnboardingStrip } from '../components/panel-workflow/client/OnboardingStrip.js'
 import { WorkflowAdmin, WorkflowRow } from '../components/panel-workflow/client/WorkflowAdmin.js'
 import { groupWorkflows, groupsToExpandForAudit, isFiltering, matchesFilter, modelGroupOf, resolveExpanded, TAIL_LABEL } from '../components/panel-workflow/client/grouping.js'
 import { TagsPanel } from '../components/panel-tags/client/TagsPanel.js'
 import TAGS_CSS from '../components/panel-tags/client/styles.css'
+import { CloudPanel } from '../components/panel-cloud/client/CloudPanel.js'
+import { CloudProfileModal } from '../components/panel-cloud/client/CloudProfileModal.js'
+import CLOUD_CSS from '../components/panel-cloud/client/styles.css'
 import { MaterialsPanel } from '../components/panel-materials/client/MaterialsPanel.js'
 import { MaterialCard } from '../components/panel-materials/client/MaterialCard.js'
 import { MaterialDetail } from '../components/panel-materials/client/MaterialDetail.js'
@@ -139,10 +143,14 @@ export const __test = {
   ConfirmRemove,
   ConfirmBulkRemove,
   Workbench,
+  OnboardingStrip,
   WorkflowAdmin,
   WorkflowRow,
   TagsPanel,
   TAGS_CSS,
+  CloudPanel,
+  CloudProfileModal,
+  CLOUD_CSS,
   Terminal,
   terminalActions,
   MaterialsPanel,

@@ -302,6 +302,134 @@ function waitWithinConstraints(
   })
 }
 
+/**
+ * 将已获取到的内存产物列表落盘、解析 PNG 尺寸并写入标准 sidecar（`<file>.json`）。
+ *
+ * 供 ComfyUI `/view` 收图（`collectArtifactsOnce`）与无 `/view` 协议的云驱动（如 RunningHub）共用，
+ * 保证落盘命名、去重时间戳与 sidecar 字段完全一致。
+ */
+export function saveExternalArtifacts(options: {
+  promptId: string
+  workflowId: string
+  workflowHash: string
+  outputDir: string
+  effective: Record<string, unknown>
+  submittedAt: number
+  sourceUrl: string
+  tags?: string[]
+  files: ReadonlyArray<{ filename: string; bytes: Buffer }>
+  notes?: string[]
+  writeMetadata?: boolean
+}): RunOutcome {
+  ensureDir(options.outputDir)
+  const artifacts: Artifact[] = []
+  const fresh = new Set<string>()
+  const notes = [...(options.notes ?? [])]
+
+  for (const file of options.files) {
+    if (file.bytes.length === 0) continue
+    const target = targetFor(options.outputDir, file.filename)
+    fs.writeFileSync(target, file.bytes)
+    fresh.add(target)
+
+    const artifact: Artifact = {
+      path: target,
+      digest: digestOf(file.bytes),
+      mime: mimeOfPath(target),
+      bytes: file.bytes.length,
+    }
+    if (path.extname(target).toLowerCase() === '.png') {
+      const parsed = readPngTextChunks(target, file.bytes.length)
+      if (parsed !== undefined && parsed.width > 0 && parsed.height > 0) {
+        artifact.width = parsed.width
+        artifact.height = parsed.height
+      }
+    }
+    artifacts.push(artifact)
+  }
+
+  if (artifacts.length === 0) throw noOutput()
+
+  const durationMs = Math.max(0, Date.now() - options.submittedAt)
+  const primary = artifacts[0]
+  let metadataPath: string | undefined
+  if (options.writeMetadata !== false && primary !== undefined && fresh.has(primary.path)) {
+    metadataPath = `${primary.path}.json`
+    const meta = {
+      plugin: 'dsh-comfyui-workbench',
+      createdAt: new Date().toISOString(),
+      workflowId: options.workflowId,
+      workflowHash: options.workflowHash,
+      ...(options.tags === undefined || options.tags.length === 0 ? {} : { tags: options.tags }),
+      vars: options.effective,
+      prompt: typeof options.effective.prompt === 'string'
+        ? options.effective.prompt
+        : (typeof options.effective.text === 'string' ? options.effective.text : undefined),
+      negativePrompt: typeof options.effective.negative_prompt === 'string' ? options.effective.negative_prompt : undefined,
+      seed: typeof options.effective.seed === 'number'
+        ? options.effective.seed
+        : (typeof options.effective.noise_seed === 'number' ? options.effective.noise_seed : undefined),
+      width: primary.width,
+      height: primary.height,
+      durationMs,
+      artifacts: artifacts.map(item => ({ path: item.path, digest: item.digest, bytes: item.bytes })),
+      comfy: { url: options.sourceUrl, promptId: options.promptId },
+    }
+    try {
+      fs.writeFileSync(metadataPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
+    } catch (error) {
+      notes.push(`警告：产物已落盘到 ${primary.path}，但写入 sidecar（${metadataPath}）失败：${error instanceof Error ? error.message : String(error)}`)
+      metadataPath = undefined
+    }
+  }
+
+  return {
+    ok: true,
+    promptId: options.promptId,
+    workflowId: options.workflowId,
+    artifacts,
+    durationMs,
+    effective: options.effective,
+    notes,
+    ...(metadataPath === undefined ? {} : { metadataPath }),
+  }
+}
+
+/**
+ * 从已完成且产物仍在磁盘上的运行记录中直接复用 `RunOutcome`（避免重复向云端拉取和二次落盘）。
+ */
+export function reuseDoneOutcome(
+  record: {
+    promptId: string
+    workflowId: string
+    submittedAt: number
+    finishedAt?: number
+    artifacts?: ReadonlyArray<{ path: string; bytes: number; width?: number; height?: number }>
+  } | undefined,
+  effective: Record<string, unknown> = {},
+): RunOutcome | undefined {
+  if (record === undefined || !Array.isArray(record.artifacts) || record.artifacts.length === 0) {
+    return undefined
+  }
+  if (!record.artifacts.every(a => fs.existsSync(a.path))) return undefined
+  return {
+    ok: true,
+    promptId: record.promptId,
+    workflowId: record.workflowId,
+    durationMs: Math.max(0, (record.finishedAt ?? record.submittedAt) - record.submittedAt),
+    artifacts: record.artifacts.map(a => ({
+      path: a.path,
+      bytes: a.bytes,
+      mime: mimeOfPath(a.path),
+      digest: '',
+      ...(a.width === undefined ? {} : { width: a.width }),
+      ...(a.height === undefined ? {} : { height: a.height }),
+    })),
+    effective,
+    notes: [],
+  }
+}
+
 /** 取产物并落盘，顺带写 sidecar。 */
 export async function collectArtifacts(
   client: ComfyClient,

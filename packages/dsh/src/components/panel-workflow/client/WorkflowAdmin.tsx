@@ -12,7 +12,7 @@ import {
   startService,
   updateWorkflow,
 } from '../../../client/api.js'
-import type { DoctorActionKind, TogglesView, WorkflowAudit } from '../../../client/api.js'
+import type { ActiveCloudSummary, DoctorActionKind, DriverCapabilitiesView, TogglesView, WorkflowAudit } from '../../../client/api.js'
 import { sendTextToComposer } from '../../../client/conversation.js'
 import type { WorkflowListItem, WorkflowSurface } from '../../../client/types.js'
 import type { Translate } from '../../../client/i18n.js'
@@ -39,6 +39,7 @@ export interface WorkflowAdminProps {
   visible: boolean
   /** 跳回对话面板（「送进对话」要用）。宿主没给时按钮点了只会复制到剪贴板之外无路可走，所以可选。 */
   goToConversation?: () => void
+  onOpenCloud?: () => void
 }
 
 /** 正在保存的条目（用于禁用输入与显示状态）。 */
@@ -67,7 +68,7 @@ function prefKeyOf(group: WorkflowGroup): string {
  * 职责：列出工作流、按底模分组折叠、设置是否对模型可用、写一句用途备注、看模板能不能跑。
  * 控制条 / 自检 / 运行设置 / 导入区 / 卡片行已拆至同目录子组件，本组件只保留列表与协调状态。
  */
-export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminProps): React.ReactElement {
+export function WorkflowAdmin({ t, visible, goToConversation, onOpenCloud }: WorkflowAdminProps): React.ReactElement {
   const [items, setItems] = useState<WorkflowListItem[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState<Saving>({})
@@ -91,6 +92,8 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
   const [openCard, setOpenCard] = useState<string>('')
   const [details, setDetails] = useState<Record<string, WorkflowSurface>>({})
   const [serviceOnline, setServiceOnline] = useState(false)
+  const [capabilities, setCapabilities] = useState<DriverCapabilitiesView | null>(null)
+  const [activeCloud, setActiveCloud] = useState<ActiveCloudSummary | null>(null)
   /** 整面拖放高亮与批量导入逐条报告。 */
   const [dropActive, setDropActive] = useState(false)
   const [batchReport, setBatchReport] = useState<string[]>([])
@@ -123,6 +126,8 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
       .then(([data, config]) => {
         setItems(data.workflows)
         setToggles(config?.toggles ?? null)
+        setCapabilities(config?.capabilities ?? null)
+        setActiveCloud(config?.activeCloud ?? null)
         setError('')
       })
       .catch(reason => setError(reason instanceof Error ? reason.message : String(reason)))
@@ -143,7 +148,13 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
 
   const patch = async (
     id: string,
-    body: { enabled?: boolean; description?: string; title?: string; skill?: string },
+    body: {
+      enabled?: boolean
+      description?: string
+      title?: string
+      skill?: string
+      cloud?: { provider: 'runninghub'; workflowId?: string; webappId?: string } | null
+    },
   ): Promise<void> => {
     setSaving(previous => ({ ...previous, [id]: true }))
     try {
@@ -385,6 +396,7 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
         onNotice={setNotice}
         onError={setError}
         onServiceState={setServiceOnline}
+        {...(onOpenCloud === undefined ? {} : { onOpenCloud })}
       />
 
       <OnboardingStrip
@@ -393,6 +405,7 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
         workflowCount={enabledCount}
         bootstrapNote={bootstrapNote}
         {...(goToConversation === undefined ? {} : { goToConversation })}
+        {...(onOpenCloud === undefined ? {} : { onOpenCloud })}
         onBootstrap={runBootstrap}
         onOpenImport={() => setImportOpen(true)}
         onNotice={setNotice}
@@ -510,6 +523,8 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
                       audit={audit}
                       open={openCard === item.workflowId}
                       detail={details[item.workflowId]}
+                      workflowBundleCap={capabilities?.workflowBundle !== false}
+                      runninghubMode={activeCloud?.provider === 'runninghub' || capabilities?.objectInfo === false}
                       onToggleOpen={() => {
                         const next = openCard === item.workflowId ? '' : item.workflowId
                         setOpenCard(next)

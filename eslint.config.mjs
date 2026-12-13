@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import tseslint from 'typescript-eslint'
-import { ALLOWED_DSH_EXTERNAL, CORE_ALLOWED, SHELL_ASSEMBLY, unitOf } from './scripts/arch-boundaries.mjs'
+import { ALLOWED_DSH_EXTERNAL, CORE_ALLOWED, isAllowedMcpExternal, SHELL_ASSEMBLY, unitOf } from './scripts/arch-boundaries.mjs'
 
 const root = path.dirname(fileURLToPath(import.meta.url))
 
@@ -32,14 +32,18 @@ const workbenchPlugin = {
           if (target.startsWith('node:')) return
 
           const inCore = from.startsWith('core/')
+          const inMcp = from.startsWith('mcp/')
           if (!target.startsWith('.')) {
             if (!inCore && (target === '@cwb/core' || target.startsWith('@cwb/core/'))) return
-            if (!inCore && ALLOWED_DSH_EXTERNAL.has(target)) return
+            if (!inCore && !inMcp && ALLOWED_DSH_EXTERNAL.has(target)) return
+            if (inMcp && isAllowedMcpExternal(target)) return
             context.report({
               node,
               message: inCore
                 ? `@cwb/core 禁止引入外部包或工作区包 "${target}"（仅允许 node:* 内置模块）`
-                : `禁止引入外部包 "${target}"（运行时必须零外部依赖；核心能力请导入 @cwb/core，宿主能力请通过 dsh/host 或 client/host 声明）`,
+                : inMcp
+                  ? `packages/mcp 仅允许依赖 @cwb/core 与 @modelcontextprotocol/sdk，禁止引入 "${target}"`
+                  : `禁止引入外部包 "${target}"（运行时必须零外部依赖；核心能力请导入 @cwb/core，宿主能力请通过 dsh/host 或 client/host 声明）`,
             })
             return
           }
@@ -48,10 +52,26 @@ const workbenchPlugin = {
           const to = unitOf(normalize(resolved))
           if (to === null || to === from) return
 
-          if (inCore && to.startsWith('dsh/')) {
+          if (inCore && (to.startsWith('dsh/') || to.startsWith('mcp/'))) {
             context.report({
               node,
-              message: `违反核心纯净度：${from} 不允许反向依赖 DSH 适配层 ${to}`,
+              message: `违反核心纯净度：${from} 不允许反向依赖适配层 ${to}`,
+            })
+            return
+          }
+
+          if (inMcp && to.startsWith('dsh/')) {
+            context.report({
+              node,
+              message: `违反外壳隔离：${from}（MCP 壳）不允许依赖 DSH 适配层 ${to}`,
+            })
+            return
+          }
+
+          if (!inCore && !inMcp && to.startsWith('mcp/')) {
+            context.report({
+              node,
+              message: `违反外壳隔离：${from}（DSH 壳）不允许依赖 MCP 适配层 ${to}`,
             })
             return
           }
@@ -173,9 +193,9 @@ export default [
   {
     ignores: ['lib/**', 'packages/*/dist/**', 'node_modules/**', 'docs/**', 'data/**', 'comfyui-output/**'],
   },
-  // 1. 全量 packages/{core,dsh}/src 源码：模块依赖边界 + 零外部依赖
+  // 1. 全量 packages/{core,dsh,mcp}/src 源码：模块依赖边界 + 零外部依赖
   {
-    files: ['packages/core/src/**/*.{ts,tsx}', 'packages/dsh/src/**/*.{ts,tsx}'],
+    files: ['packages/core/src/**/*.{ts,tsx}', 'packages/dsh/src/**/*.{ts,tsx}', 'packages/mcp/src/**/*.{ts,tsx}'],
     languageOptions: {
       parser: tseslint.parser,
       parserOptions: {
@@ -193,10 +213,11 @@ export default [
       'max-lines': ['warn', { max: 500, skipBlankLines: false, skipComments: false }],
     },
   },
-  // 2. 宿主双向契约隔离：@cwb/core 全域 + DSH 非适配层源码均禁止直调 DSH 原始宿主 API
+  // 2. 宿主双向契约隔离：@cwb/core + @cwb/mcp + DSH 非适配层源码均禁止直调 DSH 原始宿主 API
   {
     files: [
       'packages/core/src/**/*.{ts,tsx}',
+      'packages/mcp/src/**/*.{ts,tsx}',
       'packages/dsh/src/index.ts',
       'packages/dsh/src/entries/**/*.{ts,tsx}',
       'packages/dsh/src/components/**/*.{ts,tsx}',

@@ -59,10 +59,18 @@ export interface BundlePreview {
   }
 }
 
-/** 改工作流设置（是否可用 / 备注 / 标题 / Skill），返回服务端确认后的值。 */
+/** 改工作流设置（是否可用 / 备注 / 标题 / Skill / 云端映射），返回服务端确认后的值。 */
 export async function updateWorkflow(
   id: string,
-  body: { enabled?: boolean; description?: string; title?: string; removePreset?: string; skill?: string; expectSkillHash?: string },
+  body: {
+    enabled?: boolean
+    description?: string
+    title?: string
+    removePreset?: string
+    skill?: string
+    expectSkillHash?: string
+    cloud?: { provider: 'runninghub'; workflowId?: string; webappId?: string } | null
+  },
 ): Promise<{
   enabled: boolean
   description: string
@@ -72,6 +80,7 @@ export async function updateWorkflow(
   skill?: string
   skillHash?: string
   skillSummary?: string
+  cloud?: { provider: 'runninghub'; workflowId?: string; webappId?: string }
 }> {
   const data = await apiPost(`/workflows/${encodeURIComponent(id)}`, body, { errorLabel: '保存失败', requireHttpOk: false })
   return data as unknown as {
@@ -83,6 +92,7 @@ export async function updateWorkflow(
     skill?: string
     skillHash?: string
     skillSummary?: string
+    cloud?: { provider: 'runninghub'; workflowId?: string; webappId?: string }
   }
 }
 

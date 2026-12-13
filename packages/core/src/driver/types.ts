@@ -114,7 +114,23 @@ export interface DriverRunSubmitInput {
   timeoutMs?: number
   pollIntervalMs?: number
   batchId?: string
+  callId?: string
+  tags?: string[]
   progressStream?: boolean
+  signal?: AbortSignal | undefined
+  onProgress?: ((tick: { value: number; max: number; node?: string }) => void) | undefined
+}
+
+export interface DriverRunPollOptions {
+  outputDir?: string
+  workflowId?: string
+  workflowHash?: string
+  timeoutMs?: number
+  pollIntervalMs?: number
+  tags?: string[]
+  progressStream?: boolean
+  signal?: AbortSignal | undefined
+  onProgress?: ((tick: { value: number; max: number; node?: string }) => void) | undefined
 }
 
 export interface DriverRuns {
@@ -123,7 +139,9 @@ export interface DriverRuns {
   activeCount: () => number
   preview: (promptId: string) => { mime: string; bytes: Uint8Array; seq?: number } | undefined
   submit: (input: DriverRunSubmitInput) => Promise<RunOutcome | PendingRun>
-  recordSubmit: (promptId: string, workflowId: string, batchId?: string) => void
+  poll?: (promptId: string, options?: DriverRunPollOptions) => Promise<RunOutcome | PendingRun>
+  cancel?: (promptId: string) => Promise<boolean>
+  recordSubmit: (promptId: string, workflowId: string, batchId?: string, callId?: string) => void
   recordUpdate: (promptId: string, patch: object) => void
   interrupt: () => Promise<boolean>
   free: () => Promise<void>

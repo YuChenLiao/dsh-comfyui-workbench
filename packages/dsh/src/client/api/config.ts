@@ -1,3 +1,4 @@
+import type { ActiveCloudSummary, DriverCapabilitiesView } from './cloud.js'
 import { apiJson, apiPost } from './http.js'
 
 /** 面板开关的当前状态。`source` 说明这个值是面板改的还是配置来的。 */
@@ -40,11 +41,18 @@ export interface HostConfig {
   hostContractErrors?: HostContractIssueView[]
   /** 面板开关（`progressStream` 等）。 */
   toggles?: TogglesView
+  /** 当前运行模式与能力矩阵（支持免重启热切换）。 */
+  mode?: string
+  capabilities?: DriverCapabilitiesView
+  activeCloud?: ActiveCloudSummary | null
 }
 
 /** 控制条要的状态：显存 + 活跃任务 + 服务。三样一起拿，少一次往返。 */
 export interface ServiceStats {
   service: unknown
+  mode?: string
+  capabilities?: DriverCapabilitiesView
+  activeCloud?: ActiveCloudSummary | null
   gpu: Array<{ name: string; vramTotal: number; vramFree: number; vramUsedPct: number }>
   active: Array<{
     promptId?: string
@@ -163,7 +171,16 @@ export async function fetchServiceStats(): Promise<ServiceStats> {
         }
       })
     : []
-  return { service: bag.service ?? null, gpu, active }
+  return {
+    service: bag.service ?? null,
+    ...(typeof bag.mode === 'string' ? { mode: bag.mode } : {}),
+    ...(bag.capabilities !== null && typeof bag.capabilities === 'object'
+      ? { capabilities: bag.capabilities as DriverCapabilitiesView }
+      : {}),
+    ...(bag.activeCloud !== undefined ? { activeCloud: (bag.activeCloud as ActiveCloudSummary | null) } : {}),
+    gpu,
+    active,
+  }
 }
 
 /** 中断当前任务。 */

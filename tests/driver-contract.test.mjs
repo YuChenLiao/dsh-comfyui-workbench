@@ -450,6 +450,16 @@ test('settings mode/remote 归一化与 createWorkbenchDriver 模式分派', () 
     materialRegistry: createMaterialRegistry(),
     assertWritable: () => {},
   }), /RemoteDriver/)
+  const badCloud = resolveSettings({ mode: 'cloud', cloud: { provider: 'comfy-cloud', endpoint: '' } }, {})
+  assert.throws(() => createWorkbenchDriver({
+    settings: badCloud,
+    runs,
+    workflowsDir: dirs.workflowsDir,
+    outputDir: dirs.outputDir,
+    uploadsDir: dirs.uploadsDir,
+    materialRegistry: createMaterialRegistry(),
+    assertWritable: () => {},
+  }), /cloud\.endpoint/)
   supervisor.dispose()
 })
 
@@ -548,6 +558,94 @@ runWorkbenchDriverContractSuite('Standalone createLocalDriver', async () => {
     dispose: async () => {
       supervisor.dispose()
     },
+  }
+})
+
+// 实例 3：CloudComfyDriver 通过统一契约测试套
+runWorkbenchDriverContractSuite('CloudComfyDriver (comfy-cloud)', async () => {
+  const server = await startFakeComfyServer()
+  const dirs = makeTempDirs('cwb-drv-cloud-')
+  const settings = resolveSettings({
+    mode: 'cloud',
+    roots: [dirs.outputDir],
+    outputDir: dirs.outputDir,
+    workflowsDir: dirs.workflowsDir,
+    uploadsDir: dirs.uploadsDir,
+    personalMaterialsDir: dirs.personalDir,
+    cloud: {
+      provider: 'comfy-cloud',
+      endpoint: server.baseUrl,
+      apiKey: 'test-cloud-key',
+    },
+  }, {})
+  const runs = new RunRegistry(dirs.outputDir)
+  const registry = createMaterialRegistry()
+  const personal = createPersonalMaterialsStore({
+    dir: dirs.personalDir,
+    canReadAsset: p => path.resolve(p).startsWith(path.resolve(dirs.outputDir)),
+  })
+  registry.register(personal)
+
+  const files = new Map()
+  const trash = new Map()
+  const driver = createWorkbenchDriver({
+    settings,
+    runs,
+    workflowsDir: dirs.workflowsDir,
+    outputDir: dirs.outputDir,
+    uploadsDir: dirs.uploadsDir,
+    materialRegistry: registry,
+    assertWritable: dir => {
+      if (!path.resolve(dir).startsWith(path.resolve(dirs.outputDir))) {
+        throw new Error(`禁止写入未授权目录：${dir}`)
+      }
+    },
+    delegates: {
+      personal,
+      assets: {
+        listItems: () => {
+          const items = fs.readdirSync(dirs.outputDir)
+            .filter(n => n.endsWith('.png'))
+            .map(n => ({ path: path.join(dirs.outputDir, n), name: n }))
+          return { ok: true, items, total: items.length, merged: true, offset: 0, limit: 60, truncated: false }
+        },
+        getMeta: (_roots, assetPath) => {
+          if (!fs.existsSync(`${assetPath}.json`)) return undefined
+          return JSON.parse(fs.readFileSync(`${assetPath}.json`, 'utf8'))
+        },
+        deleteAsset: (_roots, assetPath) => {
+          const id = path.basename(assetPath)
+          const buf = fs.readFileSync(assetPath)
+          fs.unlinkSync(assetPath)
+          files.set(id, assetPath)
+          trash.set(id, buf)
+          return { target: assetPath, removed: [assetPath], trashed: id }
+        },
+        deleteMany: () => ({ deleted: 0, errors: [] }),
+        listTrash: () => ({ ok: true, total: trash.size, entries: [...trash.keys()].map(id => ({ dir: id })) }),
+        restoreTrash: (_roots, id) => {
+          const orig = files.get(id)
+          const buf = trash.get(id)
+          if (!orig || !buf) return { ok: false, error: 'missing', code: 'missing' }
+          fs.writeFileSync(orig, buf)
+          trash.delete(id)
+          return { ok: true, restored: orig }
+        },
+        emptyTrash: () => {
+          const count = trash.size
+          trash.clear()
+          return { removed: count, skipped: 0 }
+        },
+        rebuildIndex: () => ({ ok: true, rebuilt: 1, roots: 1 }),
+      },
+    },
+  })
+
+  return {
+    driver,
+    outputDir: dirs.outputDir,
+    server,
+    dispose: async () => {},
   }
 })
 

@@ -12,7 +12,7 @@ import { availableModels, bootstrapWorkflows, diffusionModelsOf, enumOf, runDoct
 import { auditWorkflows } from '@cwb/core/comfy'
 import { get, post, postOrDelete, route } from '../../../http/route-def.js'
 import type { RouteDef, RouteHandler } from '../../../http/route-def.js'
-import { sendJson } from '../../../http/respond.js'
+import { readJsonBody, sendJson } from '../../../http/respond.js'
 import { removeWorkflow } from '@cwb/core/workflow'
 import { markInterrupted, stopWatcher } from '@cwb/core/run'
 import { createRerunHandler, createRunHandler } from './run-api.js'
@@ -63,6 +63,8 @@ export interface WorkflowRouteDeps {
   supervisor: ComfySupervisor
   workflowDir: string
   settings: Settings
+  getSettings?: () => Settings
+  isPerTaskPrompt?: (promptId: string) => boolean
   assertWritable: (dir: string) => void
   defaultOutputDir: string
   /** 当前项目根目录（用于 UI /run 解析相对 outputPath，缺失时拒绝相对路径）。 */
@@ -151,7 +153,8 @@ export interface WorkflowRoutes {
  * 关掉这个组件时，`/run`、`/workflows` 这些路径整体消失，相册不受影响。
  */
 export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
-  const { driver, client, supervisor, workflowDir, settings, assertWritable, defaultOutputDir, sessionDir, runs, logger, toggles, getExporter, hostContractErrors, index } = deps
+  const { driver, client, supervisor, workflowDir, settings, getSettings, isPerTaskPrompt, assertWritable, defaultOutputDir, sessionDir, runs, logger, toggles, getExporter, hostContractErrors, index } = deps
+  const currentSettings = (): Settings => getSettings?.() ?? settings
 
   const objectInfoFor = (refresh: boolean, options?: { timeoutMs?: number; skipEnsure?: boolean }) =>
     driver !== undefined
@@ -370,7 +373,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
         res.end(Buffer.from(frame.bytes))
       }),
       '/run': post(createRunHandler({
-        client, workflowDir, settings, assertWritable, defaultOutputDir, runs,
+        driver, client, workflowDir, settings, getSettings: currentSettings, assertWritable, defaultOutputDir, runs,
         ...(sessionDir === undefined ? {} : { sessionDir }),
         ...(logger === undefined ? {} : { logger }),
         ...(toggles === undefined ? {} : { toggles }),
@@ -378,7 +381,7 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
       })),
       // 以产物当时的参数重跑（可选把图当输入）：面板上"再用这张图跑一遍"
       '/rerun': post(createRerunHandler({
-        client, workflowDir, settings, assertWritable, defaultOutputDir, runs,
+        driver, client, workflowDir, settings, getSettings: currentSettings, assertWritable, defaultOutputDir, runs,
         ...(logger === undefined ? {} : { logger }),
         ...(toggles === undefined ? {} : { toggles }),
         ...(index === undefined ? {} : { index }),
@@ -392,9 +395,42 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           sendJson(res, 200, { ok: false, message: error instanceof Error ? error.message : String(error) })
         }
       }),
-      '/service': get(handleServiceStatus.bind(null, supervisor)),
-      '/service/start': post(handleServiceStart.bind(null, supervisor)),
-      '/service/stop': postOrDelete(handleServiceStop.bind(null, supervisor)),
+      '/service': get((_url: URL, res: ServerResponse) => {
+        if (driver !== undefined) {
+          sendJson(res, 200, {
+            ok: true,
+            mode: driver.mode,
+            capabilities: driver.capabilities,
+            service: driver.nodes.status(),
+          })
+          return
+        }
+        handleServiceStatus(supervisor, _url, res)
+      }),
+      '/service/start': post((_url: URL, res: ServerResponse) => {
+        if (driver !== undefined && !driver.capabilities.localService) {
+          sendJson(res, 200, {
+            ok: false,
+            error: 'cloud-mode',
+            message: '当前处于云端模式，无需启动本机 ComfyUI。',
+            service: driver.nodes.status(),
+          })
+          return
+        }
+        handleServiceStart(supervisor, _url, res)
+      }),
+      '/service/stop': postOrDelete((_url: URL, res: ServerResponse) => {
+        if (driver !== undefined && !driver.capabilities.localService) {
+          sendJson(res, 200, {
+            ok: true,
+            stopped: false,
+            message: '当前处于云端模式，无本机 ComfyUI 进程可停止。',
+            service: driver.nodes.status(),
+          })
+          return
+        }
+        handleServiceStop(supervisor, _url, res)
+      }),
       '/service/discover': post(async (_url: URL, res: ServerResponse) => {
         if (driver?.nodes.discover !== undefined) {
           sendJson(res, 200, { ok: true, ...((await driver.nodes.discover()) as Record<string, unknown>) })
@@ -421,33 +457,72 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
         }
         sendJson(res, 200, {
           ok: true,
+          ...(driver !== undefined ? { mode: driver.mode, capabilities: driver.capabilities } : {}),
           service: driver !== undefined ? driver.nodes.status() : supervisor.status(),
           gpu: summarizeGpu(raw),
           active,
         })
       }),
-      // 中断当前任务：立刻标为 cancelled、停掉后台 watcher 并记入中断表，绝不往对话发失败提醒。
-      '/interrupt': post(async (_url: URL, res: ServerResponse) => {
+      // 中断当前任务（支持可选 body { promptId } 精准取消）：仅在确认成功后标为 cancelled、停掉后台 watcher 并记入中断表。
+      '/interrupt': post(async (_url: URL, res: ServerResponse, req: import('node:http').IncomingMessage) => {
         try {
+          const body = (await readJsonBody(req).catch(() => ({}))) as { promptId?: unknown }
+          const targetId = typeof body?.promptId === 'string' ? body.promptId.trim() : ''
+          const cancelledPatch = {
+            state: 'cancelled',
+            finishedAt: Date.now(),
+            queuePosition: undefined,
+            progress: undefined,
+            error: { code: 'execution_interrupted', message: '任务已被用户手动中断。' },
+          }
+          if (targetId !== '') {
+            const ok = driver !== undefined
+              ? (driver.runs.cancel !== undefined ? await driver.runs.cancel(targetId) : await driver.runs.interrupt())
+              : await client.interrupt()
+            if (ok) {
+              markInterrupted(targetId)
+              if (driver !== undefined) {
+                if (driver.runs.get(targetId)?.state !== 'cancelled') driver.runs.recordUpdate(targetId, cancelledPatch)
+              } else {
+                runs.update(targetId, cancelledPatch)
+              }
+              stopWatcher(targetId, { cancelled: true })
+            }
+            sendJson(res, 200, ok
+              ? { ok: true, promptId: targetId }
+              : { ok: false, promptId: targetId, message: `中断任务 ${targetId} 失败：远端拒绝或任务已结束。` })
+            return
+          }
+
           const sent = driver !== undefined ? await driver.runs.interrupt() : await client.interrupt()
           if (sent) {
-            const active = (driver !== undefined
-              ? driver.runs.list({ state: 'running', limit: 20 })
-              : runs.list({ state: 'running', limit: 20 })) as Array<{ promptId?: unknown }>
-            for (const row of active) {
-              const pid = typeof row.promptId === 'string' ? row.promptId : ''
-              if (pid === '') continue
-              markInterrupted(pid)
-              const patch = {
-                state: 'cancelled',
-                finishedAt: Date.now(),
-                queuePosition: undefined,
-                progress: undefined,
-                error: { code: 'execution_interrupted', message: '任务已被用户手动中断。' },
+            if (driver === undefined) {
+              const active = runs.list({ state: 'running', limit: 20 }) as Array<{ promptId?: unknown }>
+              for (const row of active) {
+                const pid = typeof row.promptId === 'string' ? row.promptId : ''
+                if (pid === '') continue
+                markInterrupted(pid)
+                runs.update(pid, cancelledPatch)
+                stopWatcher(pid, { cancelled: true })
               }
-              if (driver !== undefined) driver.runs.recordUpdate(pid, patch)
-              else runs.update(pid, patch)
-              stopWatcher(pid, { cancelled: true })
+            } else {
+              const active = driver.runs.list({ state: 'running', limit: 200 }) as Array<{ promptId?: unknown }>
+              for (const row of active) {
+                const pid = typeof row.promptId === 'string' ? row.promptId : ''
+                if (pid === '') continue
+                if (driver.capabilities.objectInfo && !(isPerTaskPrompt?.(pid) ?? false)) {
+                  markInterrupted(pid)
+                  driver.runs.recordUpdate(pid, cancelledPatch)
+                  stopWatcher(pid, { cancelled: true })
+                }
+              }
+              const cancelledRows = driver.runs.list({ state: 'cancelled', limit: 200 }) as Array<{ promptId?: unknown }>
+              for (const row of cancelledRows) {
+                const pid = typeof row.promptId === 'string' ? row.promptId : ''
+                if (pid === '') continue
+                markInterrupted(pid)
+                stopWatcher(pid, { cancelled: true })
+              }
             }
           }
           sendJson(res, 200, sent

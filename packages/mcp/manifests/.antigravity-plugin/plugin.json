@@ -1,0 +1,11 @@
+{
+  "name": "comfyui-workbench-mcp",
+  "version": "0.10.2",
+  "description": "ComfyUI Workbench MCP server for local ComfyUI and hosted cloud providers",
+  "mcpServers": {
+    "comfyui-workbench": {
+      "command": "npx",
+      "args": ["-y", "comfyui-workbench-mcp"]
+    }
+  }
+}

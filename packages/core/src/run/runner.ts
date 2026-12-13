@@ -332,6 +332,9 @@ export async function waitForRun(
     && typeof client.baseUrl === 'string'
     && client.baseUrl !== ''
   ) {
+    const wsInfo = typeof (client as { wsConnectInfo?: () => { apiPrefix: string; wsTokenParam: string; wsToken: string } }).wsConnectInfo === 'function'
+      ? (client as { wsConnectInfo: () => { apiPrefix: string; wsTokenParam: string; wsToken: string } }).wsConnectInfo()
+      : undefined
     stopProgress = watchProgress(client.baseUrl, promptId, tick => {
       try {
         const current = options.registry?.get(promptId)
@@ -358,6 +361,11 @@ export async function waitForRun(
       }
     }, {
       ...(typeof client.clientId === 'string' && client.clientId.length > 0 ? { clientId: client.clientId } : {}),
+      ...(wsInfo === undefined ? {} : {
+        apiPrefix: wsInfo.apiPrefix,
+        wsTokenParam: wsInfo.wsTokenParam,
+        wsToken: wsInfo.wsToken,
+      }),
       onPreview: frame => {
         try {
           options.registry?.setPreview?.(promptId, frame.mime, frame.bytes)

@@ -9,6 +9,7 @@ import {
   hasWatcher,
   NOTICE_HEADER,
   notifyCollected,
+  registerBackgroundWatcher,
   stopAllWatchers,
   stopWatcher,
   syncQueueState,
@@ -16,7 +17,7 @@ import {
 } from './watcher-pool.js'
 import type { CollectedCallback, QueueRegistry } from './watcher-pool.js'
 
-export { formatNoticeEnvelope, hasWatcher, NOTICE_HEADER, stopAllWatchers, stopWatcher }
+export { formatNoticeEnvelope, hasWatcher, NOTICE_HEADER, registerBackgroundWatcher, stopAllWatchers, stopWatcher }
 export type { CollectedCallback }
 
 /**

@@ -1,0 +1,21 @@
+{
+  "name": "comfyui-workbench-mcp",
+  "version": "0.10.2",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "comfyui-workbench-mcp": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    }
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "devDependencies": {
+    "@cwb/core": "workspace:*"
+  }
+}

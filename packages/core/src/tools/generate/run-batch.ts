@@ -15,7 +15,7 @@ import { submitWorkflow, waitForRun } from '../../run/runner.js'
 import { recordArtifacts, sweepRun } from '../../run/index.js'
 import { applyOverrides, overrideNotes } from '../../run/overrides.js'
 import { BatchCollector } from '../../run/batch-notify.js'
-import { BG_WATCH_MAX_MS, codeOf, finalStateOf } from '../../run/policy.js'
+import { BG_WATCH_MAX_MS, codeOf, finalStateOf, promptIdOf, settleRunError } from '../../run/policy.js'
 import type { NotifyMode } from '../../foundation/config.js'
 import { asRecord, asString, resolveWait, waitSchema } from '../types.js'
 import type { ToolDeps } from '../types.js'
@@ -24,6 +24,7 @@ import { resolveOutputDir } from '../../foundation/paths.js'
 import { watchRun } from '../../run/notify.js'
 import { getSharedSkillReadGate } from '../../workflow/index.js'
 import type { IOSlot } from '../../workflow/types.js'
+import { attachDriverBackground, shouldUseDriverRuns, submitViaDriver } from './driver-bg.js'
 
 /** 一次最多提交几个。 */
 const MAX_RUNS = 20
@@ -372,6 +373,81 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
           const batchVars = applied.vars
           const batchNotes = overrideNotes(applied)
 
+          if (shouldUseDriverRuns(deps)) {
+            const remaining = Math.max(1_000, totalBudgetMs - (Date.now() - startedAt))
+            const outcome = await submitViaDriver(deps, {
+              workflowId: loaded.workflowId,
+              workflow: loaded.workflow,
+              slots: loaded.surface.inputs,
+              vars: batchVars,
+              outputDir,
+              workflowHash: loaded.surface.workflowHash,
+              ...(pending !== undefined && pending.length > 0 ? { patches: pending } : {}),
+              shouldWait,
+              waitMs: Math.min(timeoutMs, remaining),
+              ...(tags.length === 0 ? {} : { tags }),
+              batchId,
+              exec,
+            })
+            activePromptId = outcome.promptId
+            if (pending !== undefined && pending.length > 0) deps.overrides.delete(loaded.workflowId)
+            submittedIds.push(outcome.promptId)
+            const summary = summarizeEffectiveVars(batchVars)
+            if ('pending' in outcome) {
+              items.push({
+                index,
+                ok: true,
+                promptId: outcome.promptId,
+                workflowId: loaded.workflowId,
+                pending: true,
+                effectiveVars: batchVars,
+                ...(batchNotes.length === 0 ? {} : { notes: batchNotes }),
+              })
+              attachDriverBackground(deps, {
+                promptId: outcome.promptId,
+                outputDir,
+                workflowId: loaded.workflowId,
+                workflowHash: loaded.surface.workflowHash,
+                ...(tags.length === 0 ? {} : { tags }),
+                notifyMode,
+                deliverNotice,
+                onDeliverables: onFlushed,
+                collector,
+                index,
+                summary,
+              })
+              if (outcome.aborted === true) {
+                aborted = true
+                break
+              }
+            } else {
+              collector?.settle({
+                promptId: outcome.promptId,
+                index,
+                ok: true,
+                text: `工作流 ${loaded.workflowId} 出图完成。`,
+                ...(summary === '' ? {} : { summary }),
+                artifacts: outcome.artifacts.map(a => a.path),
+                artifactDetails: outcome.artifacts.map(a => ({
+                  path: a.path,
+                  ...(a.width === undefined ? {} : { width: a.width }),
+                  ...(a.height === undefined ? {} : { height: a.height }),
+                  ...(a.bytes === undefined ? {} : { bytes: a.bytes }),
+                })),
+              })
+              items.push({
+                index,
+                ok: true,
+                promptId: outcome.promptId,
+                workflowId: loaded.workflowId,
+                artifacts: outcome.artifacts.map(a => a.path),
+                effectiveVars: outcome.effective,
+                ...([...batchNotes, ...outcome.notes].length === 0 ? {} : { notes: [...batchNotes, ...outcome.notes] }),
+              })
+            }
+            continue
+          }
+
           const submitted = await submitWorkflow({
             client: deps.client!,
             workflow: loaded.workflow,
@@ -525,9 +601,10 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
               : {}),
             error: message,
           })
+          const failedPromptId = activePromptId ?? promptIdOf(error)
           const finalState = finalStateOf(error)
           collector?.settle({
-            promptId: activePromptId ?? `failed-${index}`,
+            promptId: failedPromptId ?? `failed-${index}`,
             index,
             ok: false,
             ...(finalState === 'cancelled' ? { cancelled: true } : {}),
@@ -535,14 +612,8 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
           })
 
           // 批次路径同样要收敛终态：用户中断记 cancelled、确定失败记 failed、网络类记 unknown。
-          if (activePromptId !== undefined) {
-            deps.runs.update(activePromptId, {
-              state: finalState,
-              finishedAt: Date.now(),
-              queuePosition: undefined,
-              progress: undefined,
-              error: { code, message },
-            })
+          if (failedPromptId !== undefined) {
+            settleRunError(deps.runs, failedPromptId, error)
           }
         }
       }

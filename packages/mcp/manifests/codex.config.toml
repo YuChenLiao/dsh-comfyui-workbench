@@ -1,0 +1,11 @@
+[mcp_servers.comfyui_workbench]
+command = "npx"
+args = ["-y", "comfyui-workbench-mcp"]
+
+# Optional cloud mode override:
+# [mcp_servers.comfyui_workbench.env]
+# CWB_MODE = "cloud"
+# CWB_CLOUD_PROVIDER = "comfy-cloud"
+# CWB_CLOUD_ENDPOINT = "https://cloud.comfy.org"
+# CWB_CLOUD_API_KEY = "your-api-key"
+# CWB_CLOUD_API_PREFIX = "/api"

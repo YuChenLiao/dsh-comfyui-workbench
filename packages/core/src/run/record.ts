@@ -21,6 +21,7 @@
  * 测试可以传一个记录调用的假对象。
  */
 import type { AssetIndex } from '../assets/store/index.js'
+import { getProcessSlot } from '../foundation/process-state.js'
 import type { Artifact } from './runner.js'
 
 /** 登记需要的身份信息。`tags` 为空数组与缺省等价（索引里统一是 `[]`）。 */
@@ -53,7 +54,7 @@ export interface RecordableOutcome {
  *
  * 键带 `path` 而不是只用 `promptId`：一次运行出多张时，每一张都要登记。
  */
-const registered = new Set<string>()
+const registered = getProcessSlot('run-artifacts-registered', () => new Set<string>())
 
 /** 只做内存去重，上限够覆盖一轮对话的运行量；超了按插入顺序淘汰。 */
 const REGISTERED_LIMIT = 500

@@ -66,6 +66,8 @@ function applyInner(ctx: HostContext, config: unknown): void {
     supervisor: rt.supervisor,
     workflowDir: rt.flowDir,
     settings: rt.settings,
+    getSettings: () => rt.settings,
+    isPerTaskPrompt: id => rt.isPerTaskPrompt(id),
     assertWritable: rt.assertWritable,
     defaultOutputDir: rt.outputDir,
     ...(rt.projectDir === undefined ? {} : { sessionDir: () => rt.projectDir }),

@@ -28,6 +28,7 @@ const {
   createLocalDriver,
   createMaterialRegistry,
   createCoreTools,
+  createStandaloneRuntime,
   resolveDataDir,
   resolveSettings,
 } = await import('@cwb/core')
@@ -278,7 +279,7 @@ describe('@cwb/core standalone', () => {
       runWaitMaxMs: 5_000,
     })
 
-    assert.equal(tools.length, 11, '不含可选旧库依赖时应返回 11 条核心工具')
+    assert.equal(tools.length, 12, '不含可选旧库依赖时应返回 12 条核心工具（含 comfyui_doctor）')
     for (const tool of tools) {
       assert.equal(typeof tool.name, 'string')
       assert.equal(typeof tool.execute, 'function')
@@ -350,6 +351,52 @@ describe('@cwb/core standalone', () => {
     for (const file of walkTs(toolsDir)) {
       const text = fs.readFileSync(file, 'utf8')
       assert.doesNotMatch(text, /\bToolBlock\b|\boutput\.render\b|\bToolRunCard\b/, `${file} 不应再出现 DSH 专属工具概念`)
+    }
+  })
+
+  test('createStandaloneRuntime 零宿主一步装配全套 15 工具并跑通 comfyui_doctor + dispose', async () => {
+    const baseUrl = await startMockComfy()
+    const pluginDir = fs.mkdtempSync(path.join(isoHome, 'standalone-rt-'))
+    const wfDir = path.join(pluginDir, 'workflows')
+    const outDir = path.join(pluginDir, 'output')
+    const runtime = createStandaloneRuntime({
+      pluginDir,
+      dataDir: resolveDataDir(),
+      roots: [outDir],
+      overrides: {
+        mode: 'local',
+        baseUrl,
+        workflowsDir: wfDir,
+        outputDir: outDir,
+        autoStart: false,
+        autoDetect: false,
+      },
+      env: {},
+    })
+
+    try {
+      assert.equal(runtime.tools.length, 15, `应一次装配全套 15 个工具，实际 ${runtime.tools.length}: ${runtime.tools.map(t => t.name).join(', ')}`)
+      const byName = new Map(runtime.tools.map(t => [t.name, t]))
+
+      const docCheck = await byName.get('comfyui_doctor').execute({ action: 'check', refresh: true })
+      assert.equal(docCheck.ok, true)
+      assert.equal(docCheck.mode, 'local')
+      assert.equal(docCheck.capabilities.localService, true)
+
+      const docDiscover = await byName.get('comfyui_doctor').execute({ action: 'discover' })
+      assert.equal(docDiscover.ok, true)
+      assert.ok(Array.isArray(docDiscover.probedEndpoints))
+
+      const docBootstrap = await byName.get('comfyui_doctor').execute({ action: 'bootstrap', kinds: ['txt2img'] })
+      assert.equal(docBootstrap.ok, true)
+      assert.ok(Array.isArray(docBootstrap.created))
+
+      const matRes = await byName.get('comfyui_material').execute({ action: 'search', query: '长发', limit: 3 })
+      assert.equal(matRes.ok, true)
+      assert.ok(matRes.items.length > 0)
+    } finally {
+      runtime.dispose()
+      fs.rmSync(pluginDir, { recursive: true, force: true })
     }
   })
 })

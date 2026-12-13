@@ -1,3 +1,4 @@
+import type { DriverCapabilities, DriverMode } from '@cwb/core/driver'
 import type { NotifyMode, Settings } from '@cwb/core/foundation'
 import type { HostContractIssue } from '@cwb/core/foundation'
 import { effectiveNotifyMode, effectiveProgressStream, effectiveRunWait } from '@cwb/core/foundation'
@@ -19,6 +20,7 @@ export interface ToggleAccess {
  */
 export function createConfigHandler(deps: {
   settings: Settings
+  getSettings?: () => Settings
   getBaseUrl?: () => string
   outputDir: string
   workflowsDir: string
@@ -28,6 +30,12 @@ export function createConfigHandler(deps: {
   workspaceProbe?: Record<string, unknown>
   /** 运行时开关；不给就只报告配置里的默认值（不可改）。 */
   toggles?: ToggleAccess
+  /** 惰性取当前驱动模式、能力矩阵与活跃云端摘要（支持热切换实时反映）。 */
+  getDriverMeta?: () => {
+    mode: DriverMode
+    capabilities: DriverCapabilities
+    activeCloud: { id: string; name: string; provider: string } | null
+  }
   /** 惰性取诊断信息（工具在路由之后才注册，构造时求值会拿到空表）。 */
   getDiagnostics?: () => {
     components?: Record<string, boolean>
@@ -35,6 +43,7 @@ export function createConfigHandler(deps: {
     hostContractErrors?: HostContractIssue[]
   }
 }): (url: URL, res: import('node:http').ServerResponse, req: import('node:http').IncomingMessage) => Promise<void> {
+  const currentSettings = (): Settings => deps.getSettings?.() ?? deps.settings
   /** 开关的当前有效值 + 它来自哪里（面板改过就是 toggle，否则是配置）。 */
   const togglesView = (): {
     progressStream: boolean
@@ -44,28 +53,36 @@ export function createConfigHandler(deps: {
     notifyMode: NotifyMode
     notifyModeSource: 'toggle' | 'config'
   } => {
+    const s = currentSettings()
     const stored = deps.toggles?.read() ?? {}
     return {
-      progressStream: effectiveProgressStream(deps.settings, stored),
+      progressStream: effectiveProgressStream(s, stored),
       progressStreamSource: stored.progressStream === undefined ? 'config' : 'toggle',
-      runWait: effectiveRunWait(deps.settings, stored),
+      runWait: effectiveRunWait(s, stored),
       runWaitSource: stored.runWait === undefined ? 'config' : 'toggle',
-      notifyMode: effectiveNotifyMode(deps.settings, stored),
+      notifyMode: effectiveNotifyMode(s, stored),
       notifyModeSource: stored.notifyMode === undefined ? 'config' : 'toggle',
     }
   }
 
   const snapshot = (): Record<string, unknown> => {
+    const s = currentSettings()
     const diagnostics = deps.getDiagnostics?.() ?? {}
+    const driverMeta = deps.getDriverMeta?.()
     return {
-      baseUrl: deps.getBaseUrl?.() ?? deps.settings.baseUrl,
+      baseUrl: deps.getBaseUrl?.() ?? s.baseUrl,
       outputDir: deps.outputDir,
       outputSource: deps.outputSource ?? 'config',
       workflowsDir: deps.workflowsDir,
-      runMode: deps.settings.runMode,
-      returnImages: deps.settings.returnImages,
-      timeoutMs: deps.settings.timeoutMs,
-      viewTimeoutMs: deps.settings.viewTimeoutMs,
+      runMode: s.runMode,
+      returnImages: s.returnImages,
+      timeoutMs: s.timeoutMs,
+      viewTimeoutMs: s.viewTimeoutMs,
+      ...(driverMeta === undefined ? {} : {
+        mode: driverMeta.mode,
+        capabilities: driverMeta.capabilities,
+        activeCloud: driverMeta.activeCloud,
+      }),
       // 面板开关：`progressStreamSource` 让界面说清"这是面板改的还是配置来的"
       toggles: togglesView(),
       ...(deps.workspaceProbe === undefined ? {} : { workspaceProbe: deps.workspaceProbe }),

@@ -1,0 +1,6 @@
+{
+  "name": "comfyui-workbench",
+  "version": "0.10.2",
+  "description": "ComfyUI Workbench MCP server for Cursor (local ComfyUI & hosted clouds)",
+  "mcpServers": "./mcp.json"
+}

@@ -11,6 +11,7 @@ export interface OnboardingStripProps {
   workflowCount: number
   bootstrapNote: string
   goToConversation?: () => void
+  onOpenCloud?: () => void
   onBootstrap: () => Promise<void>
   onOpenImport: () => void
   onNotice: (message: string) => void
@@ -27,17 +28,18 @@ export function OnboardingStrip({
   workflowCount,
   bootstrapNote,
   goToConversation,
+  onOpenCloud,
   onBootstrap,
   onOpenImport,
   onNotice,
   onError,
 }: OnboardingStripProps): React.ReactElement | null {
-  if (serviceOnline && workflowCount > 0) return null
-
   const [computeMode, setComputeMode] = useState<'local' | 'remote'>('local')
   const [discovering, setDiscovering] = useState(false)
   const [discoverResult, setDiscoverResult] = useState<DiscoverResult | null>(null)
   const [starting, setStarting] = useState(false)
+
+  if (serviceOnline && workflowCount > 0) return null
 
   const runDiscover = async (): Promise<void> => {
     setDiscovering(true)
@@ -101,7 +103,16 @@ export function OnboardingStrip({
       </div>
 
       {computeMode === 'remote' ? (
-        <div className="cwa-hint">{t('onboardCloudHint')}</div>
+        <div className="cwa-onboard-steps">
+          <div className="cwa-hint">{t('onboardCloudHint')}</div>
+          {onOpenCloud !== undefined ? (
+            <div>
+              <button type="button" className="cwf-ghost cwa-start-btn" onClick={onOpenCloud}>
+                {t('onboardCloudAction')}
+              </button>
+            </div>
+          ) : null}
+        </div>
       ) : (
         <div className="cwa-onboard-steps">
           <div className={`cwa-onboard-step${serviceOnline ? ' ok' : ''}`}>

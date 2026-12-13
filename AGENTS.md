@@ -1,11 +1,11 @@
 # AGENTS.md — `dsh-comfyui-workbench` 协作与维护约束
 
-本仓库是 DSH 的 ComfyUI 工作台插件，自 `v0.10` 起采用**轻量化 Monorepo**（根发布壳 + `@cwb/core` + `@cwb/dsh`），运行时零外部依赖。动手前先按需查阅对应 SSOT 文档：
+本仓库是 DSH 的 ComfyUI 工作台插件，自 `v0.10` 起采用**轻量化 Monorepo**（根发布壳 + `@cwb/core` + `@cwb/dsh` + `packages/mcp` 独立 MCP 适配壳），根包、`@cwb/core` 与 `@cwb/dsh` 保持运行时零外部依赖。动手前先按需查阅对应 SSOT 文档：
 
 - 文档索引：[docs/README.md](docs/README.md)
 - 架构与包边界：[docs/architecture.md](docs/architecture.md)
 - IO 引擎 v2 与执行状态机：[docs/execution-and-workflows.md](docs/execution-and-workflows.md)
-- 全量配置（39 项）与 12 条 Entry：[docs/configuration.md](docs/configuration.md)
+- 全量配置与 13 条 Entry：[docs/configuration.md](docs/configuration.md)
 - 工程规范、门禁与改动 Checklist：[docs/development.md](docs/development.md)
 - 演进路线图：[docs/roadmap-v0.10-v1.x.md](docs/roadmap-v0.10-v1.x.md)
 
@@ -25,7 +25,8 @@
 
 1. **轻量化 Monorepo 与零依赖**
    - 根 `package.json` 与 `packages/core/package.json` 的 `dependencies` 必须为空，严禁引入重型后端依赖（独立后端 `comfyui-workbench-server` 在独立仓库演进）。
-   - `packages/core` 仅允许导入 `node:*` 内置模块，严格遵守 [scripts/arch-boundaries.mjs](scripts/arch-boundaries.mjs) 定义的 12 域 `CORE_ALLOWED` 单向 DAG（由 `eslint.config.mjs` 与 `tests/arch.mjs` 共用），严禁反向依赖 `@cwb/dsh` 或 Cordis / DSH 宿主对象。
+   - `packages/core` 仅允许导入 `node:*` 内置模块，严格遵守 [scripts/arch-boundaries.mjs](scripts/arch-boundaries.mjs) 定义的 12 域 `CORE_ALLOWED` 单向 DAG（由 `eslint.config.mjs` 与 `tests/arch.mjs` 共用），严禁反向依赖 `@cwb/dsh` / `mcp/*` 或 Cordis / DSH / MCP 宿主对象。
+   - `packages/mcp` 仅允许依赖 `@cwb/core` 与 `@modelcontextprotocol/sdk`（及子路径），严禁导入 `dsh/*`；`stdio` 模式下 stdout 严禁打印非 JSON-RPC 内容。
 2. **宿主双向防腐层与显式报错**
    - 服务端仅 `packages/dsh/src/host/`、客户端仅 `packages/dsh/src/client/host/` 允许调用宿主 API（`ctx.get` / `ctx.effect` / `slots.*` / `betterSidebar` / `.followup` 等）。
    - 区分“可选插件未安装（允许缺席）”与“宿主契约破坏性变更（必抛结构化 `HostContractError` 并汇总到 `rt.hostContractErrors` / `/doctor`，禁静默吞错）”。单测假 `ctx` 必须显式调用 `markTestContext(ctx)`。

@@ -10,6 +10,7 @@ import { detectFormat, formatHint } from '../../workflow/detect.js'
 import type { ApiWorkflow, WorkflowIOSurface } from '../../workflow/types.js'
 import { asRecord, asString, resolveWait, waitSchema } from '../types.js'
 import type { ToolDeps, ToolSpec } from '../types.js'
+import { attachDriverBackground, pollViaDriver, shouldUseDriverRuns, submitViaDriver } from './driver-bg.js'
 
 /**
  * 图片产物只以文件路径交付。
@@ -235,6 +236,37 @@ export function runTool(deps: ToolDeps): ToolSpec {
         const resumeTags = knownBefore?.tags
 
         try {
+          if (shouldUseDriverRuns(deps)) {
+            const outcome = await pollViaDriver(deps, resumeId, {
+              outputDir: resumeOutputDir,
+              workflowId: resumeWorkflowId,
+              workflowHash: resumeWorkflowHash,
+              shouldWait: resumeShouldWait,
+              waitMs: resumeWaitMs,
+              ...(resumeTags === undefined ? {} : { tags: resumeTags }),
+              exec,
+            })
+            if ('pending' in outcome) {
+              const canNotify = effectiveDeliverNotice !== undefined
+              if (!hasWatcher(resumeId)) {
+                attachDriverBackground(deps, {
+                  promptId: resumeId,
+                  outputDir: resumeOutputDir,
+                  workflowId: resumeWorkflowId,
+                  workflowHash: resumeWorkflowHash,
+                  ...(resumeTags === undefined ? {} : { tags: resumeTags }),
+                  notifyMode,
+                  deliverNotice: effectiveDeliverNotice,
+                  onDeliverables,
+                })
+              }
+              return { ...formatOutcome(outcome, deps), detached: true, ...(canNotify ? {} : {}) }
+            }
+            stopWatcher(resumeId)
+            onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
+            return formatOutcome(outcome, deps)
+          }
+
           // 续查同样遵守 wait 参数：传了 wait: 120000 / true（或全局 sync）时阻塞等到出图或超时，
           // 而不是无视 wait 立刻返回 waitedMs: 0。
           const outcome = resumeShouldWait
@@ -446,9 +478,9 @@ export function runTool(deps: ToolDeps): ToolSpec {
       const tags = Array.isArray(args.tags) ? args.tags.filter((tag): tag is string => typeof tag === 'string') : []
 
       try {
-        // 当工具仅通过 driver 构造（无底层 client 实例，例如 MCP / 独立 Node 消费）时直接走 driver.runs.submit
-        if (deps.driver !== undefined && deps.client === undefined) {
-          const outcome = await deps.driver.runs.submit({
+        // 当工具仅通过 driver 构造或驱动不支持 /object_info（如 RunningHub 云端）时直接走 driver.runs.submit
+        if (shouldUseDriverRuns(deps)) {
+          const outcome = await submitViaDriver(deps, {
             workflowId: loaded.workflowId,
             workflow: loaded.workflow,
             slots: loaded.surface.inputs,
@@ -456,19 +488,24 @@ export function runTool(deps: ToolDeps): ToolSpec {
             outputDir,
             workflowHash: loaded.surface.workflowHash,
             ...(pending !== undefined && pending.length > 0 ? { patches: pending } : {}),
-            timeoutMs: waitMs,
-            pollIntervalMs: deps.pollIntervalMs,
-            progressStream: deps.progressStream?.() === true,
+            shouldWait,
+            waitMs,
+            ...(tags.length === 0 ? {} : { tags }),
+            exec,
           })
           if (pending !== undefined && pending.length > 0) deps.overrides.delete(loaded.workflowId)
-          if (!('pending' in outcome)) {
-            recordArtifacts(outcome, {
-              index: deps.index,
+          if ('pending' in outcome) {
+            attachDriverBackground(deps, {
+              promptId: outcome.promptId,
+              outputDir,
               workflowId: loaded.workflowId,
               workflowHash: loaded.surface.workflowHash,
               ...(tags.length === 0 ? {} : { tags }),
-              ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
+              notifyMode,
+              deliverNotice: effectiveDeliverNotice,
+              onDeliverables,
             })
+          } else {
             onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
           }
           const formatted = formatOutcome(outcome, deps)

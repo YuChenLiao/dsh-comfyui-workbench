@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## Unreleased (v0.11.0 阶段 B：MCP 跨宿主壳 + 托管云双层接入)
+
+### 双层云端算力接入（B0–B1）
+
+- **配置模型与原生云端安全协议（B0）**：[config.ts](packages/core/src/foundation/config.ts) 新增 `Settings.cloud`（支持 `comfy-cloud` / `runninghub` / `custom-comfy` 与 `CWB_MODE` / `CWB_CLOUD_*` 环境变量覆盖、`https://` 强制校验、`redactSettingsForView` 脱敏）；[client.ts](packages/core/src/comfy/client.ts) 与 [http-cloud.ts](packages/core/src/comfy/http-cloud.ts) 支持 `apiPrefix`、`/history_v2` + `/api/jobs` 兜底、WS Token 查询参数与日志打码，以及 **`/view` 手动 302 跨域剥离鉴权头**（防 API Key 泄漏给 S3/R2/OSS）。
+- **`CloudComfyDriver` 与 `RunningHubDriver`（B1）**：新增 [cloud-comfy.ts](packages/core/src/driver/cloud-comfy.ts)（原生协议云）与 [cloud-runninghub.ts](packages/core/src/driver/cloud-runninghub.ts)（`IOSlot.bind` → `nodeInfoList` 一对多映射、图像槽位预上传、任务状态轮询、`AbortSignal` 云端取消与产物 sidecar 回落），抽离 [shared-ops.ts](packages/core/src/driver/shared-ops.ts) 与 [driver-bg.ts](packages/core/src/tools/generate/driver-bg.ts) 解耦 `comfyui_run` / `comfyui_run_batch` / `comfyui_rerun`。
+
+### 独立核心装配与 MCP Server（B2–B3）
+
+- **零宿主独立运行时与 `comfyui_doctor`（B2）**：[standalone.ts](packages/core/src/standalone.ts) 提供 `createStandaloneRuntime()` 一步装配全部 15 个工具与完整内置素材库；新增无 UI [doctor-tool.ts](packages/core/src/tools/doctor-tool.ts)（`check` / `discover` / `bootstrap`）。
+- **`comfyui-workbench-mcp` 发布包（B3）**：新增 [packages/mcp/](packages/mcp/)，基于 `@modelcontextprotocol/sdk` 实现 `stdio`（stderr-safe）与 `Streamable HTTP`（回环 + Bearer + Origin 防护）传输，支持 15 个工具、进度通知与 `cwb://skill/*` MCP Resources，随包提供 Antigravity / Claude Code / Cursor / Codex / VS Code 多平台清单；新增 `scripts/prepare-mcp-npm.mjs` 与 `.github/workflows/publish-mcp.yml`。
+
+### DSH 独立「云端配置」面板与 `capabilities` 自适应（B4）
+
+- **多档案存储与免重启热切换**：[cloud-store.ts](packages/core/src/foundation/cloud-store.ts) 将多云端档案落地 `~/.dsh-comfyui-workbench/cloud-profiles.json`（`0o600`，与 MCP 共用）；新增第 6 顶层页签 **「云端配置」**（[CloudPanel.tsx](packages/dsh/src/components/panel-cloud/client/CloudPanel.tsx) / [CloudProfileModal.tsx](packages/dsh/src/components/panel-cloud/client/CloudProfileModal.tsx) / [panel-cloud/server/routes.ts](packages/dsh/src/components/panel-cloud/server/routes.ts)），Cordis entry 扩至 13 条（14 个可独立开关组件），支持一键切回本机、`GET /config` 脱敏与热切换生效。
+- **全工作台能力自适应与修复**：修复 [OnboardingStrip.tsx](packages/dsh/src/components/panel-workflow/client/OnboardingStrip.tsx) Hooks 顺序隐患并打通「托管云 / 远程」入口跳转；`ServiceStrip` / `WorkflowAdmin` / `WorkflowRow` / `Terminal` / `ComposerStatusDot` 按 `driver.capabilities` 自动适配云端模式并支持 RunningHub 工作流 ID 映射。
+
 ## 0.10.2 — 2026-12-13
 
 收口后台运行体验（手动中断精确识别、`notifyMode` 静默收图与移除独立 `tool.sync-wait`），并完成 DSH `0.2.x` / `0.3.x` 适配层物理隔离与 `0.3.0-rc.1` 深度对齐。

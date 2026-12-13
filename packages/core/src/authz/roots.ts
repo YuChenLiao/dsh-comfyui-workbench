@@ -111,6 +111,8 @@ export function rootsOf(
     candidates.push({ path: settings.resolvedOutputDir, kind: 'output' })
   }
   candidates.push({ path: path.join(pluginDataDir(), 'outputs'), kind: 'output' })
+  // 兼容旧版 standalone/MCP 默认单数目录，确保历史或指定到 output/ 的图同样可见。
+  candidates.push({ path: path.join(pluginDataDir(), 'output'), kind: 'output' })
 
   // 本插件自己的产物目录与额外根：不写进来的话，用户配了 outputDir 却看不到产物。
   if (typeof settings.outputDir === 'string' && settings.outputDir !== '') {

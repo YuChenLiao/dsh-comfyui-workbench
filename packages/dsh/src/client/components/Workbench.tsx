@@ -18,6 +18,8 @@ import TAGS_CSS from '../../components/panel-tags/client/styles.css'
 import { TagsPanel } from '../../components/panel-tags/client/TagsPanel.js'
 import MATERIALS_CSS from '../../components/panel-materials/client/styles.css'
 import { MaterialsPanel } from '../../components/panel-materials/client/MaterialsPanel.js'
+import CLOUD_CSS from '../../components/panel-cloud/client/styles.css'
+import { CloudPanel } from '../../components/panel-cloud/client/CloudPanel.js'
 
 export interface WorkbenchProps {
   t: Translate
@@ -28,7 +30,7 @@ export interface WorkbenchProps {
 }
 
 /**
- * 工作台外壳：统一承载 5 个顶层面板（清单源自 `components-manifest.ts`）。
+ * 工作台外壳：统一承载 6 个顶层面板（清单源自 `components-manifest.ts`）。
  */
 export function Workbench({ t, visible, embedded, goToConversation, openSidebar }: WorkbenchProps): React.ReactElement {
   const [tab, setTab] = useState<WorkbenchTabId>('assets')
@@ -36,6 +38,7 @@ export function Workbench({ t, visible, embedded, goToConversation, openSidebar 
   const [enabled, setEnabled] = useState<Record<string, boolean>>(() => defaultEnabledPanels())
   const [serverIssues, setServerIssues] = useState<HostContractIssueView[]>([])
   const [bannerDismissed, setBannerDismissed] = useState(false)
+  const [cloudTick, setCloudTick] = useState(0)
 
   useEffect(() => {
     if (!visible) return undefined
@@ -48,7 +51,7 @@ export function Workbench({ t, visible, embedded, goToConversation, openSidebar 
       })
       .catch(() => { /* 拿不到配置就按全开，至少能用 */ })
     return () => { alive = false }
-  }, [visible])
+  }, [visible, cloudTick])
 
   const contractIssues = [...serverIssues]
   for (const issue of getClientHostContractIssues()) {
@@ -76,7 +79,7 @@ export function Workbench({ t, visible, embedded, goToConversation, openSidebar 
         React 19 SSR 对 <style> 只接受单个字符串 children；且 MATERIALS_CSS 放在外壳层，
         确保从资产库灯箱点「存为素材」打开 PersonalEditor 弹层时样式始终生效。
       */}
-      <style>{[WORKBENCH_CSS, TAGS_CSS, MATERIALS_CSS].join('\n')}</style>
+      <style>{[WORKBENCH_CSS, TAGS_CSS, MATERIALS_CSS, CLOUD_CSS].join('\n')}</style>
       {contractIssues.length > 0 && !bannerDismissed ? (
         <aside className="cwb-contract-banner" role="alert">
           <div className="cwb-contract-head">
@@ -121,13 +124,15 @@ export function Workbench({ t, visible, embedded, goToConversation, openSidebar 
             {current === 'assets' ? (
               <Gallery t={t} visible={visible} {...(embedded === true ? { embedded } : {})} goToConversation={goToConversation} openSidebar={openSidebar} />
             ) : current === 'workflow' ? (
-              <WorkflowAdmin t={t} visible={visible} goToConversation={goToConversation} />
+              <WorkflowAdmin t={t} visible={visible} goToConversation={goToConversation} onOpenCloud={() => setTab('cloud')} />
             ) : current === 'materials' ? (
               <MaterialsPanel t={t} visible={visible} goToConversation={goToConversation} />
             ) : current === 'tags' ? (
               <TagsPanel t={t} visible={visible} goToConversation={goToConversation} />
+            ) : current === 'cloud' ? (
+              <CloudPanel t={t} onModeChanged={() => setCloudTick(n => n + 1)} />
             ) : current === 'terminal' ? (
-              <Terminal t={t} visible={visible} />
+              <Terminal t={t} visible={visible} onOpenCloud={() => setTab('cloud')} />
             ) : null}
           </div>
         </>

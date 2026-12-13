@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "comfyui-workbench": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "comfyui-workbench-mcp"]
+    }
+  }
+}

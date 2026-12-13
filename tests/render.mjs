@@ -76,7 +76,7 @@ assert.deepEqual(mod.inject, ['slots'])
 assert.equal(typeof mod.apply, 'function')
 assert.ok(mod.__test, '应当导出 __test 便于自检')
 
-const { Gallery, Card, Lightbox, MaskEditor, isEditableEventTarget, TrashModal, ConfirmRemove, ConfirmBulkRemove, metaLine, planPage, WorkflowRow, ToolRunCard, ComposerStatusDot, parseToolResult, artifactPathsOf, trackedPromptIdsOf, isVideoPath, statusLabel, dotKind } = mod.__test
+const { Gallery, Card, Lightbox, MaskEditor, isEditableEventTarget, TrashModal, ConfirmRemove, ConfirmBulkRemove, metaLine, planPage, WorkflowRow, OnboardingStrip, CloudPanel, CloudProfileModal, CLOUD_CSS, ToolRunCard, ComposerStatusDot, parseToolResult, artifactPathsOf, trackedPromptIdsOf, isVideoPath, statusLabel, dotKind } = mod.__test
 const t = key => key
 
 // ── Card：缩略图 + 四个悬浮动作 ──
@@ -910,3 +910,81 @@ for (const initialMode of ['annotate', 'mask', 'sketch']) {
     assert.match(meHtml, /cmf-swatch/, '草图模式应渲染四色画笔切换')
   }
 }
+
+// ── B4 CloudPanel / CloudProfileModal / OnboardingStrip Hooks 顺序 SSR ──
+assert.match(CLOUD_CSS, /\.cwc-root\{/, 'CloudPanel 样式应内联进 client bundle')
+const cloudHtml = renderToStaticMarkup(React.createElement(CloudPanel, { t }))
+assert.match(cloudHtml, /class="cwc-root"/)
+assert.match(cloudHtml, /cloudPanelTitle/)
+assert.match(cloudHtml, /cloudModeLocalBanner/)
+
+const cloudModalHtml = renderToStaticMarkup(React.createElement(CloudProfileModal, {
+  t,
+  profile: null,
+  presetProvider: 'runninghub',
+  onClose() {},
+  onSaved() {},
+}))
+assert.match(cloudModalHtml, /class="cwc-modal"/)
+assert.match(cloudModalHtml, /cloudModalNewTitle/)
+
+// OnboardingStrip：切换 serviceOnline=false 与 true 均不能出现 Hooks 顺序异常
+const onboardOpenHtml = renderToStaticMarkup(React.createElement(OnboardingStrip, {
+  t,
+  serviceOnline: false,
+  workflowCount: 0,
+  bootstrapNote: '',
+  onOpenCloud() {},
+  onBootstrap: async () => {},
+  onOpenImport() {},
+  onNotice() {},
+  onError() {},
+}))
+assert.match(onboardOpenHtml, /onboardTitle/)
+const onboardClosedHtml = renderToStaticMarkup(React.createElement(OnboardingStrip, {
+  t,
+  serviceOnline: true,
+  workflowCount: 1,
+  bootstrapNote: '',
+  onOpenCloud() {},
+  onBootstrap: async () => {},
+  onOpenImport() {},
+  onNotice() {},
+  onError() {},
+}))
+assert.equal(onboardClosedHtml, '', '就绪后应返回空标记且无 Hooks 错误')
+
+// WorkflowRow 在 workflowBundleCap=false + runninghubMode=true 时正确降级并渲染云端映射区
+const rhRowHtml = renderToStaticMarkup(React.createElement(WorkflowRow, {
+  item: {
+    workflowId: 'rh-demo',
+    title: 'RH Demo',
+    description: 'test',
+    model: 'cloud',
+    modelKind: 'cloud',
+    otherModels: [],
+    inputKinds: ['string'],
+    inputCount: 1,
+    basicCount: 1,
+    outputs: [{ kind: 'image', count: 1 }],
+    nodes: 3,
+    workflowHash: 'hash1',
+    presets: [],
+    cloud: { provider: 'runninghub', webappId: '123456' },
+  },
+  t,
+  saving: false,
+  audit: null,
+  open: true,
+  detail: undefined,
+  workflowBundleCap: false,
+  runninghubMode: true,
+  onToggleOpen() {},
+  onEnabled: async () => {},
+  onSave: async () => {},
+  onRemovePreset: async () => {},
+  onSendToChat: async () => {},
+  onRemove: async () => {},
+}))
+assert.match(rhRowHtml, /cloudWorkflowRhTitle/)
+assert.match(rhRowHtml, /cloudBundleDisabledTip/)

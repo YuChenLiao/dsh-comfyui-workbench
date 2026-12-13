@@ -35,12 +35,20 @@ export const ALLOWED_DSH_EXTERNAL = new Set([
   'react/jsx-runtime',
 ])
 
+/** `comfyui-workbench-mcp` 仅允许依赖 `@modelcontextprotocol/sdk` 及其子路径。 */
+export function isAllowedMcpExternal(target) {
+  return target === '@modelcontextprotocol/sdk' || target.startsWith('@modelcontextprotocol/sdk/')
+}
+
 /** 源码相对路径 → 所属架构单元。 */
 export function unitOf(rel) {
   const parts = rel.split('/')
   if (parts[0] !== 'packages' || parts[2] !== 'src') return null
   if (parts[1] === 'core') {
     return parts.length === 4 ? 'core/root' : `core/${parts[3]}`
+  }
+  if (parts[1] === 'mcp') {
+    return parts.length === 4 ? 'mcp/root' : `mcp/${parts[3]}`
   }
   if (parts[1] === 'dsh') {
     if (parts[3] === 'components') {

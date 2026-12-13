@@ -1,6 +1,6 @@
 # 这套 ComfyUI 工作台怎么用
 
-插件把本机 ComfyUI 接进对话：五个顶层面板给人看，十四个工具给模型用。
+插件把本机 ComfyUI 或云端算力（Comfy Cloud / 反代镜像 / RunningHub）接进对话：六个顶层面板给人看，十四个工具给模型用（独立 `comfyui-workbench-mcp` 宿主另附 `comfyui_doctor` 共十五个工具）。
 四层东西各管各的，混了就出问题 ——
 
 | 层 | 在哪 | 规矩 |

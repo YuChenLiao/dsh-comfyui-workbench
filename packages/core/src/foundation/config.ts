@@ -13,6 +13,24 @@ export const DEFAULT_ATLAS_ORIGIN = 'https://gladosai.github.io/female-appearanc
 /** 后台出图提醒策略：off（默认，静默后台不唤醒对话）| done-only（仅成功提醒一次）| all（成功与真实失败提醒，不含手动中断）。 */
 export type NotifyMode = 'off' | 'done-only' | 'all'
 
+/** 托管云服务提供商：none（未配置）| comfy-cloud（Comfy 官方云）| runninghub（节点覆写型）| custom-comfy（自建/算力平台反代）。 */
+export type CloudProvider = 'none' | 'comfy-cloud' | 'runninghub' | 'custom-comfy'
+
+/** 托管云连接配置。 */
+export interface CloudSettings {
+  provider: CloudProvider
+  endpoint: string
+  apiKey: string
+  apiPrefix: string
+  authHeader: string
+  authScheme: string
+  wsTokenParam: string
+  runninghub: {
+    defaultAppId: string
+    pollIntervalMs: number
+  }
+}
+
 /** 归一化后的宿主配置。 */
 export interface Settings {
   // ── 资产库 ──
@@ -132,10 +150,12 @@ export interface Settings {
   customMaterialPackDirs: string[]
 
   // ── 运行模式（多模式驱动边界，默认 local） ──
-  /** 驱动模式：local（默认本机直连/托管）| remote（对接独立后端 comfyui-workbench-server）| cloud（预留托管云）。 */
+  /** 驱动模式：local（默认本机直连/托管）| remote（对接独立后端 comfyui-workbench-server）| cloud（托管云）。 */
   mode: 'local' | 'remote' | 'cloud'
   /** remote 模式连接参数（endpoint + apiKey）。 */
   remote: { endpoint: string; apiKey: string }
+  /** cloud 模式连接参数。 */
+  cloud: CloudSettings
 }
 
 /** 环境变量 → 配置键（与既有插件同名，保证三个插件指向同一台服务）。 */
@@ -145,7 +165,70 @@ const ENV_KEYS: Array<[string, keyof Settings]> = [
   ['COMFYUI_TIMEOUT_MS', 'timeoutMs'],
   ['COMFYUI_RUN_WAIT', 'runWait'],
   ['COMFYUI_NOTIFY_MODE', 'notifyMode'],
+  ['CWB_MODE', 'mode'],
 ]
+
+/** 校验云端地址：仅接受 https://（本机回环调试例外），非合法地址回退空串。 */
+export function normalizeCloudEndpoint(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim().replace(/\/+$/, '')
+  if (trimmed === '') return ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol === 'https:') return trimmed
+    if (
+      parsed.protocol === 'http:'
+      && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]' || parsed.hostname === '::1')
+    ) {
+      return trimmed
+    }
+    return ''
+  } catch {
+    return ''
+  }
+}
+
+/** 规范化云端 API 前缀：如 `api` / `/api/` -> `/api`，空或 `/` -> `''`。 */
+export function normalizeApiPrefix(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim().replace(/^\/+|\/+$/g, '')
+  return trimmed === '' ? '' : `/${trimmed}`
+}
+
+/** 密钥掩码：只保留末 4 位，短密钥统一返回 `****`。 */
+export function maskSecret(value: string): string {
+  const trimmed = value.trim()
+  if (trimmed === '') return ''
+  return trimmed.length >= 8 ? `****${trimmed.slice(-4)}` : '****'
+}
+
+/** 供日志 / HTTP / Doctor 输出的脱敏配置视图，绝不外泄 apiKey 或请求头凭据。 */
+export function redactSettingsForView(settings: Settings): Omit<Settings, 'headers' | 'remote' | 'cloud'> & {
+  headers: Record<string, string>
+  remote: { endpoint: string; hasApiKey: boolean; apiKeyMasked: string }
+  cloud: Omit<CloudSettings, 'apiKey'> & { hasApiKey: boolean; apiKeyMasked: string }
+} {
+  const safeHeaders: Record<string, string> = {}
+  for (const [key, val] of Object.entries(settings.headers)) {
+    safeHeaders[key] = val === '' ? '' : '[redacted]'
+  }
+  const { apiKey: _cloudKey, ...cloudRest } = settings.cloud
+  return {
+    ...settings,
+    headers: safeHeaders,
+    remote: {
+      endpoint: settings.remote.endpoint,
+      hasApiKey: settings.remote.apiKey !== '',
+      apiKeyMasked: maskSecret(settings.remote.apiKey),
+    },
+    cloud: {
+      ...cloudRest,
+      runninghub: { ...cloudRest.runninghub },
+      hasApiKey: settings.cloud.apiKey !== '',
+      apiKeyMasked: maskSecret(settings.cloud.apiKey),
+    },
+  }
+}
 
 /** 从环境变量读一层。 */
 function fromEnv(env: NodeJS.ProcessEnv): Partial<Settings> {
@@ -161,7 +244,7 @@ function fromEnv(env: NodeJS.ProcessEnv): Partial<Settings> {
  * 归一化 loader 传进来的 config。
  *
  * 所有字段都可省略；越界值夹到区间内而不是抛错 —— 插件装错了配置不该让 DSH 起不来。
- * 优先级：profile 配置 > 环境变量 > 内置默认。
+ * 优先级：cloud-profiles.json 活跃云端档案 > 环境变量 CWB_CLOUD_* / CWB_MODE > profile 配置（cordis.patch.yml） > 环境变量 COMFYUI_* > 内置默认。
  *
  * @param input - loader 传入的原始 config。
  * @param env - 环境变量（测试时可注入）。
@@ -205,6 +288,25 @@ export function resolveSettings(input: unknown, env: NodeJS.ProcessEnv = process
   const rawRemote = raw.remote !== null && typeof raw.remote === 'object' && !Array.isArray(raw.remote)
     ? (raw.remote as Record<string, unknown>)
     : {}
+  const rawCloud = raw.cloud !== null && typeof raw.cloud === 'object' && !Array.isArray(raw.cloud)
+    ? (raw.cloud as Record<string, unknown>)
+    : {}
+  const rawRunningHub = rawCloud.runninghub !== null && typeof rawCloud.runninghub === 'object' && !Array.isArray(rawCloud.runninghub)
+    ? (rawCloud.runninghub as Record<string, unknown>)
+    : {}
+  const pickCloud = (key: string, envKey: string): unknown => {
+    const envValue = env[envKey]
+    if (typeof envValue === 'string' && envValue.trim() !== '') return envValue
+    return rawCloud[key]
+  }
+  const cloudStr = (key: string, envKey: string): string => {
+    const value = pickCloud(key, envKey)
+    return typeof value === 'string' ? value.trim() : ''
+  }
+  const rawEnvMode = typeof env.CWB_MODE === 'string' ? env.CWB_MODE.trim() : ''
+  const validEnvMode = rawEnvMode === 'local' || rawEnvMode === 'remote' || rawEnvMode === 'cloud'
+    ? rawEnvMode
+    : undefined
   const outputDir = raw.outputDir
   return {
     roots: listOf(raw.roots),
@@ -268,10 +370,30 @@ export function resolveSettings(input: unknown, env: NodeJS.ProcessEnv = process
       ? raw.personalMaterialsDir.trim()
       : null,
     customMaterialPackDirs: listOf(raw.customMaterialPackDirs),
-    mode: oneOf(raw.mode, ['local', 'remote', 'cloud'] as const, 'local'),
+    mode: validEnvMode ?? oneOf(raw.mode, ['local', 'remote', 'cloud'] as const, 'local'),
     remote: {
       endpoint: str(rawRemote.endpoint, '').replace(/\/+$/, ''),
       apiKey: typeof rawRemote.apiKey === 'string' ? rawRemote.apiKey.trim() : '',
+    },
+    cloud: {
+      provider: oneOf(
+        (() => {
+          const val = pickCloud('provider', 'CWB_CLOUD_PROVIDER')
+          return typeof val === 'string' ? val.trim() : val
+        })(),
+        ['none', 'comfy-cloud', 'runninghub', 'custom-comfy'] as const,
+        'none',
+      ),
+      endpoint: normalizeCloudEndpoint(pickCloud('endpoint', 'CWB_CLOUD_ENDPOINT')),
+      apiKey: cloudStr('apiKey', 'CWB_CLOUD_API_KEY'),
+      apiPrefix: normalizeApiPrefix(pickCloud('apiPrefix', 'CWB_CLOUD_API_PREFIX')),
+      authHeader: cloudStr('authHeader', 'CWB_CLOUD_AUTH_HEADER'),
+      authScheme: cloudStr('authScheme', 'CWB_CLOUD_AUTH_SCHEME'),
+      wsTokenParam: cloudStr('wsTokenParam', 'CWB_CLOUD_WS_TOKEN_PARAM'),
+      runninghub: {
+        defaultAppId: typeof rawRunningHub.defaultAppId === 'string' ? rawRunningHub.defaultAppId.trim() : '',
+        pollIntervalMs: int(rawRunningHub.pollIntervalMs, 2_000, 500, 30_000),
+      },
     },
   }
 }

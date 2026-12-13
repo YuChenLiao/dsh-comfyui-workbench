@@ -54,9 +54,9 @@ export function togglesPath(): string {
  * 文件不存在、坏了、不是对象，一律返回空对象：一个坏掉的 settings.json
  * 不该让 `/run` 提交失败。
  */
-function readRaw(): Record<string, unknown> {
+function readRaw(filePath: string = togglesPath()): Record<string, unknown> {
   try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(togglesPath(), 'utf8'))
+    const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'))
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
     return { ...(parsed as Record<string, unknown>) }
   } catch {
@@ -78,8 +78,8 @@ function normalize(raw: Record<string, unknown>): Toggles {
  *
  * 每次都读盘（见文件头「不缓存」的说明）。
  */
-export function readToggles(): Toggles {
-  return normalize(readRaw())
+export function readToggles(filePath: string = togglesPath()): Toggles {
+  return normalize(readRaw(filePath))
 }
 
 /**

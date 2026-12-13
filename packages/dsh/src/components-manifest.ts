@@ -5,8 +5,8 @@
  * （`TABS` / 初始 `enabled`）共同消费，消除多处手抄导致页签与诊断表漂移。
  */
 
-export type WorkbenchTabId = 'assets' | 'workflow' | 'materials' | 'tags' | 'terminal'
-export type WorkbenchTabLabel = 'tabAssets' | 'tabWorkflowAdmin' | 'tabMaterials' | 'tabTags' | 'tabTerminal'
+export type WorkbenchTabId = 'assets' | 'workflow' | 'materials' | 'tags' | 'cloud' | 'terminal'
+export type WorkbenchTabLabel = 'tabAssets' | 'tabWorkflowAdmin' | 'tabMaterials' | 'tabTags' | 'tabCloud' | 'tabTerminal'
 
 export interface WorkbenchTabDef {
   readonly id: WorkbenchTabId
@@ -14,12 +14,13 @@ export interface WorkbenchTabDef {
   readonly label: WorkbenchTabLabel
 }
 
-/** 顶层页签（5 个）：视觉素材库统一收口在「素材库」页签内。 */
+/** 顶层页签（6 个）：视觉素材库统一收口在「素材库」页签内，「云端配置」支持多档案热切换。 */
 export const WORKBENCH_TABS: readonly WorkbenchTabDef[] = [
   { id: 'assets', component: 'panel.gallery', label: 'tabAssets' },
   { id: 'workflow', component: 'panel.workflow', label: 'tabWorkflowAdmin' },
   { id: 'materials', component: 'panel.materials', label: 'tabMaterials' },
   { id: 'tags', component: 'panel.tags', label: 'tabTags' },
+  { id: 'cloud', component: 'panel.cloud', label: 'tabCloud' },
   { id: 'terminal', component: 'panel.terminal', label: 'tabTerminal' },
 ]
 

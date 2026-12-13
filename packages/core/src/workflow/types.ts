@@ -101,6 +101,12 @@ export interface WorkflowMeta {
    * 吃显存的大整合包）只适合人工在 ComfyUI 里跑，不该被模型随手调用。
    */
   enabled?: boolean
+  /** 托管云映射参数（例如 RunningHub 的工作流或应用 ID）。 */
+  cloud?: {
+    provider: 'runninghub'
+    workflowId?: string
+    webappId?: string
+  }
   updatedAt?: string
   updatedBy?: 'user' | 'agent'
 }

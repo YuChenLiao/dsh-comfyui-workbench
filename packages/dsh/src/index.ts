@@ -9,6 +9,7 @@
  * 所以这条 entry 只做两件事：让包根的 `exports["./client"]` 被装配、
  * 把共享运行时初始化好（十条组件 entry 直接复用）。
  */
+import { apply as applyCloud } from './entries/cloud.js'
 import { apply as applyDanbooru } from './entries/danbooru.js'
 import { apply as applyEdit } from './entries/edit.js'
 import { apply as applyGallery } from './entries/gallery.js'
@@ -66,6 +67,7 @@ function mountConfig(ctx: HostContext, rt: ReturnType<typeof acquire>): void {
     exact: {
       '/config': route(['GET', 'POST'], createConfigHandler({
         settings: rt.settings,
+        getSettings: () => rt.settings,
         getBaseUrl: () => rt.driver.nodes.baseUrl(),
         outputDir: rt.outputDir,
         workflowsDir: rt.flowDir,
@@ -76,6 +78,15 @@ function mountConfig(ctx: HostContext, rt: ReturnType<typeof acquire>): void {
           components: componentStateOf(rt),
           tools: rt.tools,
           ...(rt.hostContractErrors.length === 0 ? {} : { hostContractErrors: rt.hostContractErrors }),
+        }),
+        getDriverMeta: () => ({
+          mode: rt.driver.mode,
+          capabilities: rt.driver.capabilities,
+          activeCloud: rt.activeCloudProfile !== null
+            ? { id: rt.activeCloudProfile.id, name: rt.activeCloudProfile.name, provider: rt.activeCloudProfile.provider }
+            : (rt.driver.mode === 'cloud'
+              ? { id: 'config', name: rt.settings.cloud.provider, provider: rt.settings.cloud.provider }
+              : null),
         }),
         // 面板开关：写在插件数据目录的 settings.json，改完下一次提交就生效，
         // 不用碰 profile 里的 cordis.patch.yml（那要重启）。
@@ -121,6 +132,7 @@ export function applyAll(ctx: HostContext, config: unknown): Runtime {
   applyGenerate(ctx, config)
   applyEdit(ctx, config)
   applyDanbooru(ctx, config)
+  applyCloud(ctx, config)
   applyTerminal(ctx, config)
   return rt
 }

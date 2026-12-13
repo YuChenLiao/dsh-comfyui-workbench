@@ -13,9 +13,16 @@ export interface WorkflowRowProps {
   audit: WorkflowAudit | null
   open: boolean
   detail: WorkflowSurface | undefined
+  workflowBundleCap?: boolean
+  runninghubMode?: boolean
   onToggleOpen: () => void
   onEnabled: (next: boolean) => Promise<void>
-  onSave: (body: { title?: string; description?: string; skill?: string }) => Promise<void>
+  onSave: (body: {
+    title?: string
+    description?: string
+    skill?: string
+    cloud?: { provider: 'runninghub'; workflowId?: string; webappId?: string } | null
+  }) => Promise<void>
   onRemovePreset: (name: string) => Promise<void>
   onSendToChat: () => Promise<void>
   onRemove: () => Promise<void>
@@ -34,6 +41,8 @@ export function WorkflowRow({
   audit,
   open,
   detail,
+  workflowBundleCap = true,
+  runninghubMode = false,
   onToggleOpen,
   onEnabled,
   onSave,
@@ -44,22 +53,39 @@ export function WorkflowRow({
   const [titleDraft, setTitleDraft] = useState(item.title)
   const [noteDraft, setNoteDraft] = useState(item.description)
   const [skillDraft, setSkillDraft] = useState(detail?.skill ?? '')
+  const [rhWebappDraft, setRhWebappDraft] = useState(item.cloud?.webappId ?? '')
+  const [rhWorkflowDraft, setRhWorkflowDraft] = useState(item.cloud?.workflowId ?? '')
   const [skillOpen, setSkillOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const detailSkill = detail?.skill ?? ''
   const skillDirty = detail !== undefined && skillDraft !== detailSkill
-  const dirty = titleDraft !== item.title || noteDraft !== item.description || skillDirty
+  const rhDirty = rhWebappDraft.trim() !== (item.cloud?.webappId ?? '') || rhWorkflowDraft.trim() !== (item.cloud?.workflowId ?? '')
+  const dirty = titleDraft !== item.title || noteDraft !== item.description || skillDirty || rhDirty
 
   // 外部更新（模型用 comfyui_workflow_edit 改过、或列表刷新）要把草稿同步过来，
   // 否则输入框里永远停着旧值 —— 受控输入不做这一步就是之前的 defaultValue 老毛病。
-  const syncedRef = useRef({ title: item.title, description: item.description })
+  const syncedRef = useRef({
+    title: item.title,
+    description: item.description,
+    webappId: item.cloud?.webappId ?? '',
+    workflowId: item.cloud?.workflowId ?? '',
+  })
   useEffect(() => {
-    if (syncedRef.current.title === item.title && syncedRef.current.description === item.description) return
-    syncedRef.current = { title: item.title, description: item.description }
+    const nextWebapp = item.cloud?.webappId ?? ''
+    const nextWorkflow = item.cloud?.workflowId ?? ''
+    if (
+      syncedRef.current.title === item.title
+      && syncedRef.current.description === item.description
+      && syncedRef.current.webappId === nextWebapp
+      && syncedRef.current.workflowId === nextWorkflow
+    ) return
+    syncedRef.current = { title: item.title, description: item.description, webappId: nextWebapp, workflowId: nextWorkflow }
     setTitleDraft(item.title)
     setNoteDraft(item.description)
-  }, [item.title, item.description])
+    setRhWebappDraft(nextWebapp)
+    setRhWorkflowDraft(nextWorkflow)
+  }, [item.title, item.description, item.cloud?.webappId, item.cloud?.workflowId])
 
   const syncedSkillRef = useRef<string | undefined>(detail?.skill)
   useEffect(() => {
@@ -70,11 +96,31 @@ export function WorkflowRow({
     setSkillDraft(nextSkill)
   }, [detail])
 
-  const buildSaveBody = (): { title?: string; description?: string; skill?: string } => ({
-    title: titleDraft.trim(),
-    description: noteDraft.trim(),
-    ...(skillDirty ? { skill: skillDraft } : {}),
-  })
+  const buildSaveBody = (): {
+    title?: string
+    description?: string
+    skill?: string
+    cloud?: { provider: 'runninghub'; workflowId?: string; webappId?: string } | null
+  } => {
+    const webappId = rhWebappDraft.trim()
+    const workflowId = rhWorkflowDraft.trim()
+    return {
+      title: titleDraft.trim(),
+      description: noteDraft.trim(),
+      ...(skillDirty ? { skill: skillDraft } : {}),
+      ...(rhDirty
+        ? {
+            cloud: webappId === '' && workflowId === ''
+              ? null
+              : {
+                  provider: 'runninghub',
+                  ...(webappId !== '' ? { webappId } : {}),
+                  ...(workflowId !== '' ? { workflowId } : {}),
+                },
+          }
+        : {}),
+    }
+  }
 
   const dead = audit !== null && audit.dead.some(row => row.workflowId === item.workflowId)
   const degraded = audit !== null && audit.degraded.some(row => row.workflowId === item.workflowId)
@@ -232,6 +278,33 @@ export function WorkflowRow({
           {/* 缺模型时后端已经算好了本机替代，直接摊开比只报一句"缺模型"有用 */}
           {item.modelHint !== undefined ? <div className="cwa-hint">{item.modelHint}</div> : null}
 
+          {runninghubMode || item.cloud !== undefined ? (
+            <div className="cwa-presets">
+              <div className="cwa-field-label">{t('cloudWorkflowRhTitle')}</div>
+              <label className="cwa-field">
+                <span className="cwa-field-label">{t('cloudWorkflowRhWebappId')}</span>
+                <input
+                  className="cwa-note"
+                  type="text"
+                  value={rhWebappDraft}
+                  disabled={saving}
+                  onChange={event => setRhWebappDraft(event.target.value)}
+                />
+              </label>
+              <label className="cwa-field">
+                <span className="cwa-field-label">{t('cloudWorkflowRhWorkflowId')}</span>
+                <input
+                  className="cwa-note"
+                  type="text"
+                  value={rhWorkflowDraft}
+                  disabled={saving}
+                  onChange={event => setRhWorkflowDraft(event.target.value)}
+                />
+              </label>
+              <div className="cwa-hint">{t('cloudWorkflowRhHint')}</div>
+            </div>
+          ) : null}
+
           {/* 预设：`<id>.meta.json` 里配好的参数组合，模型用 `comfyui_run { preset }` 套用 */}
           {item.presets !== undefined && item.presets.length > 0 ? (
             <div className="cwa-presets">
@@ -273,7 +346,7 @@ export function WorkflowRow({
                 <button
                   type="button"
                   className="cwf-ghost"
-                  disabled={saving}
+                  disabled={saving || !workflowBundleCap}
                   onClick={() => {
                     const link = document.createElement('a')
                     link.href = exportWorkflowBundleUrl(item.workflowId)
@@ -282,7 +355,7 @@ export function WorkflowRow({
                     link.click()
                     link.remove()
                   }}
-                  title={t('exportBundleHint')}
+                  title={workflowBundleCap ? t('exportBundleHint') : t('cloudBundleDisabledTip')}
                 >
                   <Icon name="download" size={14} />
                   {t('exportBundle')}

@@ -45,6 +45,7 @@ const ENTRY_NAMES = [
   'generate',
   'edit',
   'danbooru',
+  'cloud',
   'terminal',
 ]
 

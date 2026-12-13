@@ -176,3 +176,70 @@ export function giveUpMessage(error: unknown, promptId: string, failures: number
   }
   return `连续 ${failures} 次查不到 /history（promptId ${promptId}）：${detail}\n任务可能还在 ComfyUI 那边跑。稍后用 comfyui_run 传这个 promptId 续查。`
 }
+
+/** 从错误对象上取出附带的 `promptId`。 */
+export function promptIdOf(error: unknown): string | undefined {
+  if (error === null || typeof error !== 'object') return undefined
+  const id = (error as { promptId?: unknown }).promptId
+  return typeof id === 'string' && id.trim() !== '' ? id.trim() : undefined
+}
+
+/**
+ * 将已生成的 `promptId` 附着在抛出的错误对象上（仅首次附着有效，不覆盖已有值）。
+ * 便于上层工具 / 批量收集器在驱动层抛错时仍能识别并关联对应任务 ID。
+ */
+export function attachPromptId<T>(error: T, promptId: string): T {
+  if (error !== null && typeof error === 'object' && promptId.trim() !== '') {
+    try {
+      const bag = error as { promptId?: unknown }
+      if (typeof bag.promptId !== 'string' || bag.promptId.trim() === '') {
+        bag.promptId = promptId.trim()
+      }
+    } catch {
+      // 冻结对象不可写时静默忽略
+    }
+  }
+  return error
+}
+
+export interface SettleErrorRegistry {
+  update: (promptId: string, patch: object) => void
+}
+
+export type SettleErrorResult = 'active' | 'failed' | 'cancelled' | 'unknown'
+
+/**
+ * 统一将执行/等待异常收敛到 RunRegistry，同时守住「超时不丢任务」契约：
+ * - `output_timeout` / `timeout`：任务仍在后端运行，绝不标终态，返回 `'active'`；
+ * - `execution_interrupted` / `cancelled`：记 `cancelled`；
+ * - 确定失败（`execution_failed`、`auth_failed`、`no_output`、`output_unreadable`）：记 `failed`；
+ * - 其余可重试网络/5xx 异常：默认记 `unknown`（不写 `finishedAt`），`keepActiveOnTransient: true` 时保持活跃。
+ */
+export function settleRunError(
+  registry: SettleErrorRegistry | undefined,
+  promptId: string | undefined,
+  error: unknown,
+  options?: { keepActiveOnTransient?: boolean },
+): SettleErrorResult {
+  const code = codeOf(error)
+  if (code === 'output_timeout' || code === 'timeout') return 'active'
+  const finalState = finalStateOf(error)
+  if (finalState === 'unknown' && options?.keepActiveOnTransient === true) return 'active'
+  if (registry !== undefined && promptId !== undefined && promptId.trim() !== '') {
+    const kind = error !== null && typeof error === 'object'
+      ? (error as { kind?: unknown }).kind
+      : undefined
+    registry.update(promptId, {
+      state: finalState,
+      ...(finalState === 'unknown' ? {} : { finishedAt: Date.now() }),
+      queuePosition: undefined,
+      progress: undefined,
+      error: {
+        code: code === '' ? 'wait_failed' : code,
+        message: error instanceof Error ? error.message : String(error),
+        ...(typeof kind === 'string' ? { kind } : {}),
+      },
+    })
+  }
+  return finalState
+}

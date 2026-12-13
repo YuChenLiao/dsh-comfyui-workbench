@@ -84,7 +84,8 @@ Restart DSH after installing.
 - **Zero-Config Workflow Understanding**: Import API JSON, UI JSON, or ComfyUI-embedded PNGs. Automatically detects prompts, models, dimensions, and image/mask slots across Checkpoint, Flux, UNET, and video graphs.
 - **Built-In Creative Material Libraries**: Ships with 99,372 Chinese Danbooru tags, 7,539 Female Appearance Atlas entries (246 character collections), real/anime costumes, pose line-art, and character sheets, plus a writable Personal Library with ZIP import/export.
 - **Multi-Root Asset Gallery & Image Tools**: Unified browsing for images, videos, and audio with trash recovery, A/B compare, inpaint mask brush, path/SHA-256 deduplication, and `excludeRoots` filtering.
-- **Lightweight & Non-Intrusive**: Zero external runtime dependencies; lazy-starts local ComfyUI only when needed and never stops instances you launched manually.
+- **Lightweight & Non-Intrusive**: Zero external runtime dependencies; lazy-starts local ComfyUI only when needed and never stops instances you launched manually; toggle all 14 components individually.
+- **Hosted Cloud & Multi-MCP Host Ready**: Connect **Comfy Cloud**, custom reverse-proxy GPUs, or **RunningHub** without a local GPU via the dedicated **Cloud** tab (multi-profile hot-switching without restarting DSH, shared with `comfyui-workbench-mcp`), and run inside Antigravity / Claude Code / Cursor / Codex / VS Code via `npx -y comfyui-workbench-mcp`.
 
 ---
 
@@ -101,11 +102,11 @@ Works out of the box with defaults. Full 39-field reference is in [docs/configur
 | `excludeRoots` | `[]` | Directories to exclude from asset scanning (e.g. `**/QQ/**` or profile directories) |
 
 <details>
-<summary>Expand: Five Panels · Fourteen Model Tools · 3-Minute Quickstart</summary>
+<summary>Expand: Six Panels · Fourteen Model Tools · 3-Minute Quickstart</summary>
 
-### Five Panels & Fourteen Model Tools
+### Six Panels & Fourteen Model Tools
 
-- **5 Top-Level Panels**: **Assets** · **Workflows** (with `Doctor`, host alerts & one-click bootstrap templates) · **Materials** (Personal Library + Female Appearance Atlas 7,539 entries / 246 collections + Costumes 1,407 + 1,320 + Poses 288 + Characters 20) · **Tags** (Danbooru 99,372 tags) · **ComfyUI Terminal**
+- **6 Top-Level Panels**: **Assets** · **Workflows** (with `Doctor`, host alerts & one-click bootstrap templates) · **Materials** (Personal Library + Female Appearance Atlas 7,539 entries / 246 collections + Costumes 1,407 + 1,320 + Poses 288 + Characters 20) · **Tags** (Danbooru 99,372 tags) · **Cloud** (multi-profile hot-switching) · **ComfyUI Terminal**
 - **14 Model Tools**:
   - Generation & workflow: `comfyui_workflow`, `comfyui_run`, `comfyui_run_batch`, `comfyui_rerun`, `comfyui_runs`, `comfyui_node_search`, `comfyui_compose`, `comfyui_workflow_edit`
   - Materials & tags: `comfyui_material`, `comfyui_character`, `comfyui_costume`, `comfyui_pose`, `danbooru_lookup`, `danbooru_sync`
@@ -122,6 +123,26 @@ Works out of the box with defaults. Full 39-field reference is in [docs/configur
 | **Assets & Multi-Root Governance** (`assets`) | Assets panel · `GET /items` · `excludeRoots` / `autoRoots` | Supports images, videos, audio, trash recovery, A/B compare, mask brush, and optional `?contentDedupe=1` SHA-256 deduplication |
 
 </details>
+
+---
+
+## Use via MCP in Claude Code / Cursor / Antigravity / Codex
+
+The standalone **[comfyui-workbench-mcp](packages/mcp/README.md)** server brings all 14 core tools + `comfyui_doctor` (15 tools total), `notifications/progress` step updates, and `cwb://skill/*` MCP Resources to any MCP client:
+
+```json
+{
+  "mcpServers": {
+    "comfyui-workbench": {
+      "command": "npx",
+      "args": ["-y", "comfyui-workbench-mcp"]
+    }
+  }
+}
+```
+
+- **Local or No-GPU Cloud**: Supports local ComfyUI, **Comfy Cloud**, custom Comfy proxies, and **RunningHub** (`--mode cloud` + `CWB_CLOUD_*` env vars, or sharing `~/.dsh-comfyui-workbench/cloud-profiles.json` configured in DSH).
+- **Streamable HTTP Transport**: `comfyui-workbench-mcp --transport http --port 3188 --token <secret>`; ready-to-use manifests live in [packages/mcp/manifests/](packages/mcp/manifests/).
 
 ---
 

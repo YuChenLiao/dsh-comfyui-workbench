@@ -22,8 +22,9 @@ import { asInt, asRecord, asString, resolveWait, waitSchema } from '../types.js'
 import type { ToolDeps, ToolSpec } from '../types.js'
 import { resolveOutputDir } from '../../foundation/paths.js'
 import type { RunOutcome } from '../../run/index.js'
-import { BatchCollector, BG_WATCH_MAX_MS, finalStateOf, recordArtifacts, sweepRun, watchRun } from '../../run/index.js'
+import { BatchCollector, BG_WATCH_MAX_MS, finalStateOf, promptIdOf, recordArtifacts, settleRunError, sweepRun, watchRun } from '../../run/index.js'
 import { getSharedSkillReadGate } from '../../workflow/index.js'
+import { attachDriverBackground, shouldUseDriverRuns, submitViaDriver } from './driver-bg.js'
 import { loadWorkflowForBatch } from './run.js'
 
 /** 一次最多出几张。 */
@@ -325,6 +326,72 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
         }
 
         try {
+          if (shouldUseDriverRuns(deps)) {
+            const remaining = Math.max(1_000, waitBudgetMs - (Date.now() - waitStartedAt))
+            const outcome = await submitViaDriver(deps, {
+              workflowId: loaded.workflowId,
+              workflow: loaded.workflow,
+              slots: loaded.surface.inputs,
+              vars,
+              outputDir,
+              workflowHash: loaded.surface.workflowHash,
+              shouldWait: wait,
+              waitMs: Math.min(waitMs, remaining),
+              ...(tags.length === 0 ? {} : { tags }),
+              exec,
+            })
+            activePromptId = outcome.promptId
+            const seedVal = seedSlot !== undefined && typeof vars[seedSlot] === 'number' ? (vars[seedSlot] as number) : undefined
+            if ('pending' in outcome) {
+              submitted.push({
+                promptId: outcome.promptId,
+                pending: true,
+                ...(seedVal === undefined ? {} : { seed: seedVal }),
+              })
+              attachDriverBackground(deps, {
+                promptId: outcome.promptId,
+                outputDir,
+                workflowId: loaded.workflowId,
+                workflowHash: loaded.surface.workflowHash,
+                ...(tags.length === 0 ? {} : { tags }),
+                notifyMode,
+                deliverNotice,
+                onDeliverables,
+                collector,
+                index,
+                summary: seedVal === undefined ? '' : `seed=${seedVal}`,
+              })
+              if (outcome.aborted === true) {
+                aborted = true
+                break
+              }
+            } else {
+              if (collector === undefined) {
+                onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
+              }
+              collector?.settle({
+                promptId: outcome.promptId,
+                index,
+                ok: true,
+                text: `工作流 ${loaded.workflowId} 出图完成。`,
+                ...(seedVal === undefined ? {} : { summary: `seed=${seedVal}` }),
+                artifacts: outcome.artifacts.map(artifact => artifact.path),
+                artifactDetails: outcome.artifacts.map(artifact => ({
+                  path: artifact.path,
+                  ...(artifact.width === undefined ? {} : { width: artifact.width }),
+                  ...(artifact.height === undefined ? {} : { height: artifact.height }),
+                  ...(artifact.bytes === undefined ? {} : { bytes: artifact.bytes }),
+                })),
+              })
+              submitted.push({
+                promptId: outcome.promptId,
+                artifacts: outcome.artifacts.map(artifact => artifact.path),
+                ...(seedVal === undefined ? {} : { seed: seedVal }),
+              })
+            }
+            continue
+          }
+
           const result = await submitWorkflow({
             client: deps.client!,
             workflow: loaded.workflow,
@@ -424,24 +491,19 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
           const code = typeof (error as { code?: unknown }).code === 'string'
             ? (error as { code: string }).code
             : 'rerun_failed'
+          const failedPromptId = activePromptId ?? promptIdOf(error)
           const finalState = finalStateOf(error)
           failures.push({ index, error: message, code })
           collector?.settle({
-            promptId: activePromptId ?? `failed-${index}`,
+            promptId: failedPromptId ?? `failed-${index}`,
             index,
             ok: false,
             ...(finalState === 'cancelled' ? { cancelled: true } : {}),
             text: message,
           })
           // 提交阶段就失败的话没有 promptId；wait 阶段失败/中断的要记对应终态。
-          if (activePromptId !== undefined) {
-            deps.runs.update(activePromptId, {
-              state: finalState,
-              finishedAt: Date.now(),
-              queuePosition: undefined,
-              progress: undefined,
-              error: { code, message },
-            })
+          if (failedPromptId !== undefined) {
+            settleRunError(deps.runs, failedPromptId, error)
           }
         }
       }

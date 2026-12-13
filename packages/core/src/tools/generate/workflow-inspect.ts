@@ -263,10 +263,17 @@ export async function inspectWorkflow(
         modelHint = ''
       }
     }
-    const info = await deps.client!.objectInfo(explicitRefresh)
+    const info = deps.driver !== undefined
+      ? await deps.driver.nodes.objectInfo(explicitRefresh)
+      : await deps.client!.objectInfo(explicitRefresh)
     checkWith(info)
-    if (!explicitRefresh && deps.client!.lastInfoWasCached !== false && (missing.length > 0 || absentModels.length > 0)) {
-      const fresh = await deps.client!.objectInfo(true)
+    const wasCached = deps.driver !== undefined
+      ? deps.driver.nodes.lastInfoWasCached()
+      : deps.client!.lastInfoWasCached !== false
+    if (!explicitRefresh && wasCached && (missing.length > 0 || absentModels.length > 0)) {
+      const fresh = deps.driver !== undefined
+        ? await deps.driver.nodes.objectInfo(true)
+        : await deps.client!.objectInfo(true)
       checkWith(fresh)
     }
   } catch (error) {

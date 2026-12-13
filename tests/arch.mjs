@@ -19,7 +19,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { ALLOWED_DSH_EXTERNAL, CORE_ALLOWED, SHELL_ASSEMBLY, unitOf } from '../scripts/arch-boundaries.mjs'
+import { ALLOWED_DSH_EXTERNAL, CORE_ALLOWED, isAllowedMcpExternal, SHELL_ASSEMBLY, unitOf } from '../scripts/arch-boundaries.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.join(here, '..')
@@ -55,7 +55,8 @@ function importsOf(source) {
 
 const coreFiles = sources(path.join(root, 'packages', 'core', 'src'))
 const dshFiles = sources(path.join(root, 'packages', 'dsh', 'src'))
-const files = [...coreFiles, ...dshFiles]
+const mcpFiles = sources(path.join(root, 'packages', 'mcp', 'src'))
+const files = [...coreFiles, ...dshFiles, ...mcpFiles]
 const violations = []
 
 for (const file of files) {
@@ -63,17 +64,21 @@ for (const file of files) {
   const from = unitOf(rel)
   if (from === null) continue
   const inCore = from.startsWith('core/')
+  const inMcp = from.startsWith('mcp/')
   const source = stripComments(fs.readFileSync(file, 'utf8'))
 
   for (const target of importsOf(source)) {
     if (target.startsWith('node:')) continue
     if (!target.startsWith('.')) {
       if (!inCore && (target === '@cwb/core' || target.startsWith('@cwb/core/'))) continue
-      if (!inCore && ALLOWED_DSH_EXTERNAL.has(target)) continue
+      if (!inCore && !inMcp && ALLOWED_DSH_EXTERNAL.has(target)) continue
+      if (inMcp && isAllowedMcpExternal(target)) continue
       violations.push(
         inCore
           ? `${rel}（@cwb/core）禁止引入外部包或工作区包：${target}（仅允许 node:*）`
-          : `${rel} 引入了外部包：${target}（运行时必须零依赖）`,
+          : inMcp
+            ? `${rel}（packages/mcp）仅允许依赖 @cwb/core 与 @modelcontextprotocol/sdk：${target}`
+            : `${rel} 引入了外部包：${target}（运行时必须零依赖）`,
       )
       continue
     }
@@ -82,9 +87,19 @@ for (const file of files) {
     const to = unitOf(path.relative(root, resolved).split(path.sep).join('/'))
     if (to === null || to === from) continue
 
-    // 1. @cwb/core 禁止反向依赖 @cwb/dsh
-    if (inCore && to.startsWith('dsh/')) {
-      violations.push(`${rel}：核心包 ${from} 不允许依赖宿主层 ${to}`)
+    // 1. @cwb/core 禁止反向依赖 @cwb/dsh 或 mcp
+    if (inCore && (to.startsWith('dsh/') || to.startsWith('mcp/'))) {
+      violations.push(`${rel}：核心包 ${from} 不允许依赖适配层 ${to}`)
+      continue
+    }
+
+    // 1b. mcp/* 与 dsh/* 互不依赖
+    if (inMcp && to.startsWith('dsh/')) {
+      violations.push(`${rel}：MCP 壳 ${from} 不允许依赖 DSH 适配层 ${to}`)
+      continue
+    }
+    if (!inCore && !inMcp && to.startsWith('mcp/')) {
+      violations.push(`${rel}：DSH 壳 ${from} 不允许依赖 MCP 适配层 ${to}`)
       continue
     }
 
@@ -144,6 +159,14 @@ assert.deepEqual(violations, [], `组件边界被打破：\n  ${violations.join(
 
   const dshPkg = JSON.parse(fs.readFileSync(path.join(root, 'packages', 'dsh', 'package.json'), 'utf8'))
   assert.equal(dshPkg.private, true, 'packages/dsh/package.json 必须保持 private: true')
+
+  const mcpPkgPath = path.join(root, 'packages', 'mcp', 'package.json')
+  if (fs.existsSync(mcpPkgPath)) {
+    const mcpPkg = JSON.parse(fs.readFileSync(mcpPkgPath, 'utf8'))
+    assert.equal(mcpPkg.name, 'comfyui-workbench-mcp')
+    const mcpDeps = Object.keys(mcpPkg.dependencies ?? {})
+    assert.deepEqual(mcpDeps, ['@modelcontextprotocol/sdk'], 'packages/mcp dependencies 只允许 @modelcontextprotocol/sdk')
+  }
 }
 
 // ── 宿主耦合边界：原始宿主 API 只允许出现在 DSH 适配层 ──
@@ -189,7 +212,7 @@ const missing = fields.filter(field => !new RegExp(`^\\s*${field}:`, 'm').test(p
 assert.deepEqual(missing, [], `这些配置项没写进 cordis.patch.yml：${missing.join(', ')}`)
 
 const units = new Set(files.map(file => unitOf(path.relative(root, file).split(path.sep).join('/'))))
-const entryFiles = ['gallery', 'workflow', 'tags', 'poses', 'costumes', 'characters', 'materials', 'generate', 'edit', 'terminal']
+const entryFiles = ['gallery', 'workflow', 'tags', 'poses', 'costumes', 'characters', 'materials', 'generate', 'edit', 'cloud', 'terminal']
 for (const entry of entryFiles) {
   const mod = await import(pathToFileURL(path.join(root, 'lib', 'entries', `${entry}.js`)).href)
   assert.ok(Array.isArray(mod.inject) && mod.inject.includes('workspaceRegistry'), `entries/${entry}.js 的 inject 必须含 workspaceRegistry，实际：${JSON.stringify(mod.inject)}`)

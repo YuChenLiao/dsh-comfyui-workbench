@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "comfyui-workbench": {
+      "command": "npx",
+      "args": ["-y", "comfyui-workbench-mcp"]
+    }
+  }
+}

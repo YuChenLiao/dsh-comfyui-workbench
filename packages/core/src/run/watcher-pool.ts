@@ -63,6 +63,38 @@ export function hasWatcher(promptId: string): boolean {
 }
 
 /**
+ * 将由驱动层后台协程接管的任务纳入统一 watcher 表，
+ * 确保同一 `promptId` 最多只挂一个后台盯守，且可被 `hasWatcher` / `stopWatcher` / `stopAllWatchers` 感知与取消。
+ */
+export function registerBackgroundWatcher(
+  promptId: string,
+  hooks: { stop: () => void; cancel?: () => void },
+): () => void {
+  const dummyTimer = setTimeout(() => {}, 0)
+  clearTimeout(dummyTimer)
+  const entry: Watcher = {
+    timer: dummyTimer,
+    startedAt: Date.now(),
+    stop: () => {
+      if (watchers.get(promptId) === entry) watchers.delete(promptId)
+      hooks.stop()
+    },
+    ...(hooks.cancel === undefined
+      ? {}
+      : {
+        cancel: () => {
+          if (watchers.get(promptId) === entry) watchers.delete(promptId)
+          hooks.cancel?.()
+        },
+      }),
+  }
+  watchers.set(promptId, entry)
+  return () => {
+    if (watchers.get(promptId) === entry) watchers.delete(promptId)
+  }
+}
+
+/**
  * 停止指定 `promptId` 的后台 watcher / sweep 及其进度订阅。
  *
  * - 续查拿到终态时调 `stopWatcher(id)`，防止旧 watcher 再发一次重复提醒；
@@ -138,6 +170,9 @@ export function attachProgress(options: {
 }): () => void {
   if (!options.enabled) return () => {}
 
+  const wsInfo = typeof (options.client as { wsConnectInfo?: () => { apiPrefix: string; wsTokenParam: string; wsToken: string } }).wsConnectInfo === 'function'
+    ? (options.client as { wsConnectInfo: () => { apiPrefix: string; wsTokenParam: string; wsToken: string } }).wsConnectInfo()
+    : undefined
   const unsubscribe = watchProgress(options.client.baseUrl, options.promptId, tick => {
     try {
       const current = options.registry?.get(options.promptId)
@@ -160,6 +195,11 @@ export function attachProgress(options: {
     }
   }, {
     clientId: options.client.clientId,
+    ...(wsInfo === undefined ? {} : {
+      apiPrefix: wsInfo.apiPrefix,
+      wsTokenParam: wsInfo.wsTokenParam,
+      wsToken: wsInfo.wsToken,
+    }),
     onPreview: frame => {
       try {
         options.registry?.setPreview?.(options.promptId, frame.mime, frame.bytes)

@@ -1908,3 +1908,164 @@ test('统一素材中心真入口（boot + fetch）：packs / search / collectio
     await app.close()
   }
 })
+
+/**
+ * 单元 B4：独立「云端配置」面板多档案 CRUD、密钥永不外泄、免重启热切换与 RunningHub 映射。
+ */
+test('B4 云端配置 API：/cloud/profiles CRUD、编辑留空保旧密钥、/cloud/active 热切换、/cloud/test 连通与脱敏', async () => {
+  const dirs = tmpDirs()
+  const cloudFile = path.join(isoHome, '.dsh-comfyui-workbench', 'cloud-profiles.json')
+  if (fs.existsSync(cloudFile)) fs.unlinkSync(cloudFile)
+
+  let seenApiKey = ''
+  const mockComfy = http.createServer((req, res) => {
+    seenApiKey = String(req.headers['x-api-key'] ?? '')
+    res.setHeader('Content-Type', 'application/json')
+    if ((req.url ?? '').startsWith('/api/system_stats')) {
+      res.end(JSON.stringify({ system: { comfyui_version: '0.3.20' }, devices: [{ name: 'Cloud H100', vram_total: 80e9, vram_free: 64e9 }] }))
+      return
+    }
+    if ((req.url ?? '').startsWith('/api/object_info')) {
+      res.end(JSON.stringify({
+        CheckpointLoaderSimple: { input: { required: { ckpt_name: [['flux-cloud.safetensors', 'sdxl.safetensors']] } } },
+      }))
+      return
+    }
+    res.statusCode = 404
+    res.end('{}')
+  })
+  const mockPort = await listenSafe(mockComfy)
+
+  const app = await boot({
+    roots: [dirs.out],
+    outputDir: dirs.out,
+    workflowsDir: dirs.workflows,
+    uploadsDir: dirs.uploads,
+    indexFile: dirs.index,
+  })
+  const base = `${app.origin}/comfyui-workbench/api`
+
+  try {
+    // 1. 初始应为 local，profiles 为空
+    const initProfiles = await (await fetch(`${base}/cloud/profiles`)).json()
+    assert.equal(initProfiles.ok, true)
+    assert.equal(initProfiles.mode, 'local')
+    assert.equal(initProfiles.activeProfileId, null)
+    assert.equal(initProfiles.capabilities.localService, true)
+
+    // 2. 新建 Comfy Cloud 档案并立即启用（POST /cloud/profiles）
+    const createRes = await (await fetch(`${base}/cloud/profiles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'test-cloud-1',
+        name: '测试官服',
+        provider: 'comfy-cloud',
+        endpoint: `http://127.0.0.1:${mockPort}`,
+        apiPrefix: '/api',
+        authHeader: 'X-API-Key',
+        authScheme: '',
+        apiKey: 'secret-live-token-8899',
+        activate: true,
+      }),
+    })).json()
+    assert.equal(createRes.ok, true)
+    assert.equal(createRes.mode, 'cloud')
+    assert.equal(createRes.activeProfileId, 'test-cloud-1')
+    assert.equal(createRes.capabilities.localService, false)
+    assert.equal(createRes.capabilities.objectInfo, true)
+    assert.equal(createRes.profile.authMode, 'inline')
+    assert.equal(createRes.profile.apiKeyMasked, '****8899')
+    assert.equal('apiKey' in createRes.profile, false, '响应绝不可包含明文 apiKey')
+
+    // 3. GET /config 与 /service/stats 热切换后立即反映，且同样不含明文密钥
+    const cfgRaw = await (await fetch(`${base}/config`)).text()
+    assert.equal(cfgRaw.includes('secret-live-token-8899'), false, '/config 绝不可泄露明文密钥')
+    const cfg = JSON.parse(cfgRaw)
+    assert.equal(cfg.config.mode, 'cloud')
+    assert.equal(cfg.config.activeCloud.id, 'test-cloud-1')
+    assert.equal(cfg.config.capabilities.localService, false)
+
+    // 4. 编辑名称但留空不传 apiKey → 保留旧密钥，并通过 POST /cloud/test 验证鉴权头真实发送
+    const editRes = await (await fetch(`${base}/cloud/profiles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'test-cloud-1',
+        name: '测试官服·改',
+        provider: 'comfy-cloud',
+        endpoint: `http://127.0.0.1:${mockPort}`,
+        apiPrefix: '/api',
+        authHeader: 'X-API-Key',
+        authScheme: '',
+      }),
+    })).json()
+    assert.equal(editRes.ok, true)
+    assert.equal(editRes.profile.name, '测试官服·改')
+
+    const testRes = await (await fetch(`${base}/cloud/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileId: 'test-cloud-1' }),
+    })).json()
+    assert.equal(testRes.ok, true)
+    assert.equal(testRes.modelCount, 2)
+    assert.equal(seenApiKey, 'secret-live-token-8899', '编辑不传 apiKey 时必须保留原密钥')
+
+    // 5. 新建并激活 RunningHub 档案 → capabilities 降级（graphEdit/workflowBundle/objectInfo=false）
+    const rhRes = await (await fetch(`${base}/cloud/profiles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'rh-prof',
+        name: 'RH 云应用',
+        provider: 'runninghub',
+        endpoint: 'https://www.runninghub.cn',
+        apiKey: 'rh-key-4321',
+        activate: true,
+      }),
+    })).json()
+    assert.equal(rhRes.ok, true)
+    assert.equal(rhRes.mode, 'cloud')
+    assert.equal(rhRes.capabilities.graphEdit, false)
+    assert.equal(rhRes.capabilities.workflowBundle, false)
+    assert.equal(rhRes.capabilities.objectInfo, false)
+
+    // 6. POST /cloud/active 切回本机 (null) 再切回档案，无需重启
+    const backLocal = await (await fetch(`${base}/cloud/active`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileId: null }),
+    })).json()
+    assert.equal(backLocal.ok, true)
+    assert.equal(backLocal.mode, 'local')
+    assert.equal(backLocal.capabilities.localService, true)
+
+    await (await fetch(`${base}/cloud/active`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileId: 'rh-prof' }),
+    })).json()
+
+    // 7. POST /cloud/profiles/delete 删除当前活跃 RunningHub 档案 → 自动回切 local
+    const delPost = await (await fetch(`${base}/cloud/profiles/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'rh-prof' }),
+    })).json()
+    assert.equal(delPost.ok, true)
+    assert.equal(delPost.deleted, true)
+    assert.equal(delPost.resetToLocal, true)
+    assert.equal(delPost.mode, 'local')
+
+    // 8. DELETE /cloud/profiles?id=... 删除剩余档案
+    const delRest = await (await fetch(`${base}/cloud/profiles?id=test-cloud-1`, { method: 'DELETE' })).json()
+    assert.equal(delRest.ok, true)
+    assert.equal(delRest.deleted, true)
+    assert.equal(delRest.profiles.length, 0)
+  } finally {
+    await app.close()
+    await new Promise(resolve => mockComfy.close(resolve))
+    if (fs.existsSync(cloudFile)) fs.unlinkSync(cloudFile)
+  }
+})

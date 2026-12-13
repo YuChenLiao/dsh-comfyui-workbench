@@ -1,7 +1,9 @@
 import crypto from 'node:crypto'
 
+import { normalizeApiPrefix } from '../foundation/config.js'
 import type { ApiWorkflow } from '../workflow/types.js'
 import { authFailed, comfyUnreachable, describeNodeErrors, outputTimeout, outputUnreadable, RunError, submitRejected } from './errors.js'
+import { fetchViewWithSafeRedirects, isAbortLike, isSignalAborted, parseCloudHistoryPayload } from './http-cloud.js'
 import { parseQueue } from './queue.js'
 import type { FileRef, HistoryEntry, ObjectInfo } from './types.js'
 
@@ -11,6 +13,16 @@ export interface ComfyClientOptions {
   baseUrl: string | (() => string)
   /** 透传请求头：反代鉴权、Cookie 之类。插件不内置任何默认值。 */
   headers?: Record<string, string>
+  /** 云端 API 路径前缀（如 `/api`）；默认空串。 */
+  apiPrefix?: string
+  /** WebSocket URL query 参数名（如 `token`）。 */
+  wsTokenParam?: string
+  /** WebSocket query token 值（日志打码不落明文）。 */
+  wsToken?: string
+  /** 跨 origin 302 重定向时额外需要剥离的自定义鉴权头名称列表。 */
+  authHeaders?: string[]
+  /** 是否开启云端 history_v2 / api/jobs 兼容回退（本地服务默认 false，零额外请求）。 */
+  cloudCompat?: boolean
   /** 单次 HTTP 上限（毫秒）。长任务不靠它兜，靠轮询超时。 */
   requestTimeoutMs?: number
   /**
@@ -36,17 +48,6 @@ const DEFAULT_OBJECT_INFO_TTL_MS = 30_000
 /** 单次取产物的默认上限：11MB 级别的 PNG 在本地回环远低于这个数，留足余量。 */
 const DEFAULT_VIEW_TIMEOUT_MS = 120_000
 
-/** `AbortSignal.timeout()` 抛的是 DOMException，name 为 `TimeoutError` / `AbortError`。 */
-function isAbortLike(error: unknown): boolean {
-  if (!(error instanceof Error)) return false
-  return error.name === 'TimeoutError' || error.name === 'AbortError'
-}
-
-/** 读函数形式避免 TS 在 `await` 之前把 `signal.aborted` 窄化成恒 false。 */
-function isSignalAborted(signal: AbortSignal | undefined): boolean {
-  return signal?.aborted === true
-}
-
 /**
  * ComfyUI 的 HTTP 客户端。
  *
@@ -57,6 +58,11 @@ function isSignalAborted(signal: AbortSignal | undefined): boolean {
 export class ComfyClient {
   private readonly resolveBaseUrl: () => string
   private readonly headers: Record<string, string>
+  private readonly apiPrefix: string
+  private readonly wsTokenParam: string
+  private readonly wsToken: string
+  private readonly authHeaders: string[]
+  private readonly cloudCompat: boolean
   private readonly requestTimeoutMs: number
   private readonly viewTimeoutMs: number
   private readonly objectInfoTtlMs: number
@@ -95,6 +101,11 @@ export class ComfyClient {
     const raw = options.baseUrl
     this.resolveBaseUrl = typeof raw === 'function' ? raw : () => raw
     this.headers = options.headers ?? {}
+    this.apiPrefix = normalizeApiPrefix(options.apiPrefix)
+    this.wsTokenParam = typeof options.wsTokenParam === 'string' ? options.wsTokenParam.trim() : ''
+    this.wsToken = typeof options.wsToken === 'string' ? options.wsToken.trim() : ''
+    this.authHeaders = Array.isArray(options.authHeaders) ? options.authHeaders.filter(Boolean) : []
+    this.cloudCompat = options.cloudCompat === true
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT
     this.viewTimeoutMs = options.viewTimeoutMs ?? DEFAULT_VIEW_TIMEOUT_MS
     this.objectInfoTtlMs = Math.max(0, options.objectInfoTtlMs ?? DEFAULT_OBJECT_INFO_TTL_MS)
@@ -104,6 +115,43 @@ export class ComfyClient {
   /** 当前活跃的 ComfyUI 根地址（换端口后实时跟随 supervisor 状态）。 */
   get baseUrl(): string {
     return this.resolveBaseUrl().replace(/\/+$/, '')
+  }
+
+  /** 拼接含可选 `apiPrefix` 的完整 HTTP URL。 */
+  private urlOf(endpointPath: string): string {
+    const normalizedPath = endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`
+    return `${this.baseUrl}${this.apiPrefix}${normalizedPath}`
+  }
+
+  /** 返回当前 WebSocket 连接信息与脱敏日志 URL。 */
+  wsConnectInfo(): {
+    url: string
+    maskedUrl: string
+    apiPrefix: string
+    wsTokenParam: string
+    wsToken: string
+  } {
+    const wsBase = `${this.baseUrl}${this.apiPrefix}`.replace(/^http/i, 'ws')
+    const baseQuery = new URLSearchParams({ clientId: this.clientId })
+    const cleanUrl = `${wsBase}/ws?${baseQuery.toString()}`
+    if (this.wsTokenParam !== '' && this.wsToken !== '') {
+      const fullQuery = new URLSearchParams({ clientId: this.clientId, [this.wsTokenParam]: this.wsToken })
+      const maskedQuery = new URLSearchParams({ clientId: this.clientId, [this.wsTokenParam]: '***' })
+      return {
+        url: `${wsBase}/ws?${fullQuery.toString()}`,
+        maskedUrl: `${wsBase}/ws?${maskedQuery.toString()}`,
+        apiPrefix: this.apiPrefix,
+        wsTokenParam: this.wsTokenParam,
+        wsToken: this.wsToken,
+      }
+    }
+    return {
+      url: cleanUrl,
+      maskedUrl: cleanUrl,
+      apiPrefix: this.apiPrefix,
+      wsTokenParam: this.wsTokenParam,
+      wsToken: '',
+    }
   }
 
   /** 清空 `/object_info` 缓存。 */
@@ -132,7 +180,7 @@ export class ComfyClient {
       const ready = await this.ensure()
       if (!ready) throw comfyUnreachable(this.baseUrl, new Error('服务未就绪，自动拉起也失败了'))
     }
-    const url = `${this.baseUrl}${path}`
+    const url = this.urlOf(path)
     const timeoutSignal = AbortSignal.timeout(timeoutMs)
     const signal = externalSignal === undefined ? timeoutSignal : AbortSignal.any([timeoutSignal, externalSignal])
     try {
@@ -310,11 +358,13 @@ export class ComfyClient {
 
   /** 查一次 history：没完成时返回 undefined。 */
   async history(promptId: string, options?: { signal?: AbortSignal }): Promise<HistoryEntry | undefined> {
+    const encodedId = encodeURIComponent(promptId)
+    const primaryPath = `/history/${encodedId}`
     // `skipEnsure`：这条会被 poll 循环每秒打一次，走 `ensure()` 等于每秒探活一次。
     // 服务是否活着由提交那次判断；轮询期间再探活，只会在 ComfyUI 忙于写盘时
     // 3 秒超时被误判成"连不上"，进而触发 `supervisor.start()` 另起实例、端口漂移。
     const res = await this.request(
-      `/history/${encodeURIComponent(promptId)}`,
+      primaryPath,
       { method: 'GET' },
       30_000,
       true,
@@ -325,22 +375,41 @@ export class ComfyClient {
     // 但 5xx / 401 / 403 不是"没完成"，而是查询本身出了问题。原来一律 return undefined，
     // 于是 poller 会永远认为任务在跑：记录停在 queued，activeCount 虚高，而 ComfyUI 那边
     // 可能早挂了。抛一个**可重试**的错误，让上层按瞬时失败累计，别静默卡死。
-    if (res.status === 404) return undefined
     if (res.status === 401 || res.status === 403) throw authFailed(this.baseUrl, res.status)
-    if (!res.ok) {
-      // 不复用 comfyUnreachable：它的文案是"连不上"，而这里服务明明回了 500 ——
-      // 让人去"确认 ComfyUI 在跑"是错的，它活着，是后端或中间层出了问题。
-      throw new RunError(
-        'comfy_unreachable',
-        `ComfyUI 查询失败：/history 返回 ${res.status}`,
-        '服务可能正在重启或后端异常。稍后重试；持续失败请看 ComfyUI 控制台日志。',
-      )
+    if (res.ok) {
+      const parsed: unknown = await res.json()
+      return this.cloudCompat
+        ? parseCloudHistoryPayload(parsed, promptId)
+        : (() => {
+          if (parsed === null || typeof parsed !== 'object') return undefined
+          const entry = (parsed as Record<string, unknown>)[promptId]
+          return entry !== null && typeof entry === 'object' ? (entry as HistoryEntry) : undefined
+        })()
     }
-    const parsed: unknown = await res.json()
-    if (parsed === null || typeof parsed !== 'object') return undefined
-    const entry = (parsed as Record<string, unknown>)[promptId]
-    if (entry === null || typeof entry !== 'object') return undefined
-    return entry as HistoryEntry
+    if (res.status === 404 && !this.cloudCompat) return undefined
+    if (this.cloudCompat && (res.status === 404 || res.status === 405)) {
+      const jobsPath = this.apiPrefix === '/api' ? `/jobs/${encodedId}` : `/api/jobs/${encodedId}`
+      for (const fallbackPath of [`/history_v2/${encodedId}`, jobsPath]) {
+        const fbRes = await this.request(fallbackPath, { method: 'GET' }, 30_000, true, undefined, options?.signal)
+        if (fbRes.status === 401 || fbRes.status === 403) throw authFailed(this.baseUrl, fbRes.status)
+        if (fbRes.status === 404 || fbRes.status === 405) continue
+        if (!fbRes.ok) {
+          throw new RunError(
+            'comfy_unreachable',
+            `ComfyUI 查询失败：${fallbackPath} 返回 ${fbRes.status}`,
+            '云端服务可能正在重启或后端异常。稍后重试。',
+          )
+        }
+        const entry = parseCloudHistoryPayload(await fbRes.json(), promptId)
+        if (entry !== undefined) return entry
+      }
+      return undefined
+    }
+    throw new RunError(
+      'comfy_unreachable',
+      `ComfyUI 查询失败：/history 返回 ${res.status}`,
+      '服务可能正在重启或后端异常。稍后重试；持续失败请看 ComfyUI 控制台日志。',
+    )
   }
 
   /**
@@ -363,18 +432,15 @@ export class ComfyClient {
     })
     // 同上：`/history` 刚刚成功返回，说明服务活着；取图前再探活一次纯属多余，
     // 而且出图瞬间 ComfyUI 正在写大文件，探活很容易被 3 秒超时误判。
-    const res = await this.request(
-      `/view?${params.toString()}`,
-      { method: 'GET' },
+    const res = await fetchViewWithSafeRedirects({
+      initialUrl: this.urlOf(`/view?${params.toString()}`),
+      baseUrl: this.baseUrl,
+      headers: this.headers,
+      extraAuthHeaders: this.authHeaders,
+      ref,
       timeoutMs,
-      true,
-      // 超时单独成 `output_timeout`：说成"连不上 ComfyUI"会把排查带到网络方向，
-      // 而真实原因只是这个文件下载慢 / 被写盘拖住。
-      error => (isAbortLike(error)
-        ? outputTimeout(ref.filename, timeoutMs, error)
-        : comfyUnreachable(this.baseUrl, error)),
-      options.signal,
-    )
+      signal: options.signal,
+    })
     if (!res.ok) {
       throw new RunError('output_unreadable', `取产物失败：HTTP ${res.status}（${ref.filename}）`, '重试一次；持续失败就用 GET /view 手工下载验证。')
     }

@@ -1,0 +1,109 @@
+name: Publish MCP Server Package to npm
+
+on:
+  push:
+    tags:
+      - 'mcp-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '覆盖发布版本号（留空则使用 packages/mcp/package.json 中的 version）'
+        required: false
+        default: ''
+      dist_tag:
+        description: 'npm dist-tag'
+        required: true
+        type: choice
+        default: 'latest'
+        options:
+          - latest
+          - next
+          - beta
+      dry_run:
+        description: '仅执行校验与 npm publish --dry-run，不实际推送到 npm'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-mcp-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-mcp:
+    name: Build, Verify & Publish comfyui-workbench-mcp
+    runs-on: ubuntu-latest
+    env:
+      STAGE_DIR: dist-npm/comfyui-workbench-mcp
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run full lint, typecheck, build & test gates
+        run: npm run check
+
+      - name: Prepare, pack & verify standalone MCP npm tarball
+        shell: bash
+        run: |
+          ARGS=(--out "$STAGE_DIR" --pack --verify-install)
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG_VERSION="${GITHUB_REF_NAME#mcp-v}"
+            ARGS+=(--expect-version "$TAG_VERSION")
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            ARGS+=(--version "${{ inputs.version }}")
+          fi
+          node scripts/prepare-mcp-npm.mjs "${ARGS[@]}"
+
+      - name: Upload packed tarball artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: comfyui-workbench-mcp-tgz
+          path: ${{ env.STAGE_DIR }}/*.tgz
+          retention-days: 14
+
+      - name: Publish to npm
+        working-directory: ${{ env.STAGE_DIR }}
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            npm config delete //registry.npmjs.org/:_authToken || true
+            unset NODE_AUTH_TOKEN
+            if [[ "${{ inputs.dry_run }}" != "true" ]]; then
+              npm install -g npm@latest
+            fi
+          fi
+
+          DIST_TAG="${{ inputs.dist_tag || 'latest' }}"
+          if [[ "${{ github.ref_type }}" == "tag" && "$GITHUB_REF_NAME" == *-* ]]; then
+            if [[ "$GITHUB_REF_NAME" =~ ^mcp-v[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc) ]]; then
+              DIST_TAG="${BASH_REMATCH[1]}"
+            fi
+          fi
+
+          PUBLISH_ARGS=(--access public --tag "$DIST_TAG")
+          if [[ "${{ github.event.repository.private }}" == "false" ]]; then
+            PUBLISH_ARGS+=(--provenance)
+          fi
+
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+            npm publish --dry-run "${PUBLISH_ARGS[@]}"
+          else
+            npm publish "${PUBLISH_ARGS[@]}"
+          fi

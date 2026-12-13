@@ -24,6 +24,7 @@ export interface ServiceStripProps {
   onNotice: (message: string) => void
   onError: (message: string) => void
   onServiceState?: (online: boolean) => void
+  onOpenCloud?: () => void
 }
 
 /**
@@ -41,6 +42,7 @@ export function ServiceStrip({
   onNotice,
   onError,
   onServiceState,
+  onOpenCloud,
 }: ServiceStripProps): React.ReactElement {
   /** 控制条：显存与活跃任务。`null` = 首帧还没取到。 */
   const [strip, setStrip] = useState<ServiceStats | null>(null)
@@ -136,6 +138,9 @@ export function ServiceStrip({
       : '')
   const serviceManaged = strip !== null && strip.service !== null && typeof strip.service === 'object'
     && (strip.service as { managed?: unknown }).managed === true
+  const isCloudMode = strip?.mode === 'cloud'
+  const localServiceCap = strip?.capabilities?.localService ?? !isCloudMode
+  const cloudName = strip?.activeCloud?.name ?? 'Cloud'
 
   return (
     <>
@@ -147,11 +152,13 @@ export function ServiceStrip({
           onClick={() => setQueueOpen(open => !open)}
         >
           <span className={`cwa-dot state-${serviceState ?? 'unknown'}`} aria-hidden="true" />
-          <span className="cwa-service-text">{serviceLabel(t, serviceState)}</span>
+          <span className="cwa-service-text">
+            {isCloudMode ? `☁️ ${cloudName}` : serviceLabel(t, serviceState)}
+          </span>
         </button>
         <div className="cwa-strip-facts">
           {strip === null || strip.gpu.length === 0
-            ? <span>{t('gpuUnknown')}</span>
+            ? (isCloudMode ? null : <span>{t('gpuUnknown')}</span>)
             : strip.gpu.map((gpu, index) => (
               <span key={`${gpu.name}-${index}`}>{gpu.name} · {t('vramUsed').replace('{pct}', String(gpu.vramUsedPct))}</span>
             ))}
@@ -165,9 +172,14 @@ export function ServiceStrip({
           </button>
         </div>
         <div className="cwa-actions">
-          {serviceState === 'unknown' || serviceState === 'failed' ? (
+          {localServiceCap && (serviceState === 'unknown' || serviceState === 'failed') ? (
             <button type="button" className="cwf-ghost cwa-start-btn" disabled={busy} onClick={() => { void stripAction('start') }}>
               {t('startService')}
+            </button>
+          ) : null}
+          {!localServiceCap && onOpenCloud !== undefined ? (
+            <button type="button" className="cwf-ghost" onClick={onOpenCloud}>
+              {t('cloudManageBtn')}
             </button>
           ) : null}
           <button
@@ -182,9 +194,11 @@ export function ServiceStrip({
           <button type="button" className="cwf-ghost" disabled={busy} onClick={() => { void stripAction('interrupt') }}>
             {t('interrupt')}
           </button>
-          <button type="button" className="cwf-ghost" disabled={busy} onClick={() => { void stripAction('free') }}>
-            {t('freeMemory')}
-          </button>
+          {localServiceCap ? (
+            <button type="button" className="cwf-ghost" disabled={busy} onClick={() => { void stripAction('free') }}>
+              {t('freeMemory')}
+            </button>
+          ) : null}
           <button type="button" className="cwf-ghost" disabled={busy} onClick={() => { void onRunAudit() }}>
             {t('auditTemplates')}
           </button>
@@ -192,9 +206,11 @@ export function ServiceStrip({
             {t('doctorRun')}
           </button>
           {/* 停止服务是唯一不可逆的一个，放到最后并和别的隔开 */}
-          <button type="button" className="cwf-ghost cfa-danger" disabled={busy} onClick={() => { void stripAction('stop') }}>
-            {t('stopService')}
-          </button>
+          {localServiceCap ? (
+            <button type="button" className="cwf-ghost cfa-danger" disabled={busy} onClick={() => { void stripAction('stop') }}>
+              {t('stopService')}
+            </button>
+          ) : null}
         </div>
       </article>
 

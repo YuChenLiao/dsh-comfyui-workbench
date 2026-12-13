@@ -23,6 +23,7 @@
  * - Node 20 没有全局 `WebSocket`（engines 写的是 >=20），那时会静默不生效。
  */
 
+import { normalizeApiPrefix } from '../foundation/config.js'
 import { getProcessSlot } from '../foundation/process-state.js'
 import { bytesOfMessage, parsePreviewFrame } from './preview-frame.js'
 import type { PreviewFrame } from './preview-frame.js'
@@ -115,6 +116,12 @@ export function watchProgress(
   onTick: (tick: ProgressTick) => void,
   options: {
     connectTimeoutMs?: number
+    /** 云端 API 路径前缀（如 `/api`）。 */
+    apiPrefix?: string
+    /** WebSocket query token 参数名（如 `token`）。 */
+    wsTokenParam?: string
+    /** WebSocket query token 值（连接键与日志均脱敏）。 */
+    wsToken?: string
     /**
      * 必须与**提交任务时**用的 `client_id` 一致。
      *
@@ -152,9 +159,19 @@ export function watchProgress(
 
   const clientId = options.clientId ?? `comfyui-workbench-${Math.random().toString(36).slice(2)}`
   const resolvedBaseUrl = (typeof baseUrl === 'function' ? baseUrl() : baseUrl).replace(/\/+$/, '')
-  const url = `${resolvedBaseUrl.replace(/^http/i, 'ws')}/ws?clientId=${encodeURIComponent(clientId)}`
+  const prefix = normalizeApiPrefix(options.apiPrefix)
+  const wsBase = `${resolvedBaseUrl.replace(/^http/i, 'ws')}${prefix}/ws`
+  const hubKey = `${wsBase}?clientId=${encodeURIComponent(clientId)}`
+  const tokenParam = typeof options.wsTokenParam === 'string' ? options.wsTokenParam.trim() : ''
+  const tokenValue = typeof options.wsToken === 'string' ? options.wsToken.trim() : ''
+  const connectUrl = tokenParam !== '' && tokenValue !== ''
+    ? `${hubKey}&${encodeURIComponent(tokenParam)}=${encodeURIComponent(tokenValue)}`
+    : hubKey
+  const maskedUrl = tokenParam !== '' && tokenValue !== ''
+    ? `${hubKey}&${encodeURIComponent(tokenParam)}=***`
+    : hubKey
   const hub = getHub()
-  const existing = hub.get(url)
+  const existing = hub.get(hubKey)
 
   let conn: SharedWsConnection
   if (existing !== undefined && !existing.closed && existing.ctor === Ctor) {
@@ -162,10 +179,11 @@ export function watchProgress(
   } else {
     let socket: WebSocket
     try {
-      socket = new Ctor(url)
+      socket = new Ctor(connectUrl)
     } catch (error) {
-      // 地址不合法之类：当作没有进度，不打扰调用方
-      safeInfo(options.logger, `[progress] 建不了连接：${error instanceof Error ? error.message : String(error)}`)
+      // 地址不合法之类：当作没有进度，不打扰调用方（脱敏 token）
+      const rawMsg = error instanceof Error ? error.message : String(error)
+      safeInfo(options.logger, `[progress] 建不了连接：${redactToken(rawMsg, tokenValue)}`)
       return () => {}
     }
 
@@ -180,14 +198,14 @@ export function watchProgress(
 
     const created: SharedWsConnection = {
       ctor: Ctor,
-      url,
+      url: hubKey,
       socket,
       closed: false,
       activePromptId: undefined,
       subscribers: new Map(),
       timer: setTimeout(() => {
         // 连不上就别耗着：调用方的轮询本来就能兜底
-        closeConnection(hub, url, created)
+        closeConnection(hub, hubKey, created)
       }, options.connectTimeoutMs ?? 3_000),
     }
     created.timer.unref?.()
@@ -269,17 +287,17 @@ export function watchProgress(
     // 出错一律静默：拿不到进度不是错误。但要把 socket 关掉并摘出 hub，
     // 别指望底层自行回收（长时间跑的工作流会攒下一条断连）。
     socket.addEventListener('error', () => {
-      safeInfo(options.logger, `[progress] ${url} 连接失败，本次运行没有百分比`)
-      closeConnection(hub, url, created)
+      safeInfo(options.logger, `[progress] ${maskedUrl} 连接失败，本次运行没有百分比`)
+      closeConnection(hub, hubKey, created)
     })
 
     socket.addEventListener('close', () => {
       created.closed = true
       clearTimeout(created.timer)
-      if (hub.get(url) === created) hub.delete(url)
+      if (hub.get(hubKey) === created) hub.delete(hubKey)
     })
 
-    hub.set(url, created)
+    hub.set(hubKey, created)
     conn = created
   }
 
@@ -307,9 +325,18 @@ export function watchProgress(
       }
     }
     if (conn.subscribers.size === 0) {
-      closeConnection(hub, url, conn)
+      closeConnection(hub, hubKey, conn)
     }
   }
+}
+
+/** 脱敏错误信息中的 WS Token，避免日志外泄。 */
+function redactToken(text: string, token: string): string {
+  if (token === '') return text
+  const encoded = encodeURIComponent(token)
+  let out = text.split(token).join('***')
+  if (encoded !== token) out = out.split(encoded).join('***')
+  return out
 }
 
 /** 日志兜底：logger 自己抛错不该影响订阅。 */

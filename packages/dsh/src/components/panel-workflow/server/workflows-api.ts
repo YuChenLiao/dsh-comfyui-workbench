@@ -13,7 +13,7 @@ import {
   writeMeta,
   writeWorkflowSkill,
 } from '@cwb/core/workflow'
-import type { WorkflowIOSurface, WorkflowSkill } from '@cwb/core/workflow'
+import type { WorkflowIOSurface, WorkflowMeta, WorkflowSkill } from '@cwb/core/workflow'
 import { readPngTextChunksFromBuffer } from '@cwb/core/media'
 import { readJsonBody, readRawBody, sendJson } from '../../../http/respond.js'
 
@@ -31,7 +31,7 @@ const PNG_BODY_LIMIT = 64 * 1024 * 1024
 export function toPanelItem(
   surface: WorkflowIOSurface,
   available: ReadonlySet<string> | null,
-  meta?: { presets?: unknown },
+  meta?: { presets?: unknown; cloud?: WorkflowMeta['cloud'] },
   skill?: Pick<WorkflowSkill, 'hash' | 'summary'>,
 ): Record<string, unknown> {
   const primary = surface.models.find(model => model.primary === true) ?? surface.models[0]
@@ -62,6 +62,7 @@ export function toPanelItem(
     workflowHash: surface.workflowHash,
     enabled: surface.enabled,
     presets,
+    ...(meta?.cloud === undefined ? {} : { cloud: meta.cloud }),
     ...(available === null
       ? {}
       : (() => {
@@ -121,6 +122,7 @@ export function handleWorkflowDetail(dir: string, id: string, res: import('node:
     ok: true,
     surface: entry.surface,
     presets,
+    ...(entry.meta?.cloud === undefined ? {} : { cloud: entry.meta.cloud }),
     hasSkill: entry.skill !== undefined,
     skill: entry.skill?.content ?? '',
     skillHash: entry.skill?.hash ?? '',
@@ -212,13 +214,39 @@ export async function handleWorkflowUpdate(
     }
   }
 
+  let cloudPatch: { unset: true } | { value: NonNullable<WorkflowMeta['cloud']> } | undefined
+  if (bag.cloud === null) {
+    cloudPatch = { unset: true }
+  } else if (bag.cloud !== undefined && bag.cloud !== null && typeof bag.cloud === 'object' && !Array.isArray(bag.cloud)) {
+    const c = bag.cloud as { provider?: unknown; workflowId?: unknown; webappId?: unknown }
+    const rhWorkflowId = typeof c.workflowId === 'string' ? c.workflowId.trim() : ''
+    const rhWebappId = typeof c.webappId === 'string' ? c.webappId.trim() : ''
+    if (rhWorkflowId === '' && rhWebappId === '') {
+      cloudPatch = { unset: true }
+    } else {
+      cloudPatch = {
+        value: {
+          provider: 'runninghub',
+          ...(rhWorkflowId !== '' ? { workflowId: rhWorkflowId } : {}),
+          ...(rhWebappId !== '' ? { webappId: rhWebappId } : {}),
+        },
+      }
+    }
+  }
+
   const hasMetaPatch = typeof bag.title === 'string'
     || typeof bag.description === 'string'
     || typeof bag.enabled === 'boolean'
     || presetsAfterDelete !== undefined
+    || cloudPatch !== undefined
   if (hasMetaPatch) {
+    const baseMeta = { ...(entry.meta ?? {}) }
+    if (cloudPatch !== undefined) {
+      if ('unset' in cloudPatch) delete baseMeta.cloud
+      else baseMeta.cloud = cloudPatch.value
+    }
     const next = {
-      ...(entry.meta ?? {}),
+      ...baseMeta,
       ...(typeof bag.title === 'string' ? { title: bag.title.trim() } : {}),
       ...(typeof bag.description === 'string' ? { description: bag.description.trim() } : {}),
       ...(typeof bag.enabled === 'boolean' ? { enabled: bag.enabled } : {}),
@@ -236,6 +264,7 @@ export async function handleWorkflowUpdate(
     enabled: updated?.surface.enabled ?? true,
     title: updated?.surface.title ?? '',
     description: updated?.surface.description ?? '',
+    ...(updated?.meta?.cloud === undefined ? {} : { cloud: updated.meta.cloud }),
     hasSkill: updated?.skill !== undefined,
     skill: updated?.skill?.content ?? '',
     skillHash: updated?.skill?.hash ?? '',

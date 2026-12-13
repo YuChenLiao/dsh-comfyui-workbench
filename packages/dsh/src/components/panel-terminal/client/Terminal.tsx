@@ -33,6 +33,7 @@ interface Payload {
   epoch: string
   /** 受管实例队列里还有没有活（外部实例恒为 false）。 */
   busy?: boolean
+  capabilities?: { localService?: boolean }
   status: Status
 }
 
@@ -45,6 +46,7 @@ const MAX_RENDER = 2000
 export interface TerminalProps {
   t: Translate
   visible: boolean
+  onOpenCloud?: () => void
 }
 
 /**
@@ -54,9 +56,10 @@ export interface TerminalProps {
  * 一是**自动滚底**，但用户往上翻时不能把他拽回来；二是**增量拉取**（带 cursor），
  * 不重复下载整屏；三是**说清为什么没输出** —— 外部启动的实例，stdout 在别人的终端里。
  */
-export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
+export function Terminal({ t, visible, onOpenCloud }: TerminalProps): React.ReactElement {
   const [lines, setLines] = useState<Line[]>([])
   const [status, setStatus] = useState<Status | undefined>(undefined)
+  const [localService, setLocalService] = useState(true)
   const [dropped, setDropped] = useState(0)
   const [following, setFollowing] = useState(true)
   const [filter, setFilter] = useState('')
@@ -105,6 +108,13 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
         ? prev
         : data.status))
       setBusy(data.busy === true)
+      if (data.capabilities?.localService !== undefined) {
+        setLocalService(data.capabilities.localService !== false)
+      } else if (data.status.detail?.startsWith('cloud:') === true) {
+        setLocalService(false)
+      } else {
+        setLocalService(true)
+      }
       setDropped(data.dropped)
       if (epochRef.current === '') {
         // 首次挂载直接认领当前 epoch，正常消费本次返回的 lines 与 cursor，不再丢弃重拉。
@@ -250,9 +260,13 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
 
   const managed = status?.managed === true
   const state = status?.state ?? 'unknown'
+  const cloudName = status?.detail?.startsWith('cloud:') === true ? status.detail.slice('cloud:'.length) : 'Cloud'
+  const isCloud = !localService
   // 不能只按 managed 二分：未启动时 managed 也是 false，会被说成「外部实例」——
   // 而根本没人在跑，用户会去找一个不存在的实例。
-  const hint = status === undefined
+  const hint = isCloud
+    ? ''
+    : status === undefined
     ? t('termConnecting')
     : state === 'external'
       // 有内容才说"这里显示的是日志文件"；空面板还这么说就是在空口承诺。
@@ -267,7 +281,9 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
             ? t('termEmpty')
             : ''
   // 按钮组合交给纯函数：外部实例不能出现可点的关机，未启动时 managed 也是 false。
-  const actions = terminalActions({ hasStatus: status !== undefined, state, managed, busy })
+  const actions = isCloud
+    ? { canStart: false, canStop: false, canceling: false, stopDisabled: false, confirmBeforeStop: false }
+    : terminalActions({ hasStatus: status !== undefined, state, managed, busy })
 
   return (
     <div className="cwt-root">
@@ -334,6 +350,17 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
         <div className={`cwt-action-note${actionNote.kind === 'err' ? ' err' : ''}`}>{actionNote.text}</div>
       ) : null}
       {dropped > 0 ? <div className="cwt-note">{t('termDropped').replace('{n}', String(dropped))}</div> : null}
+      {isCloud ? (
+        <div className="cwt-hint">
+          <span>{t('cloudTerminalNotice').replace('{name}', cloudName)}</span>
+          {onOpenCloud !== undefined ? (
+            <>
+              {' '}
+              <button type="button" className="cwt-btn" onClick={onOpenCloud}>{t('cloudManageBtn')}</button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
       {hint !== '' ? <div className="cwt-hint">{hint}</div> : null}
 
       <div className="cwt-box" ref={boxRef} onScroll={onScroll}>

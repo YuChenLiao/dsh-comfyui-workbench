@@ -84,7 +84,8 @@ dsh plugin --profile desktop add dsh-plugin-comfyui-workbench
 - **自动读懂工作流输入输出**：支持导入 API / UI 格式 JSON 或 ComfyUI 原图 PNG，自动识别提示词、模型、尺寸与图像/蒙版槽位（含 Checkpoint / Flux / UNET / 视频图），无需手写复杂配置。
 - **开箱自带中文创意素材库**：随包提供 99,372 条 Danbooru 中文标签、7,539 条外观图鉴（含 246 套角色搭配）、写实/二次元衣装、姿势线稿与角色设定板，并支持在本地可写个人库收藏、建卡与导入导出 ZIP。
 - **多根资产治理与图片工具**：统一浏览图片、视频与音频产物，支持回收站恢复、双图对比、涂抹局部重绘蒙版、按路径或 SHA-256 去重，并可排除无关自动目录。
-- **轻量安全、零外部运行时依赖**：按需懒拉起本机 ComfyUI 且永不关闭你手动启动的外部实例；不篡改宿主全局布局，可按组件 ID 单独开关 13 个面板与工具组。
+- **轻量安全、零外部运行时依赖**：按需懒拉起本机 ComfyUI 且永不关闭你手动启动的外部实例；不篡改宿主全局布局，可按组件 ID 单独开关 14 个面板与工具组。
+- **支持托管云与多 MCP 宿主（`v0.11.0`）**：无本地显卡也可通过独立的 **「云端配置」** 面板一键热切换 **Comfy Cloud**、**仙宫云 / AutoDL 等自定义反代** 与 **RunningHub**（与 `comfyui-workbench-mcp` 共用多档案配置）；同时通过 `npx -y comfyui-workbench-mcp` 开箱接入 Antigravity / Claude Code / Cursor / Codex / VS Code。
 
 ---
 
@@ -101,11 +102,11 @@ dsh plugin --profile desktop add dsh-plugin-comfyui-workbench
 | `excludeRoots` | `[]` | 排除不想扫描进资产库的目录（如 `**/QQ/**` 或 profile 目录） |
 
 <details>
-<summary>展开查看：五大面板 · 十四项模型工具 · 3 分钟高频速查</summary>
+<summary>展开查看：六大面板 · 十四项模型工具 · 3 分钟高频速查</summary>
 
-### 五大顶层面板与十四个工具
+### 六大顶层面板与十四个工具
 
-- **五大面板**：`资产库` · `工作流管理`（含环境自检与一键基础模板）· `素材库`（个人素材库 + 外观图鉴 7,539 词条/246 组合卡 + 衣装 1,407+1,320 + 姿势 288 组 + 角色 20 设定板）· `标签库`（Danbooru 99,372 条）· `ComfyUI 终端`
+- **六大面板**：`资产库` · `工作流管理`（含环境自检与一键基础模板）· `素材库`（个人素材库 + 外观图鉴 7,539 词条/246 组合卡 + 衣装 1,407+1,320 + 姿势 288 组 + 角色 20 设定板）· `标签库`（Danbooru 99,372 条）· `云端配置`（多档案管理与免重启热切换）· `ComfyUI 终端`
 - **十四个模型工具**：
   - 生图与执行：`comfyui_workflow`、`comfyui_run`、`comfyui_run_batch`、`comfyui_rerun`、`comfyui_runs`、`comfyui_node_search`、`comfyui_compose`、`comfyui_workflow_edit`
   - 素材与标签：`comfyui_material`、`comfyui_character`、`comfyui_costume`、`comfyui_pose`、`danbooru_lookup`、`danbooru_sync`
@@ -122,6 +123,27 @@ dsh plugin --profile desktop add dsh-plugin-comfyui-workbench
 | **资产浏览与多根治理** (`assets`) | 资产库面板 · `GET /items` · `excludeRoots` / `autoRoots` | 支持图片/视频/音频、回收站、双图对比、涂蒙版，以及按路径或内容 SHA-256（`?contentDedupe=1`）去重 |
 
 </details>
+
+---
+
+## 通过 MCP 接入 Claude Code / Cursor / Antigravity / Codex（无 DSH 独立运行）
+
+独立 MCP 服务包 **[comfyui-workbench-mcp](packages/mcp/README.md)** 直接复用 `@cwb/core` 与全套内置素材库，额外提供无 UI 自检工具 `comfyui_doctor`（共 15 个工具）以及 `cwb://skill/workbench`、`cwb://workflow/{id}/skill` MCP Resources：
+
+```json
+{
+  "mcpServers": {
+    "comfyui-workbench": {
+      "command": "npx",
+      "args": ["-y", "comfyui-workbench-mcp"]
+    }
+  }
+}
+```
+
+- **本机 ComfyUI**：默认零配置自动发现并拉起本机 ComfyUI（可用 `--comfy-url http://127.0.0.1:8188` 指定）。
+- **无本地显卡接入 Comfy Cloud / RunningHub / 自定义反代**：在 DSH「云端配置」面板配好档案后自动共享，或传 `--mode cloud` + 环境变量 `CWB_CLOUD_PROVIDER` / `CWB_CLOUD_ENDPOINT` / `CWB_CLOUD_API_KEY`。
+- **远程 Streamable HTTP 模式**：`comfyui-workbench-mcp --transport http --port 3188 --token <secret>`；多平台现成配置清单见 [packages/mcp/manifests/](packages/mcp/manifests/)。
 
 ---
 
