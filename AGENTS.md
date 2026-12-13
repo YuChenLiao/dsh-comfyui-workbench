@@ -5,7 +5,7 @@
 - 文档索引：[docs/README.md](docs/README.md)
 - 架构与包边界：[docs/architecture.md](docs/architecture.md)
 - IO 引擎 v2 与执行状态机：[docs/execution-and-workflows.md](docs/execution-and-workflows.md)
-- 全量配置（38 项）与 13 条 Entry：[docs/configuration.md](docs/configuration.md)
+- 全量配置（39 项）与 12 条 Entry：[docs/configuration.md](docs/configuration.md)
 - 工程规范、门禁与改动 Checklist：[docs/development.md](docs/development.md)
 - 演进路线图：[docs/roadmap-v0.10-v1.x.md](docs/roadmap-v0.10-v1.x.md)
 

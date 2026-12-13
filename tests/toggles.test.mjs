@@ -16,6 +16,7 @@ process.env.USERPROFILE = isoHome
 process.env.HOME = isoHome
 
 const {
+  effectiveNotifyMode,
   effectiveProgressStream,
   effectiveRunWait,
   readToggles,
@@ -124,4 +125,25 @@ test('runWait 有效值：面板开关 > 配置 > 内置默认 async', () => {
   assert.equal(effectiveRunWait({ runWait: 'async' }, {}), 'async')
   assert.equal(effectiveRunWait({ runWait: 'async' }, { runWait: 'sync' }), 'sync', '面板开了同步就用面板')
   assert.equal(effectiveRunWait({ runWait: 'sync' }, { runWait: 'async' }), 'async', '面板关了自己等也按面板')
+})
+
+test('notifyMode 开关：写入能读回、非法值忽略、null 回退配置且互不污染', () => {
+  reset()
+  assert.deepEqual(writeToggles({ notifyMode: 'done-only' }), { notifyMode: 'done-only' })
+  assert.deepEqual(readToggles(), { notifyMode: 'done-only' })
+
+  fs.writeFileSync(togglesPath(), JSON.stringify({ runWait: 'sync', notifyMode: 'bogus' }), 'utf8')
+  assert.deepEqual(readToggles(), { runWait: 'sync' }, '非法 notifyMode 一律当没写')
+
+  writeToggles({ notifyMode: 'all' })
+  const raw = JSON.parse(fs.readFileSync(togglesPath(), 'utf8'))
+  assert.equal(raw.runWait, 'sync', '改 notifyMode 不该动 runWait')
+  assert.equal(raw.notifyMode, 'all')
+
+  writeToggles({ notifyMode: null })
+  assert.deepEqual(readToggles(), { runWait: 'sync' }, 'null 清掉 notifyMode 覆盖')
+
+  assert.equal(effectiveNotifyMode({ notifyMode: 'off' }, {}), 'off')
+  assert.equal(effectiveNotifyMode({ notifyMode: 'off' }, { notifyMode: 'done-only' }), 'done-only')
+  assert.equal(effectiveNotifyMode({ notifyMode: 'all' }, { notifyMode: 'off' }), 'off')
 })

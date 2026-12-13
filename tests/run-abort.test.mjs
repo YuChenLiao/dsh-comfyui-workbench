@@ -144,6 +144,7 @@ test('comfyui_run：取消后转后台 watcher、保留活跃状态、并发出�
     outputDir: dir,
     timeoutMs: 30_000,
     pollIntervalMs: 20,
+    notifyMode: () => 'done-only',
     overrides: new Map(),
     runs: new RunRegistry(dir),
     index: { add: item => added.push(item), list: () => [], remove: () => {}, dropItems: () => {} },
@@ -174,9 +175,7 @@ test('comfyui_run：取消后转后台 watcher、保留活跃状态、并发出�
   assert.ok(recordBefore !== undefined, '运行记录必须存在')
   assert.notEqual(recordBefore.state, 'unknown', '转后台后不能写成终态 unknown，否则卡片停表')
   assert.equal(recordBefore.state, 'queued', '应保留活跃状态，等 watcher 收敛')
-  assert.ok(notices.length >= 1, '取消后要发一条"已转后台"的通知')
-  assert.match(notices[0], /取消/)
-  assert.match(notices[0], /后台/)
+  assert.equal(notices.length, 0, '转后台瞬间绝不能发 followup 唤醒对话（防止 ABORTED + 提醒引发重复执行）')
 
   // 随后 ComfyUI 跑完：后台 watcher 必须真把图落盘、登记索引、登记交付物并收敛到 done
   completed = true
@@ -190,7 +189,7 @@ test('comfyui_run：取消后转后台 watcher、保留活跃状态、并发出�
   assert.ok(fs.existsSync(recordAfter.artifacts[0].path), '产物必须真实落盘')
   assert.equal(added.length, 1, '产物必须写入资产索引')
   assert.equal(deliverables.length, 1, '产物必须登记交付物')
-  assert.ok(notices.length >= 2, '出图后要发第二条完成通知')
+  assert.equal(notices.length, 1, 'done-only 模式下仅在真正出图完成后提醒一次')
 
   stopAllWatchers()
   fs.rmSync(dir, { recursive: true, force: true })
@@ -280,6 +279,7 @@ test('run_batch：第 1 条等待期间被取消后不提交剩余项、保持�
     outputDir: dir,
     timeoutMs: 30_000,
     pollIntervalMs: 20,
+    notifyMode: () => 'done-only',
     overrides: new Map(),
     runs: new RunRegistry(dir),
     index: { add: () => {}, list: () => [], remove: () => {}, dropItems: () => {} },
@@ -303,9 +303,9 @@ test('run_batch：第 1 条等待期间被取消后不提交剩余项、保持�
   assert.equal(result.aborted, true)
   assert.equal(result.promptIds.length, 1)
   assert.notEqual(deps.runs.get('batch-pid-1')?.state, 'unknown', '转后台条目不能写成 unknown')
-  assert.ok(notices.some(text => /取消/.test(text)), '应发出取消转后台通知')
+  assert.equal(notices.length, 0, '转后台瞬间绝不额外发 followup 唤醒对话')
 
-  // 第 1 条随后完成：BatchCollector 应因 shrinkTotal(1) 立即投递汇总，而不是空等 30 分钟
+  // 第 1 条随后完成：BatchCollector 应因 shrinkTotal(1) 立即投递汇总，而不是空等 60 分钟
   completed = true
   const deadline = Date.now() + 3_000
   while (Date.now() < deadline && deps.runs.get('batch-pid-1')?.state !== 'done') {
@@ -371,7 +371,7 @@ test('rerun：多张同步重跑中途被取消时停止后续提交并保留活
   assert.equal(result.ok, true)
   assert.equal(result.promptIds.length, 1)
   assert.notEqual(deps.runs.get('rerun-pid-1')?.state, 'unknown', '转后台条目不能写成 unknown')
-  assert.ok(notices.some(text => /取消/.test(text)))
+  assert.equal(notices.length, 0, '取消转后台时绝不立即发 followup 唤醒对话')
 
   stopAllWatchers()
   fs.rmSync(dir, { recursive: true, force: true })

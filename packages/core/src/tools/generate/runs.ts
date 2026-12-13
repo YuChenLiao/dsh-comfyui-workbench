@@ -14,7 +14,7 @@ import type { ToolSpec } from '../types.js'
 import type { RunState } from '../../run/registry.js'
 
 /** 允许筛的状态。 */
-const STATES: readonly RunState[] = ['queued', 'running', 'done', 'failed', 'unknown']
+const STATES: readonly RunState[] = ['queued', 'running', 'done', 'failed', 'cancelled', 'unknown']
 
 /** 把一条记录压成工具输出里的形状。 */
 function view(record: ReturnType<ToolDeps['runs']['list']>[number]): Record<string, unknown> {
@@ -55,8 +55,8 @@ export function runsTool(deps: Pick<ToolDeps, 'runs' | 'driver'>): ToolSpec {
       properties: {
         state: {
           type: 'string',
-          enum: ['queued', 'running', 'done', 'failed', 'unknown'],
-          description: '只看某个状态。running 是正在算的，queued 是排队中的（带 queuePosition）。',
+          enum: ['queued', 'running', 'done', 'failed', 'cancelled', 'unknown'],
+          description: '只看某个状态。running 是正在算的，queued 是排队中的（带 queuePosition），cancelled 是被用户手动中断的。',
         },
         batchId: { type: 'string', description: '只看某一批（comfyui_run_batch 提交时给的批次 id）。' },
         limit: { type: 'integer', description: '最多几条，默认 10，上限 50。' },

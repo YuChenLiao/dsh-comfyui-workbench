@@ -1,5 +1,7 @@
 import type { LoggerLike } from '@cwb/core/foundation'
 import type { ToolDeps, ToolExec, ToolSpec } from '@cwb/core/tools'
+import { extractContextEpochV02 } from './compat/v02.js'
+import { extractContextEpochV03, normalizeJsonSchemaForV03 } from './compat/v03.js'
 import { deliverSessionNotice } from './session.js'
 import type { NotifyTarget } from './session.js'
 
@@ -40,18 +42,8 @@ function extractContextEpoch(agent: unknown): string | number | undefined {
   const session = (agent as { session?: unknown }).session
   if (session === null || session === undefined || typeof session !== 'object') return undefined
   const rec = session as Record<string, unknown>
-  for (const key of ['contextEpoch', 'compactionSeq', 'compactionCount', 'epoch']) {
-    const val = rec[key]
-    if (typeof val === 'number' && Number.isFinite(val)) return val
-    if (typeof val === 'string' && val.trim() !== '') return val.trim()
-  }
-  // DSH 0.3.0-alpha.1 `Session.surface.replaceGeneration`：每次压缩替换节点时单调递增。
-  const surface = rec.surface
-  if (surface !== null && surface !== undefined && typeof surface === 'object') {
-    const gen = (surface as { replaceGeneration?: unknown }).replaceGeneration
-    if (typeof gen === 'number' && Number.isFinite(gen)) return `surface:${gen}`
-  }
-  return undefined
+  // 优先走 DSH 0.3.x（surface.replaceGeneration），未命中再回退 DSH 0.2.x 遗留字段。
+  return extractContextEpochV03(rec) ?? extractContextEpochV02(rec)
 }
 
 /**
@@ -95,12 +87,12 @@ export function wrapToolForDsh(
   const existingOutput = (spec as { output?: DshToolOutput }).output
   const rawSchema = existingOutput?.schema ?? spec.outputSchema ?? { type: 'object', additionalProperties: true }
   const output: DshToolOutput = {
-    schema: sanitizeLosslessJson(rawSchema) as Record<string, unknown>,
+    schema: normalizeJsonSchemaForV03(sanitizeLosslessJson(rawSchema)) as Record<string, unknown>,
     render: existingOutput?.render ?? ((_args, value) => [
       { type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) },
     ]),
   }
-  const parameters = sanitizeLosslessJson(spec.parameters) as Record<string, unknown>
+  const parameters = normalizeJsonSchemaForV03(sanitizeLosslessJson(spec.parameters)) as Record<string, unknown>
 
   return {
     ...spec,
@@ -128,6 +120,7 @@ export function wrapToolForDsh(
       const cleanExec: ToolExec = {
         ...(exec?.callId === undefined ? {} : { callId: exec.callId }),
         ...(exec?.signal === undefined ? {} : { signal: exec.signal }),
+        // 注：DSH 0.3.0 `ToolRunContext` 不提供 `onProgress`；此处仅透传单测或自定义宿主显式注入的回调。
         ...(exec?.onProgress === undefined ? {} : { onProgress: exec.onProgress }),
         ...(sessionDir === undefined ? {} : { sessionDir }),
         ...(outputDir === undefined ? {} : { outputDir }),

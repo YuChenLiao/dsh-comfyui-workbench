@@ -46,7 +46,7 @@
 
 ## 服务、进度、取消接管、超时与自检
 
-- **等待与取消接管**：提交自动拉起（不手动 kill），一次出图实测中位 115 秒、最长 336 秒。默认 `runWait: async`，结果经 `Agent.followup` 推回对话；需即时落盘入本轮交付物（`deliverables/presented`，仅回合开放时写入）可传 `wait: true`。若同步等待期间宿主取消（`AbortSignal`），插件立即停止等待并将活跃任务转入后台继续收图与通知（`run_batch`/`rerun` 同步取消立即停止后续提交）。
+- **等待、提醒与中断边界**：提交自动拉起（不手动 kill），一次出图实测中位 115 秒、最长 336 秒，高清/视频任务常需 5~15 分钟，建议走默认 `runWait: async`（不要传短 `wait` 去硬撞宿主工具超时）。后台盯守上限默认 60 分钟，由后台自动收图落盘、登记相册与刷新对话卡片；后台主动提醒策略由 `notifyMode` 控制（默认 `off` 静默不唤醒，可选 `done-only` 或 `all`）。返回 `pending`/`detached` 后**禁止重复提交新任务**；若任务被用户从面板或 ComfyUI 中断（`cancelled` / `execution_interrupted`），绝不自动重试，等待用户下一步指示。同步等待期间宿主取消（`AbortSignal`）会静默转入后台继续收图（`run_batch`/`rerun` 同步取消立即停止后续提交）。
 - **下载超时与容错**：取图超时独立归为 `output_timeout`（受 `viewTimeoutMs` 与等待预算收窄约束，不误判为 `comfy_unreachable`）；同步期下载超时同样转后台继续拉取，或由模型提示用户用 `promptId` 续查 / 去 ComfyUI `output` 目录直接取回。
 - **进度与潜空间预览**：`progressStream` 默认开启，面板与出图工具共用按 `clientId` 复用的 `/ws` 连接，实时更新 `/run-status` 进度与 `/run-preview` 内存预览帧（零落盘）。
 - **排障与体检**：升级节点或新增模型后用 `comfyui_workflow { audit: true }` 一次查清 `dead`（缺节点）与 `degraded`（缺模型 + 替代建议）；需要搜索本机已安装节点用 `comfyui_node_search`（元数据为英文）；`GET /doctor` 也会显式暴露宿主契约异常（`HostContractError`）。

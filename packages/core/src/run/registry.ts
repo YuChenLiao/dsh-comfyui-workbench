@@ -20,7 +20,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 /** 一条运行的状态。 */
-export type RunState = 'queued' | 'running' | 'done' | 'failed' | 'unknown'
+export type RunState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'unknown'
 
 /** 缓存的一帧预览图（内存态，不落盘）。 */
 export interface CachedPreview {
@@ -231,7 +231,7 @@ export class RunRegistry {
     Object.assign(current, patch)
     // 进终态就丢掉预览帧：再没有谁会看"上一张已经画完的中间态"。
     const state = (patch as { state?: unknown }).state
-    if (state === 'done' || state === 'failed' || state === 'unknown') this.previews.delete(promptId)
+    if (state === 'done' || state === 'failed' || state === 'cancelled' || state === 'unknown') this.previews.delete(promptId)
     this.scheduleFlush()
   }
 

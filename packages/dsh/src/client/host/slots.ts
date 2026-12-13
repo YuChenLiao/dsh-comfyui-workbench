@@ -1,14 +1,14 @@
 import { createHostContractCollector, describeActual, HostContractError } from '@cwb/core/foundation/contract-error'
 import type { HostContractIssue, HostContractSeverity } from '@cwb/core/foundation/contract-error'
+import { mountSidebarV02, TAB_ID } from './compat/v02.js'
+import { mountSidebarV03, SIDEBAR_RIGHT_KIND, SIDEBAR_RIGHT_TAB_ID } from './compat/v03.js'
+import type { WorkbenchEntryHandlers } from './compat/types.js'
 import { composerStatusPropsFrom, inputDockPropsFrom, toolViewPropsFrom } from './props.js'
 import type { ComposerStatusProps, InputDockProps, ToolViewProps } from './props.js'
-import type {
-  BetterSidebarLike,
-  ClientHostContext,
-  SidebarRightLike,
-  SidebarRightTabRegistryLike,
-  SlotRegistryLike,
-} from './types.js'
+import type { ClientHostContext, SlotRegistryLike } from './types.js'
+
+export { SIDEBAR_RIGHT_KIND, SIDEBAR_RIGHT_TAB_ID, TAB_ID }
+export type { WorkbenchEntryHandlers }
 
 const clientContracts = createHostContractCollector()
 
@@ -29,29 +29,6 @@ export function clearClientHostContractIssues(): void {
 
 /** 主面板 id（`sidebar.panellist` 与 `main` 的 key 必须一致，否则点图标切不过去）。 */
 export const PANEL_ID = 'comfyui-workbench'
-
-/**
- * better-sidebar 页签 id（DSH 0.2.x）。
- *
- * better-sidebar 在 localStorage 的 prefs.tabsEnabled 里按这个 id 记"启用/禁用"
- * （`isTabEnabled = prefs.tabsEnabled[id] !== false`）。历史 id（`:assets`）可能
- * 被写成 false 过，那样无论怎么注册都不会出现 —— 换一个干净的 id，默认即启用。
- */
-export const TAB_ID = 'comfyui-workbench:workbench'
-
-/** DSH 0.3.0-alpha.1+ 内置右侧栏的页签类型实现 id 与 kind。 */
-export const SIDEBAR_RIGHT_TAB_ID = 'dsh-comfyui-workbench:workbench'
-export const SIDEBAR_RIGHT_KIND = 'comfyui-workbench'
-
-/** 挂载工作台入口所需的渲染与文案回调。 */
-export interface WorkbenchEntryHandlers {
-  title: () => string
-  description: () => string
-  renderTabIcon: (size?: number) => unknown
-  renderPanelIcon: (props?: { size?: number }) => unknown
-  renderTab: (props?: { visible?: boolean }) => unknown
-  renderMain: () => unknown
-}
 
 /** 通用槽位注册参数（供 v0.9.0 扩展槽位复用）。 */
 export interface SlotMountOptions {
@@ -126,231 +103,31 @@ function mountSlot(
   return true
 }
 
-function resolveSidebarRightVisible(tabProps: Record<string, unknown> | undefined): boolean {
-  if (tabProps === undefined || tabProps === null) return true
-  const useTabInfo = tabProps.useTabInfo
-  if (typeof useTabInfo === 'function') {
-    try {
-      const info = (useTabInfo as () => { tab?: { visible?: unknown } } | undefined)()
-      if (typeof info?.tab?.visible === 'boolean') return info.tab.visible
-    } catch {
-      // 拿不到 tabInfo 时退回 visible 属性
-    }
-  }
-  return tabProps.visible !== false
-}
-
-function attachScopeEffect(
-  scope: { effect?: (run: () => void | (() => void), label?: string) => void },
-  label: string,
-  register: () => () => void,
-): void {
-  if (typeof scope.effect === 'function') {
-    scope.effect(register, label)
-  } else {
-    register()
-  }
-}
-
 /**
- * 挂载工作台的宿主入口：
- *   1. DSH 0.3.0-alpha.1+：`sidebarRight` + `sidebarRightTabs` + `sidebar.right.pane.tab`
- *   2. DSH 0.2.x：`betterSidebar.registerTab`（可选注入 + `scope.effect` 降级）
- *   3. `sidebar.panellist` 图标与 `main` 主面板
+ * 挂载工作台的宿主入口（按能力探测组合 `./compat/v03.ts` 与 `./compat/v02.ts`）：
+ *   1. DSH 0.3.x：`sidebarRight` + `sidebarRightTabs` + `sidebar.right.pane.tab`
+ *   2. DSH 0.2.x：`betterSidebar.registerTab`
+ *   3. 共用入口：`sidebar.panellist` 图标与 `main` 主面板
  */
 export function mountWorkbenchEntries(
   ctx: ClientHostContext,
   handlers: WorkbenchEntryHandlers,
 ): { openSidebar: () => boolean } {
-  // 0.2.x better-sidebar 与 0.3.0-alpha.1+ sidebarRight 均为可选宿主能力：未安装时 inject 不激活。
-  let sidebar: BetterSidebarLike | null = null
-  let sidebarRight: SidebarRightLike | null = null
+  const sidebarDeps = {
+    handlers,
+    resolveSlots,
+    recordContractError: (error: HostContractError, severity: HostContractSeverity = 'degraded') => {
+      recordClientContractError(error, severity)
+    },
+  }
+  const sidebarV03 = mountSidebarV03(ctx, sidebarDeps)
+  const sidebarV02 = mountSidebarV02(ctx, sidebarDeps)
 
   const openSidebar = (): boolean => {
-    if (sidebarRight !== null) {
-      try {
-        // 0.3.0-alpha.1 中仅当对话处于主列（mounted !== undefined）时才可在右侧栏打开页签
-        const mounted = typeof sidebarRight.mounted?.getSnapshot === 'function'
-          ? sidebarRight.mounted.getSnapshot()
-          : 'unknown'
-        if (mounted === undefined) return false
-        sidebarRight.openTab(SIDEBAR_RIGHT_KIND)
-        return true
-      } catch (error) {
-        recordClientContractError(new HostContractError({
-          surface: 'client',
-          capability: 'sidebarRight',
-          feature: 'openTab',
-          expected: 'openTab(kind) without error',
-          actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
-        }), 'degraded')
-        return false
-      }
-    }
-    if (sidebar === null) return false
-    try {
-      sidebar.openTab({ type: TAB_ID })
-      return true
-    } catch (error) {
-      recordClientContractError(new HostContractError({
-        surface: 'client',
-        capability: 'betterSidebar',
-        feature: 'openTab',
-        expected: 'openTab({ type: string }) without error',
-        actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
-      }), 'degraded')
-      return false
-    }
+    if (sidebarV03.isActive()) return sidebarV03.open()
+    if (sidebarV02.isActive()) return sidebarV02.open()
+    return false
   }
-
-  ctx.inject?.(['sidebarRight', 'sidebarRightTabs'], scope => {
-    const bag = (scope ?? {}) as Record<string, unknown>
-    const right = (scope?.sidebarRight ?? scope?.get?.('sidebarRight')) as Partial<SidebarRightLike> | undefined
-    const tabs = (scope?.sidebarRightTabs ?? scope?.get?.('sidebarRightTabs')) as Partial<SidebarRightTabRegistryLike> | undefined
-    const hasExplicitKey = 'sidebarRight' in bag || 'sidebarRightTabs' in bag
-    if (right === undefined && tabs === undefined && !hasExplicitKey) return
-
-    if (right === undefined || right === null || typeof right.openTab !== 'function') {
-      const feature = right === undefined || right === null ? 'service' : 'openTab'
-      const err = new HostContractError({
-        surface: 'client',
-        capability: 'sidebarRight',
-        feature,
-        expected: 'object({ openTab: fn })',
-        actual: describeActual(right),
-      })
-      recordClientContractError(err, 'degraded')
-      console.warn(err.message)
-      return
-    }
-    if (tabs === undefined || tabs === null || typeof tabs.register !== 'function') {
-      const feature = tabs === undefined || tabs === null ? 'service' : 'register'
-      const err = new HostContractError({
-        surface: 'client',
-        capability: 'sidebarRightTabs',
-        feature,
-        expected: 'object({ register: fn })',
-        actual: describeActual(tabs),
-      })
-      recordClientContractError(err, 'degraded')
-      console.warn(err.message)
-      return
-    }
-
-    attachScopeEffect(scope, 'comfyui-workbench: sidebar-right tab', () => {
-      let disposeTab: (() => void) | undefined
-      let disposeSlot: (() => void) | void
-      try {
-        disposeTab = tabs.register!({
-          id: SIDEBAR_RIGHT_TAB_ID,
-          kind: SIDEBAR_RIGHT_KIND,
-          multiple: false,
-          priority: 'extension',
-          title: () => handlers.title(),
-          guide: [{
-            id: 'workbench',
-            order: 40,
-            title: handlers.title,
-            description: handlers.description,
-            icon: (props?: { size?: number }) => handlers.renderTabIcon(props?.size),
-          }],
-        })
-        sidebarRight = right as SidebarRightLike
-      } catch (error) {
-        recordClientContractError(new HostContractError({
-          surface: 'client',
-          capability: 'sidebarRightTabs',
-          feature: 'register()',
-          expected: 'disposer function',
-          actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
-        }), 'degraded')
-        return () => {}
-      }
-
-      let targetSlots: SlotRegistryLike | undefined
-      try {
-        targetSlots = resolveSlots(scope as ClientHostContext) ?? resolveSlots(ctx)
-      } catch {
-        targetSlots = undefined
-      }
-      if (targetSlots !== undefined) {
-        try {
-          disposeSlot = targetSlots.inject('sidebar.right.pane.tab', () => targetSlots!.register(
-            { name: 'sidebar.right.pane.tab', key: SIDEBAR_RIGHT_TAB_ID },
-            (tabProps: Record<string, unknown> = {}) => handlers.renderTab({
-              visible: resolveSidebarRightVisible(tabProps),
-            }),
-          ))
-        } catch (error) {
-          recordClientContractError(new HostContractError({
-            surface: 'client',
-            capability: 'slots',
-            feature: 'inject(sidebar.right.pane.tab)',
-            expected: 'successful slot registration',
-            actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
-          }), 'degraded')
-        }
-      }
-
-      return () => {
-        sidebarRight = null
-        if (typeof disposeSlot === 'function') disposeSlot()
-        disposeTab?.()
-      }
-    })
-  })
-
-  ctx.inject?.(['betterSidebar'], scope => {
-    const bag = (scope ?? {}) as Record<string, unknown>
-    const service = (scope?.betterSidebar ?? scope?.get?.('betterSidebar')) as Partial<BetterSidebarLike> | undefined
-    if (service === undefined && !('betterSidebar' in bag)) return
-
-    if (service === undefined || service === null || typeof service.registerTab !== 'function' || typeof service.openTab !== 'function') {
-      const feature = service === undefined || service === null
-        ? 'service'
-        : typeof service.registerTab !== 'function'
-          ? 'registerTab'
-          : 'openTab'
-      const err = new HostContractError({
-        surface: 'client',
-        capability: 'betterSidebar',
-        feature,
-        expected: 'object({ registerTab: fn, openTab: fn })',
-        actual: describeActual(service),
-      })
-      recordClientContractError(err, 'degraded')
-      console.warn(err.message)
-      return
-    }
-
-    attachScopeEffect(scope, 'comfyui-workbench: better-sidebar tab', () => {
-      try {
-        const dispose = service.registerTab!({
-          id: TAB_ID,
-          title: handlers.title,
-          description: handlers.description,
-          icon: handlers.renderTabIcon,
-          order: 40,
-          single: true,
-          component: handlers.renderTab,
-        })
-        sidebar = service as BetterSidebarLike
-        return () => {
-          sidebar = null
-          dispose()
-        }
-      } catch (error) {
-        recordClientContractError(new HostContractError({
-          surface: 'client',
-          capability: 'betterSidebar',
-          feature: 'registerTab()',
-          expected: 'disposer function',
-          actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
-        }), 'degraded')
-        return () => {}
-      }
-    })
-  })
 
   const slots = resolveSlots(ctx)
   if (slots === undefined) {

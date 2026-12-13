@@ -151,7 +151,7 @@ test('生产路由 POST /run：把有效盯守预算回给调用方（timeoutMs 
   const payload = JSON.parse(res.body)
   assert.equal(payload.ok, true)
   const notes = (payload.notes ?? []).join(' ')
-  assert.match(notes, /后台盯守 30 分钟/, `要比下限抬到 30 分钟并写回来，实际：${notes}`)
+  assert.match(notes, /后台盯守 60 分钟/, `要比下限抬到 60 分钟并写回来，实际：${notes}`)
   assert.match(notes, /只放宽不收紧/, `被抬高时要说清，实际：${notes}`)
 
   // 传得比下限大时照用

@@ -75,8 +75,6 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
   const [error, setError] = useState<string>('')
   /** 面板开关：`null` 表示还没拿到（或这个部署不给改）。 */
   const [toggles, setToggles] = useState<TogglesView | null>(null)
-  /** 组件开关状态；组件 `tool.sync-wait` 关掉时不显示「同步等结果」这个开关。 */
-  const [components, setComponents] = useState<Record<string, boolean> | null>(null)
   /** 体检状态与结果。 */
   const [auditBusy, setAuditBusy] = useState(false)
   const [audit, setAudit] = useState<WorkflowAudit | null>(null)
@@ -125,7 +123,6 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
       .then(([data, config]) => {
         setItems(data.workflows)
         setToggles(config?.toggles ?? null)
-        setComponents(config?.components ?? null)
         setError('')
       })
       .catch(reason => setError(reason instanceof Error ? reason.message : String(reason)))
@@ -417,7 +414,6 @@ export function WorkflowAdmin({ t, visible, goToConversation }: WorkflowAdminPro
         <SettingsDrawer
           t={t}
           toggles={toggles}
-          components={components}
           onTogglesChange={setToggles}
           onNotice={setNotice}
           onError={setError}

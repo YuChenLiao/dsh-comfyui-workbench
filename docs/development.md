@@ -9,13 +9,13 @@
 ```text
 .
 ├── package.json                        # 根发布壳（dependencies 为空，含 15 个 exports 与全量 test 脚本）
-├── cordis.patch.yml                    # DSH profile 挂载声明（13 条 entry，通过 &cwf 共享 38 项配置）
+├── cordis.patch.yml                    # DSH profile 挂载声明（12 条 entry，通过 &cwf 共享 39 项配置）
 ├── eslint.config.mjs                   # 工作区边界与宿主隔离 AST 实时校验
 ├── pnpm-workspace.yaml                 # 工作区包声明（packages/*）
 ├── tsconfig.base.json / tsconfig.json  # TS Project References 基础配置
 ├── lib/                                # 发布态自包含构建产物（入仓；build.mjs 生成并校验零外部依赖）
 │   ├── index.js / client.js            # 包根服务端入口 + 浏览器端 __ModuleLoader__ 产物
-│   ├── entries/*.js                    # 12 条可独立开关的组件入口
+│   ├── entries/*.js                    # 11 条可独立开关的组件入口
 │   └── {workflow,store,run,comfy}.js   # 稳定域产物（供脚本与测试导入）
 ├── data/                               # 随包只读元数据（danbooru / atlas / costumes / poses / characters）+ NOTICE.md
 ├── packages/

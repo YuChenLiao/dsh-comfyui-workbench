@@ -72,7 +72,7 @@ Restart DSH after installing.
 
 | Plugin Version | Verified DSH / Cordis Versions | ComfyUI Ecosystems | Node | Notes |
 | --- | --- | --- | --- | --- |
-| `0.10.x` | DSH `0.2.2-rc.5` (Cordis `4.0.2`) / `0.2.3-alpha.2` (Cordis `4.2.0-alpha.1`) / `0.3.0-alpha.1` (Cordis `4.2.0-alpha.4`) | Checkpoint / UNET / Flux / Video | `>= 20` | Current release; single-package npm install; supports both `0.3.0-alpha.1` `sidebarRight` and `0.2.x` `dsh-better-sidebar` (both optional) |
+| `0.10.x` | DSH `0.2.2-rc.5` (Cordis `4.0.2`) / `0.2.3-alpha.2` (Cordis `4.2.0-alpha.1`) / `0.3.0-rc.1` (Cordis `4.2.0`) | Checkpoint / UNET / Flux / Video | `>= 20` | Current release; `engines.dsh: ">=0.2.2-rc.5 <0.4.0"`; physically isolated `compat/v02.ts` & `compat/v03.ts` adapters with capability-based switching, Native + PTC tool schemas, React 18/19, and `sidebarRight` / `dsh-better-sidebar` |
 | `0.9.x` | DSH `0.2.2-rc.5` / `0.2.3-alpha.2` | Checkpoint | `>= 20` | Legacy line (supports both `Symbol.for('cordis.root')` and `ctx.root`) |
 
 ---
@@ -89,7 +89,7 @@ Restart DSH after installing.
 
 ## Common Settings & Quick Reference
 
-Works out of the box with defaults. Full 38-field reference is in [docs/configuration.md](docs/configuration.md):
+Works out of the box with defaults. Full 39-field reference is in [docs/configuration.md](docs/configuration.md):
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -140,7 +140,7 @@ See [docs/architecture.md](docs/architecture.md) and [docs/README.md](docs/READM
 
 - **[docs/README.md](docs/README.md)**: Documentation index & reading paths (Chinese)
 - **[docs/panels-and-materials.md](docs/panels-and-materials.md)**: Five panels, `cwb-material-pack/v1` open contract & write guardrails, Danbooru, terminal & artifacts (Chinese)
-- **[docs/configuration.md](docs/configuration.md)**: Full 38-field configuration reference, env vars, 13 entries, 14 components & migration (Chinese)
+- **[docs/configuration.md](docs/configuration.md)**: Full 39-field configuration reference, env vars, 12 entries, 13 components & migration (Chinese)
 - **[docs/architecture.md](docs/architecture.md)**: Lightweight Monorepo topology, 12-domain DAG, anti-corruption boundaries & standalone `@cwb/core` (Chinese)
 - **[docs/execution-and-workflows.md](docs/execution-and-workflows.md)**: Workflow IO inference, live progress, cancellation & timeout state machine (Chinese)
 - **[docs/development.md](docs/development.md)**: Directory layout, scripts, gate matrix & npm publishing workflow (Chinese)

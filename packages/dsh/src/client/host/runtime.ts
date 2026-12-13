@@ -1,5 +1,7 @@
 import { describeActual, HostContractError } from '@cwb/core/foundation/contract-error'
 import { activeLocaleOf } from '../i18n.js'
+import { navigateToConversationV02 } from './compat/v02.js'
+import { tryNavigateToConversationV03 } from './compat/v03.js'
 import { PANEL_ID, recordClientContractError } from './slots.js'
 import type { ClientHostContext, LayoutServiceLike } from './types.js'
 
@@ -34,23 +36,15 @@ function resolveLayout(ctx: ClientHostContext): LayoutServiceLike | undefined {
 /**
  * 跳到会话面板（相册里的"加入当前对话"依赖它；面板服务缺席时由粘贴路径自行兜底）。
  *
- * DSH 0.3.0-alpha.1+ 中 `layout.panelInfo` 约定 `activePanelId === null` 表示对话视图
- * （传 `'conversation'` 会导致 `data-global-panel` 误亮并让 `sidebarRight.mounted` 变成 `undefined`）；
- * DSH 0.2.x 无 `panelInfo` 时仍沿用 `'conversation'`。
+ * 具体实现物理隔离在 `./compat/v03.ts`（`panelInfo` + `selectPanel(null)`）与
+ * `./compat/v02.ts`（`selectPanel('conversation')`），按能力探测自动切换。
  */
 export function navigateToConversation(ctx: ClientHostContext): void {
   try {
     const layout = resolveLayout(ctx)
     if (layout?.selectPanel === undefined) return
-    if (layout.panelInfo !== undefined) {
-      layout.selectPanel(null)
-      return
-    }
-    try {
-      layout.selectPanel('conversation')
-    } catch {
-      layout.selectPanel(null)
-    }
+    if (tryNavigateToConversationV03(layout)) return
+    navigateToConversationV02(layout)
   } catch {
     // 面板服务缺席时由粘贴路径自行兜底
   }

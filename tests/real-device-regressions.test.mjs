@@ -120,6 +120,7 @@ async function waitFor(predicate, { timeoutMs = 4_000, intervalMs = 25 } = {}) {
 
 test('P0-1 + P1-3：grid 模式合并顶层 vars（grid 覆盖同名键）、写入 tags 至 sidecar 与索引并回显 effectiveVars', async () => {
   const { deps, submitted, indexed } = makeDeps()
+  deps.notifyMode = () => 'all'
   const notices = []
   const tool = runBatchTool(deps)
 
@@ -228,6 +229,7 @@ test('P0-2：wait 超时后后台 watcher 自动接管取图登记；续查 comf
       }
     },
   })
+  deps.notifyMode = () => 'all'
 
   const tool = runTool(deps)
   // 1) 短 wait 超时：返回 pending + detached，记录保留活跃态，后台 watcher 接管

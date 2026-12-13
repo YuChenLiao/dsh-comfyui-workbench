@@ -14,6 +14,7 @@ import { get, post, postOrDelete, route } from '../../../http/route-def.js'
 import type { RouteDef, RouteHandler } from '../../../http/route-def.js'
 import { sendJson } from '../../../http/respond.js'
 import { removeWorkflow } from '@cwb/core/workflow'
+import { markInterrupted, stopWatcher } from '@cwb/core/run'
 import { createRerunHandler, createRunHandler } from './run-api.js'
 import type { ArtifactIndexSink } from './run-api.js'
 import { handleServiceDiscover, handleServiceStart, handleServiceStatus, handleServiceStop } from './service-api.js'
@@ -425,10 +426,30 @@ export function createWorkflowRoutes(deps: WorkflowRouteDeps): WorkflowRoutes {
           active,
         })
       }),
-      // 中断当前任务。
+      // 中断当前任务：立刻标为 cancelled、停掉后台 watcher 并记入中断表，绝不往对话发失败提醒。
       '/interrupt': post(async (_url: URL, res: ServerResponse) => {
         try {
           const sent = driver !== undefined ? await driver.runs.interrupt() : await client.interrupt()
+          if (sent) {
+            const active = (driver !== undefined
+              ? driver.runs.list({ state: 'running', limit: 20 })
+              : runs.list({ state: 'running', limit: 20 })) as Array<{ promptId?: unknown }>
+            for (const row of active) {
+              const pid = typeof row.promptId === 'string' ? row.promptId : ''
+              if (pid === '') continue
+              markInterrupted(pid)
+              const patch = {
+                state: 'cancelled',
+                finishedAt: Date.now(),
+                queuePosition: undefined,
+                progress: undefined,
+                error: { code: 'execution_interrupted', message: '任务已被用户手动中断。' },
+              }
+              if (driver !== undefined) driver.runs.recordUpdate(pid, patch)
+              else runs.update(pid, patch)
+              stopWatcher(pid, { cancelled: true })
+            }
+          }
           sendJson(res, 200, sent
             ? { ok: true }
             : { ok: false, message: '中断请求没发出去：ComfyUI 连不上或被拒绝。' })

@@ -102,20 +102,6 @@ test('不传 wait 时按配置 runWait 决定：sync 真的等，async 立刻返
   fs.rmSync(async_._dir, { recursive: true, force: true })
 })
 
-test('组件 tool.sync-wait 关掉时 rerun 也不等（即使配置是 sync）', async () => {
-  const deps = makeDeps({ neverDone: true })
-  const sidecar = writeSidecar(deps._dir, 'off.png.json', { workflowId: 'wf', vars: { seed: 7 } })
-  const result = await rerunTool({
-    ...deps,
-    runWaitMaxMs: 300,
-    runWait: () => 'sync',
-    syncWait: false,
-  }).execute({ from: sidecar })
-  assert.equal(result.ok, true)
-  assert.equal(deps._polls(), 0, '组件关掉 = 一律异步')
-  fs.rmSync(deps._dir, { recursive: true, force: true })
-})
-
 test('从 sidecar 复现：参数逐键沿用', async () => {
   const deps = makeDeps()
   const sidecar = writeSidecar(deps._dir, 'a.png.json', {

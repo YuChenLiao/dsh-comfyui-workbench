@@ -146,6 +146,7 @@ flowchart LR
 
 | 错误码（`code`） | 典型成因 | `isRetryable` | 放弃后 `finalStateOf` | 同步 `waitForRun` 行为 |
 | --- | --- | --- | --- | --- |
+| `execution_interrupted` / `cancelled` | 用户在面板或 ComfyUI 主动中断 | `false`（立即放弃） | `cancelled`（中性终态，绝不唤醒对话） | 直接抛出，工具返回 `cancelled: true` 并禁止自动重试 |
 | `execution_failed` | ComfyUI 执行报错（OOM / 缺模型等，附 `FailureKind`） | `false`（立即放弃） | `failed` | 直接抛出 |
 | `auth_failed` | 反向代理 / 鉴权失败（HTTP 401/403） | `false`（立即放弃） | `failed` | 直接抛出 |
 | `output_timeout` | 取产物超过 `viewTimeoutMs` 或等待预算 | `false`（不重试放大） | `failed`（`giveUpMessage` 提示去 `output/` 或调大 `viewTimeoutMs`） | 转为 `pending`（`reason: 'output_timeout'`）交后台继续拉取 |
@@ -153,4 +154,4 @@ flowchart LR
 | `output_unreadable` | `/view` HTTP 错误或文件为空 | `true`（上限 `6`） | `failed` | 重试 6 次后抛出 |
 | `comfy_unreachable` / 5xx | 网络抖动 / ComfyUI 重启窗口 | `true`（上限 `6`） | `unknown` | 6 次内转 `unknown` 并返 `pending` 供续查 |
 
-> 后台 `sweepRun` 兜底预算 `sweepBudgetOf(timeoutMs)` 下限固定为 `SWEEP_MIN_BUDGET_MS = 30 分钟`（`Math.max(30 * 60_000, timeoutMs)`），防止较短的单次 HTTP 超时把正常出图提前截断为 `unknown`。
+> 后台 `watchRun` / `sweepRun` / `BatchCollector` 默认最长盯守预算与 `sweepBudgetOf(timeoutMs)` 下限均统一为 `BG_WATCH_MAX_MS = SWEEP_MIN_BUDGET_MS = 60 分钟`（`Math.max(60 * 60_000, timeoutMs)`），防止长耗时高清/视频任务或连续多张排队被提前截断为 `unknown`。后台主动提醒由 `notifyMode` 控制（默认 `off` 静默后台收图，绝不主动唤醒对话）。

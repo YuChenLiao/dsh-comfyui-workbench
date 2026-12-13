@@ -13,7 +13,6 @@ import { apply as applyDanbooru } from './entries/danbooru.js'
 import { apply as applyEdit } from './entries/edit.js'
 import { apply as applyGallery } from './entries/gallery.js'
 import { apply as applyGenerate } from './entries/generate.js'
-import { apply as applySyncWait } from './entries/sync-wait.js'
 import { apply as applyTerminal } from './entries/terminal.js'
 import { apply as applyTags } from './entries/tags.js'
 import { apply as applyPoses } from './entries/poses.js'
@@ -121,9 +120,6 @@ export function applyAll(ctx: HostContext, config: unknown): Runtime {
   applyMaterials(ctx, config)
   applyGenerate(ctx, config)
   applyEdit(ctx, config)
-  // sync-wait 不注册任何东西，但得在这里也走一遍：否则它的 apply 写坏了
-  // （签名不对、抛错）只有 tsc 挡得住，没有任何测试路径会装载它。
-  applySyncWait(ctx, config)
   applyDanbooru(ctx, config)
   applyTerminal(ctx, config)
   return rt
@@ -150,7 +146,7 @@ export { queryItems } from '@cwb/core/assets'
 export { collectImages } from '@cwb/core/assets'
 export { scanRoot, clearScanCache } from '@cwb/core/assets'
 export { adviceFor, classifyFailure, modelNameIn } from '@cwb/core/comfy'
-export { describeNodeErrors, executionFailed } from '@cwb/core/comfy'
+export { describeNodeErrors, executionFailed, executionInterrupted, isInterruptedHistory } from '@cwb/core/comfy'
 export type { FailureKind } from '@cwb/core/comfy'
 export { NodeIndex } from '@cwb/core/comfy'
 export { watchProgress } from '@cwb/core/comfy'
@@ -177,10 +173,10 @@ export { auditWorkflows } from '@cwb/core/tools'
 export { workflowTool } from '@cwb/core/tools'
 export { ComfyClient } from '@cwb/core/comfy'
 export { RunRegistry } from '@cwb/core/run'
-export { sweepRun, watchRun } from '@cwb/core/run'
+export { clearInterrupted, formatNoticeEnvelope, hasWatcher, isInterrupted, markInterrupted, NOTICE_HEADER, stopAllWatchers, stopWatcher, sweepRun, watchRun } from '@cwb/core/run'
 export { BatchCollector } from '@cwb/core/run'
 export type { SettledRun } from '@cwb/core/run'
-export { codeOf, codeOrDefault, finalStateOf, giveUpMessage, isFatalRunError, isRetryable, SWEEP_MIN_BUDGET_MS, sweepBudgetOf, TRANSIENT_FINAL_STATE, TRANSIENT_LIMIT } from '@cwb/core/run'
+export { BG_WATCH_MAX_MS, codeOf, codeOrDefault, finalStateOf, giveUpMessage, isFatalRunError, isRetryable, SWEEP_MIN_BUDGET_MS, sweepBudgetOf, TRANSIENT_FINAL_STATE, TRANSIENT_LIMIT } from '@cwb/core/run'
 export { waitForRun } from '@cwb/core/run'
 export type { RunRecord, RunState } from '@cwb/core/run'
 export { COSTUME_ANIME_ORIGIN, COSTUME_ANIME_PATH, COSTUME_PATH } from './entries/costumes.js'
@@ -196,8 +192,8 @@ export function runTool(deps: ToolDeps): DshToolSpec {
 }
 export { createGalleryRoutes } from './components/panel-gallery/server/routes.js'
 export { probeWorkspace, resolveOutputDir, sessionWorkspaceDir, workspaceDirOf } from './host/workspace.js'
-export { effectiveProgressStream, effectiveRunWait, readToggles, resetToggleCache, togglesPath, writeToggles } from '@cwb/core/foundation'
-export type { TogglePatch, Toggles } from '@cwb/core/foundation'
+export { effectiveNotifyMode, effectiveProgressStream, effectiveRunWait, readToggles, resetToggleCache, togglesPath, writeToggles } from '@cwb/core/foundation'
+export type { NotifyMode, TogglePatch, Toggles } from '@cwb/core/foundation'
 export { isAuthorized } from '@cwb/core/authz'
 export { clearRootsCache, rootsOf } from '@cwb/core/authz'
 export { foldPathCase, isExcludedPath, resolveOutputDir as resolveOutputPath } from '@cwb/core/foundation'

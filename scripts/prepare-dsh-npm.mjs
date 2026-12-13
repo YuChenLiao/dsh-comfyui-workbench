@@ -44,7 +44,6 @@ const ENTRY_NAMES = [
   'materials',
   'generate',
   'edit',
-  'sync-wait',
   'danbooru',
   'terminal',
 ]
@@ -118,7 +117,7 @@ const jobs = [
     platform: 'browser',
     target: 'chrome120',
     jsx: 'automatic',
-    external: ['react', 'react-dom', 'react/jsx-runtime'],
+    external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
     plugins: [coreInlinePlugin],
     banner: {
       js: `window.__ModuleLoader__.load({ id: "${PKG_NAME}", factory: (require) => { var module = { exports: {} }; var exports = module.exports;`,
@@ -198,6 +197,7 @@ assertPublishExportsAndSpecifiers(args.out, publishPkg, [
   'sharp',
   'react',
   'react-dom',
+  'react-dom/client',
   'react/jsx-runtime',
 ])
 assert.match(fs.readFileSync(path.join(args.out, 'lib', 'client.js'), 'utf8'), new RegExp(`id:\\s*"${PKG_NAME}"`))

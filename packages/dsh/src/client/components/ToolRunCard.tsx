@@ -15,7 +15,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { fileUrl } from '../api.js'
+import { API, fileUrl } from '../api.js'
 import type { ToolViewProps } from '../host/props.js'
 import CARD_CSS from './ToolRunCard.css'
 
@@ -47,6 +47,8 @@ interface ToolResultItem {
 interface ToolResult {
   ok?: boolean
   pending?: boolean
+  cancelled?: boolean
+  code?: string
   promptId?: string
   promptIds?: unknown[]
   submitted?: number
@@ -93,7 +95,7 @@ export function expectedCountFromArgs(argsRaw: string): number {
 
 /** 终态判定：进入这些状态后不再有进度或预览帧。 */
 function isTerminalState(state: string | undefined): boolean {
-  return state === 'done' || state === 'failed' || state === 'unknown'
+  return state === 'done' || state === 'failed' || state === 'cancelled' || state === 'unknown'
 }
 
 /** 从数组项里提取产物路径。 */
@@ -221,7 +223,7 @@ export function ToolRunCard(props: ToolViewProps): React.ReactElement {
     const pullByCall = async (): Promise<void> => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       try {
-        const res = await fetch(`/comfyui-workbench/api/run-status?callId=${encodeURIComponent(callId)}`)
+        const res = await fetch(`${API}/run-status?callId=${encodeURIComponent(callId)}`)
         if (!res.ok) return
         const data = (await res.json()) as { ok?: boolean; runs?: RunSnapshot[] }
         if (!alive || data.ok !== true || !Array.isArray(data.runs)) return
@@ -279,8 +281,8 @@ export function ToolRunCard(props: ToolViewProps): React.ReactElement {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       try {
         const endpoint = ids.length === 1
-          ? `/comfyui-workbench/api/run-status?promptId=${encodeURIComponent(ids[0]!)}`
-          : `/comfyui-workbench/api/run-status?promptIds=${encodeURIComponent(ids.join(','))}`
+          ? `${API}/run-status?promptId=${encodeURIComponent(ids[0]!)}`
+          : `${API}/run-status?promptIds=${encodeURIComponent(ids.join(','))}`
         const res = await fetch(endpoint)
         if (!res.ok) return
         const data = (await res.json()) as (RunSnapshot & { ok?: boolean; runs?: RunSnapshot[] })
@@ -340,6 +342,7 @@ export function ToolRunCard(props: ToolViewProps): React.ReactElement {
 
   const liveDoneCount = trackedSnaps.filter(snap => snap.state === 'done').length
   const liveFailedCount = trackedSnaps.filter(snap => snap.state === 'failed').length
+  const liveCancelledCount = trackedSnaps.filter(snap => snap.state === 'cancelled').length
   const liveUnknownCount = trackedSnaps.filter(snap => !snap.found || snap.state === 'unknown').length
   const doneTotal = preDoneCount + liveDoneCount
   const failedTotal = preFailedCount + liveFailedCount
@@ -392,11 +395,16 @@ export function ToolRunCard(props: ToolViewProps): React.ReactElement {
     return out
   }, [done, trackedIds, snapshots])
 
-  // 失败判定：工具自身报错，或单图 failed，或批量全部失败
+  // 失败判定：工具自身报错（排除用户手动中断），或单图 failed，或批量全部失败
   const singleSnap = trackedIds.length === 1 ? snapshots[trackedIds[0]!] : undefined
+  const resultCancelled = result?.cancelled === true
+    || result?.code === 'execution_interrupted'
+    || result?.code === 'cancelled'
+  const singleCancelled = resultCancelled || (phase === 'result' && !isBatch && singleSnap?.state === 'cancelled')
+  const allBatchCancelled = isBatch && allSettled && doneTotal === 0 && failedTotal === 0 && liveCancelledCount > 0
   const allBatchFailed = isBatch && allSettled && doneTotal === 0 && failedTotal > 0
   const failure = isError
-    || result?.ok === false
+    || (result?.ok === false && !resultCancelled)
     || (phase === 'result' && !isBatch && singleSnap?.state === 'failed')
     || allBatchFailed
 
@@ -410,6 +418,7 @@ export function ToolRunCard(props: ToolViewProps): React.ReactElement {
 
   const stateLabel = (() => {
     if (failure) return errorCode ?? firstFailedSnap?.error?.code ?? 'failed'
+    if (singleCancelled || allBatchCancelled) return '已中断'
     if (phase === 'preparing') return '准备中'
     if (phase === 'start') {
       if (!tracking) return '准备中'
@@ -426,7 +435,9 @@ export function ToolRunCard(props: ToolViewProps): React.ReactElement {
           ? `出图中 ${doneTotal}/${totalCount}`
           : `排队中 ${doneTotal}/${totalCount}`
       }
+      if (failedTotal > 0 && liveCancelledCount > 0) return `完成 ${doneTotal}/${totalCount} · 失败 ${failedTotal} · 已中断 ${liveCancelledCount}`
       if (failedTotal > 0) return `完成 ${doneTotal}/${totalCount} · 失败 ${failedTotal}`
+      if (liveCancelledCount > 0) return `完成 ${doneTotal}/${totalCount} · 已中断 ${liveCancelledCount}`
       if (liveUnknownCount > 0) return `完成 ${doneTotal}/${totalCount} · 未知 ${liveUnknownCount}`
       return `已完成 ${doneTotal}/${totalCount}`
     }
@@ -465,7 +476,7 @@ export function ToolRunCard(props: ToolViewProps): React.ReactElement {
         <img
           className="ctv-preview"
           alt="潜空间预览"
-          src={`/comfyui-workbench/api/run-preview?promptId=${encodeURIComponent(previewPromptId)}&v=${previewSeq}`}
+          src={`${API}/run-preview?promptId=${encodeURIComponent(previewPromptId)}&v=${previewSeq}`}
           onError={() => setBrokenKey(previewKey)}
         />
       ) : null}

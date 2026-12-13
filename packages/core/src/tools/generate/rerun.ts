@@ -22,7 +22,7 @@ import { asInt, asRecord, asString, resolveWait, waitSchema } from '../types.js'
 import type { ToolDeps, ToolSpec } from '../types.js'
 import { resolveOutputDir } from '../../foundation/paths.js'
 import type { RunOutcome } from '../../run/index.js'
-import { recordArtifacts, sweepRun, watchRun } from '../../run/index.js'
+import { BatchCollector, BG_WATCH_MAX_MS, finalStateOf, recordArtifacts, sweepRun, watchRun } from '../../run/index.js'
 import { getSharedSkillReadGate } from '../../workflow/index.js'
 import { loadWorkflowForBatch } from './run.js'
 
@@ -106,10 +106,10 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
         },
         count: { type: 'integer', description: `出几张，默认 1，上限 ${MAX_COUNT}。` },
         outputPath: { type: 'string', description: '产物落盘目录（仅接受目录路径，不要带文件名如 .png）；不传用会话目录。' },
-        ...waitSchema(deps,
-          '是否同步等出图：不传时按配置 `runWait`（内置默认 async，异步 + 完成后通知）；'
+        ...waitSchema(
+          '是否同步等出图：不传时按配置 `runWait`（内置默认 async，由后台收图并更新卡片；提醒策略由 `notifyMode` 控制，默认 off）；'
           + 'false 强制不等；true 等到产物落盘；也可以直接给毫秒数表示等多久。'
-          + '同步等到产物时会带回路径并登记资产索引。'),
+          + '长图建议走默认 async，避免短 wait 撞宿主超时。'),
         tags: { type: 'array', items: { type: 'string' }, description: '给产物打的标签，进资产索引。' },
       },
     },
@@ -208,10 +208,23 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
         return { ok: false, code, message: error instanceof Error ? error.message : String(error) }
       }
 
-      const deliverNotice = exec?.deliverNotice
+      const notifyMode = deps.notifyMode?.() ?? 'off'
+      const deliverNotice = notifyMode === 'off' ? undefined : exec?.deliverNotice
       const canNotify = deliverNotice !== undefined
       const onDeliverables = exec?.onDeliverables
       const tags = Array.isArray(args.tags) ? args.tags.filter((tag): tag is string => typeof tag === 'string') : []
+
+      // 多张重跑走批次聚合器：count > 1 时最多汇总提醒一次，不再每张各自唤醒对话一轮。
+      const collector = canNotify && count > 1
+        ? new BatchCollector({
+          total: count,
+          deliver: deliverNotice,
+          maxWaitMs: BG_WATCH_MAX_MS,
+          notifyMode,
+          onFlushed: onDeliverables,
+          ...(deps.logger === undefined ? {} : { logger: deps.logger }),
+        })
+        : undefined
 
       /**
        * 异步路径（watch / sweep）的登记回调。
@@ -227,21 +240,68 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
           ...(tags.length === 0 ? {} : { tags }),
           ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
         })
-        // 异步重跑的产物由 watcher 收，交付物也在这里登记（exec 在闭包里）。
-        onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
+        // 使用 BatchCollector 时由 onFlushed 批次级登记一次；单张或静默后台时逐条登记。
+        if (collector === undefined) {
+          onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
+        }
+      }
+
+      const attachBackground = (promptId: string, index: number, seedVal: number | undefined): void => {
+        if (!canNotify) {
+          sweepRun({
+            client: deps.client!,
+            promptId,
+            workflowId: loaded.workflowId,
+            outputDir,
+            intervalMs: deps.pollIntervalMs,
+            maxWaitMs: BG_WATCH_MAX_MS,
+            registry: deps.runs,
+            progressStream: deps.progressStream?.() === true,
+            onCollected,
+            ...(deps.logger === undefined ? {} : { logger: deps.logger }),
+          })
+          return
+        }
+        const summary = seedVal === undefined ? '' : `seed=${seedVal}`
+        watchRun({
+          client: deps.client!,
+          deliverNotice,
+          promptId,
+          outputDir,
+          intervalMs: deps.pollIntervalMs,
+          maxWaitMs: BG_WATCH_MAX_MS,
+          notifyMode,
+          registry: deps.runs,
+          progressStream: deps.progressStream?.() === true,
+          onCollected,
+          ...(collector === undefined
+            ? {}
+            : {
+              onSettled: run => collector.settle({
+                promptId,
+                index,
+                ok: run.ok,
+                ...(run.cancelled === true ? { cancelled: true } : {}),
+                text: run.text,
+                ...(summary === '' ? {} : { summary }),
+                ...(run.artifacts === undefined ? {} : { artifacts: run.artifacts }),
+                ...(run.artifactDetails === undefined ? {} : { artifactDetails: run.artifactDetails }),
+              }),
+            }),
+          ...(deps.logger === undefined ? {} : { logger: deps.logger }),
+        })
       }
 
       // 与 comfyui_run 共用同一份解析（规则见 parseWait）。
       const parsed = resolveWait(deps, args.wait)
       const wait = parsed.shouldWait
       const waitMs = parsed.waitMs
-      // 总预算：20 条各自吃满 waitMs 最坏是 20×。与 run_batch 一样给个上限。
+      // 总预算：20 条各自吃满 waitMs 最坏是 20×。与 run_batch 一样给 60 分钟上限。
       const waitStartedAt = Date.now()
-      const waitBudgetMs = Math.min(waitMs * count, 30 * 60_000)
+      const waitBudgetMs = Math.min(waitMs * count, BG_WATCH_MAX_MS)
       const submitted: Array<{ promptId: string; seed?: number; artifacts?: string[]; pending?: boolean }> = []
       const failures: Array<{ index: number; error: string; code?: string }> = []
       let aborted = false
-      let detachedCount = 0
 
       for (let index = 0; index < count; index += 1) {
         if (exec?.signal?.aborted === true) {
@@ -303,41 +363,15 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
             if ('pending' in outcome) {
               // 紧接着会由后台 watchRun / sweepRun 接管：保留活跃态供卡片继续显示进度与预览，
               // 绝不在这里提前写成终态 unknown。
+              const seedVal = seedSlot !== undefined && typeof vars[seedSlot] === 'number' ? (vars[seedSlot] as number) : undefined
               submitted.push({
                 promptId: result.promptId,
                 pending: true,
-                ...(seedSlot !== undefined && typeof vars[seedSlot] === 'number' ? { seed: vars[seedSlot] as number } : {}),
+                ...(seedVal === undefined ? {} : { seed: seedVal }),
               })
-              // 超时不等于不管：continue 掉的话用户既收不到通知，产物也永远不进索引。
-              // 有会话就挂 watcher，没有就自己收敛。
-              if (canNotify) {
-                watchRun({
-                  client: deps.client!,
-                  deliverNotice,
-                  promptId: result.promptId,
-                  outputDir,
-                  intervalMs: deps.pollIntervalMs,
-                  registry: deps.runs,
-                  progressStream: deps.progressStream?.() === true,
-                  onCollected,
-                  ...(deps.logger === undefined ? {} : { logger: deps.logger }),
-                })
-              } else {
-                sweepRun({
-                  client: deps.client!,
-                  promptId: result.promptId,
-                  workflowId: loaded.workflowId,
-                  outputDir,
-                  intervalMs: deps.pollIntervalMs,
-                  registry: deps.runs,
-                  progressStream: deps.progressStream?.() === true,
-                  onCollected,
-                  ...(deps.logger === undefined ? {} : { logger: deps.logger }),
-                })
-              }
+              attachBackground(result.promptId, index, seedVal)
               if (outcome.aborted === true) {
                 aborted = true
-                detachedCount += 1
                 break
               }
             } else {
@@ -355,72 +389,67 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
               })
               // 与 comfyui_run 共用同一份登记逻辑：标签随提交时的上下文回来
               onCollected(outcome)
+              const seedVal = seedSlot !== undefined && typeof vars[seedSlot] === 'number' ? (vars[seedSlot] as number) : undefined
+              collector?.settle({
+                promptId: result.promptId,
+                index,
+                ok: true,
+                text: `工作流 ${loaded.workflowId} 出图完成。`,
+                ...(seedVal === undefined ? {} : { summary: `seed=${seedVal}` }),
+                artifacts: outcome.artifacts.map(artifact => artifact.path),
+                artifactDetails: outcome.artifacts.map(artifact => ({
+                  path: artifact.path,
+                  ...(artifact.width === undefined ? {} : { width: artifact.width }),
+                  ...(artifact.height === undefined ? {} : { height: artifact.height }),
+                  ...(artifact.bytes === undefined ? {} : { bytes: artifact.bytes }),
+                })),
+              })
               submitted.push({
                 promptId: result.promptId,
                 artifacts: outcome.artifacts.map(artifact => artifact.path),
-                ...(seedSlot !== undefined && typeof vars[seedSlot] === 'number' ? { seed: vars[seedSlot] as number } : {}),
+                ...(seedVal === undefined ? {} : { seed: seedVal }),
               })
             }
             continue
           }
 
+          const seedVal = seedSlot !== undefined && typeof vars[seedSlot] === 'number' ? (vars[seedSlot] as number) : undefined
           submitted.push({
             promptId: result.promptId,
-            ...(seedSlot !== undefined && typeof vars[seedSlot] === 'number' ? { seed: vars[seedSlot] as number } : {}),
+            ...(seedVal === undefined ? {} : { seed: seedVal }),
           })
-          if (canNotify) {
-            watchRun({
-              client: deps.client!,
-              deliverNotice,
-              promptId: result.promptId,
-              outputDir,
-              intervalMs: deps.pollIntervalMs,
-              registry: deps.runs,
-              progressStream: deps.progressStream?.() === true,
-              onCollected,
-              ...(deps.logger === undefined ? {} : { logger: deps.logger }),
-            })
-          } else {
-            sweepRun({
-              client: deps.client!,
-              promptId: result.promptId,
-              workflowId: loaded.workflowId,
-              outputDir,
-              intervalMs: deps.pollIntervalMs,
-              registry: deps.runs,
-              progressStream: deps.progressStream?.() === true,
-              onCollected,
-              ...(deps.logger === undefined ? {} : { logger: deps.logger }),
-            })
-          }
+          attachBackground(result.promptId, index, seedVal)
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           const code = typeof (error as { code?: unknown }).code === 'string'
             ? (error as { code: string }).code
             : 'rerun_failed'
+          const finalState = finalStateOf(error)
           failures.push({ index, error: message, code })
-          // 提交阶段就失败的话没有 promptId；wait 阶段失败的要记终态，
-          // 否则那条记录停在 submitted 时的状态（queued）永远不动。
+          collector?.settle({
+            promptId: activePromptId ?? `failed-${index}`,
+            index,
+            ok: false,
+            ...(finalState === 'cancelled' ? { cancelled: true } : {}),
+            text: message,
+          })
+          // 提交阶段就失败的话没有 promptId；wait 阶段失败/中断的要记对应终态。
           if (activePromptId !== undefined) {
             deps.runs.update(activePromptId, {
-              state: 'failed',
+              state: finalState,
               finishedAt: Date.now(),
               queuePosition: undefined,
+              progress: undefined,
               error: { code, message },
             })
           }
         }
       }
 
-      if (aborted && canNotify && detachedCount > 0) {
-        try {
-          deliverNotice(
-            `这次重跑调用被取消了，已提交的任务仍在 ComfyUI 侧执行（promptId ${submitted[submitted.length - 1]?.promptId ?? ''}）。`
-            + '出图后会自动收进相册并通知你。',
-          )
-        } catch (error) {
-          deps.logger?.warn?.(`[rerun] 取消通知未送达：${error instanceof Error ? error.message : String(error)}`)
-        }
+      if (aborted && collector !== undefined) {
+        const totalSettledOrSubmitted = submitted.length + failures.length
+        if (totalSettledOrSubmitted === 0) collector.dispose()
+        else if (totalSettledOrSubmitted < count) collector.shrinkTotal(totalSettledOrSubmitted)
       }
 
       if (submitted.length === 0) {
@@ -428,15 +457,18 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
           return {
             ok: false,
             code: 'cancelled',
+            cancelled: true,
             error: '调用已取消。',
             failures,
           }
         }
-        // 全部失败时保留原始错误码（execution_failed 之类），不要一律盖成 rerun_failed
+        // 全部失败时保留原始错误码（execution_failed / execution_interrupted 之类），不要一律盖成 rerun_failed
         const primary = failures.find(item => item.code !== undefined)?.code
+        const isCancelled = primary === 'execution_interrupted' || primary === 'cancelled'
         return {
           ok: false,
           code: primary ?? 'rerun_failed',
+          ...(isCancelled ? { cancelled: true, hint: '用户主动中断了这次出图，请不要自动重试，等待用户下一步指示。' } : {}),
           error: failures.map(item => item.error).join('；'),
           failures,
         }
@@ -458,6 +490,13 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
           currentHash: loaded.skillHash,
         })
 
+      const hasPending = !wait || submitted.some(item => item.pending === true)
+      const bgHint = hasPending
+        ? (canNotify
+          ? '任务已提交并在后台正常运行，请不要重复调用 comfyui_rerun 提交新任务。完成后会在对话里提醒一次。'
+          : '任务已提交并在后台正常运行，请不要重复调用 comfyui_rerun 提交新任务。后台会自动收图落盘并更新对话卡片（当前未开启主动对话提醒）；稍后可用 comfyui_runs 查看状态或传 promptId 续查。')
+        : undefined
+
       return {
         ok: true,
         workflowId: loaded.workflowId,
@@ -476,7 +515,7 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
         ...(stale ? {
           staleWorkflow: true,
           hint: '这份 sidecar 记录的工作流版本与当前不同（workflowHash 不一致）。参数名仍兼容的话可以继续；不确定就先用 comfyui_workflow 对一下槽位。',
-        } : {}),
+        } : (bgHint === undefined ? {} : { hint: bgHint })),
         ...(failures.length > 0 ? { failures } : {}),
         ...(tags.length > 0 ? { tags } : {}),
       }

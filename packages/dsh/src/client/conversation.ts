@@ -32,14 +32,16 @@ export function isVisibleElement(element: HTMLElement): boolean {
 /**
  * 从候选里挑会话输入框：**只认可见的那个**。
  *
- * 抽成纯函数是为了能测——优先级是 `data-input-scroll` 内 → lexical 标记 → 任意可见的
- * contenteditable。抽出来的原因见 `findComposerEditor` 的注释。
+ * 抽成纯函数是为了能测——优先级是 DSH 0.3.0 的 `data-composer-input` → `data-input-scroll` 内 →
+ * lexical 标记 → 任意可见的 contenteditable。抽出来的原因见 `findComposerEditor` 的注释。
  */
 export function pickComposerEditor<T extends HTMLElement>(
   candidates: readonly T[],
   isVisible: (element: T) => boolean = isVisibleElement,
 ): T | null {
   const usable = candidates.filter(element => isVisible(element))
+  const composer = usable.find(element => element.hasAttribute('data-composer-input'))
+  if (composer !== undefined) return composer
   const scoped = usable.find(element => element.closest('[data-input-scroll]') !== null)
   if (scoped !== undefined) return scoped
   const lexical = usable.find(element => element.hasAttribute('data-lexical-editor'))

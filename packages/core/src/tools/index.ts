@@ -2,6 +2,7 @@ import type { AssetIndex } from '../assets/store/index.js'
 import type { ComfyClient } from '../comfy/client.js'
 import type { WorkbenchDriver } from '../driver/types.js'
 import type { LoggerLike } from '../foundation/logger.js'
+import type { NotifyMode } from '../foundation/config.js'
 import { pluginDataDir, workflowsDir as defaultWorkflowsDir } from '../foundation/paths.js'
 import type { MaterialRegistry } from '../materials/types.js'
 import { characterTool } from './character-tool.js'
@@ -59,8 +60,8 @@ export interface CreateToolDepsOptions {
   timeoutMs?: number
   pollIntervalMs?: number
   runWait?: () => 'async' | 'sync'
+  notifyMode?: () => NotifyMode
   runWaitMaxMs?: number
-  syncWait?: boolean
   progressStream?: () => boolean
   workflowSkillGate?: ToolDeps['workflowSkillGate']
   skillGate?: ToolDeps['skillGate']
@@ -103,8 +104,8 @@ export function createToolDepsFromDriver(driver: WorkbenchDriver, options: Creat
     timeoutMs: options.timeoutMs ?? 600_000,
     pollIntervalMs: options.pollIntervalMs ?? 2_000,
     ...(options.runWait === undefined ? {} : { runWait: options.runWait }),
+    ...(options.notifyMode === undefined ? {} : { notifyMode: options.notifyMode }),
     ...(options.runWaitMaxMs === undefined ? {} : { runWaitMaxMs: options.runWaitMaxMs }),
-    ...(options.syncWait === undefined ? {} : { syncWait: options.syncWait }),
     ...(options.progressStream === undefined ? {} : { progressStream: options.progressStream }),
     ...(options.workflowSkillGate === undefined ? {} : { workflowSkillGate: options.workflowSkillGate }),
     ...(options.skillGate === undefined ? {} : { skillGate: options.skillGate }),

@@ -92,12 +92,11 @@ test('giveUpMessage 按错误类型分开说，不能撒谎', () => {
 })
 
 test('sweepBudgetOf：timeoutMs 只能放宽盯守时长，不能收紧', () => {
-  // 出图实测中位 115 秒、最长 336 秒。`/run` 的 timeoutMs 默认来自
-  // settings.timeoutMs（真机是 300000），直接当 maxWaitMs 会把真在跑的任务标 unknown。
-  assert.equal(SWEEP_MIN_BUDGET_MS, 30 * 60_000, '下限是 30 分钟')
+  // 高清图/视频流与多张排队动辄十余分钟，后台盯守下限固定为 60 分钟。
+  assert.equal(SWEEP_MIN_BUDGET_MS, 60 * 60_000, '下限是 60 分钟')
   assert.equal(sweepBudgetOf(60_000), SWEEP_MIN_BUDGET_MS, '比下限小的要抬到下限')
   assert.equal(sweepBudgetOf(300_000), SWEEP_MIN_BUDGET_MS, '默认 5 分钟也要抬')
-  assert.equal(sweepBudgetOf(3_600_000), 3_600_000, '比下限大的照用（放宽不截断）')
+  assert.equal(sweepBudgetOf(5_400_000), 5_400_000, '比下限大的照用（放宽不截断）')
   assert.equal(sweepBudgetOf(undefined), SWEEP_MIN_BUDGET_MS, '没给就用下限')
   assert.equal(sweepBudgetOf(Number.NaN), SWEEP_MIN_BUDGET_MS)
   assert.equal(sweepBudgetOf(-1), SWEEP_MIN_BUDGET_MS)

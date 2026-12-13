@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { API } from '../../../client/api/http.js'
 import { copyTextToClipboard } from '../../../client/clipboard.js'
 import type { Translate } from '../../../client/i18n.js'
 import { terminalActions } from './buttons.js'
@@ -91,7 +92,7 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
     inflight.current = true
     let repull = false
     try {
-      const res = await fetch(`/comfyui-workbench/api/terminal?since=${cursor.current}`, {
+      const res = await fetch(`${API}/terminal?since=${cursor.current}`, {
         headers: { Accept: 'application/json' },
       })
       if (!res.ok) return
@@ -169,7 +170,7 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
     if (actionBusy !== '') return
     setActionBusy('clear')
     try {
-      const res = await fetch('/comfyui-workbench/api/terminal', { method: 'POST' })
+      const res = await fetch(`${API}/terminal`, { method: 'POST' })
       // 必须看状态码：接口被拦（405/404）时不改本地状态，否则界面清空了、
       // 下一轮 since=0 又把整屏拉回来，看起来像灵异现象。
       if (!res.ok) {
@@ -192,7 +193,7 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
     setActionBusy('start')
     setConfirmStop(false)
     try {
-      const res = await fetch('/comfyui-workbench/api/terminal?action=start', { method: 'POST' })
+      const res = await fetch(`${API}/terminal?action=start`, { method: 'POST' })
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { message?: unknown } | null
         setActionNote({ kind: 'err', text: typeof body?.message === 'string' ? body.message : `HTTP ${res.status}` })
@@ -210,7 +211,7 @@ export function Terminal({ t, visible }: TerminalProps): React.ReactElement {
     setConfirmStop(false)
     setActionBusy('stop')
     try {
-      const res = await fetch('/comfyui-workbench/api/terminal?action=stop', { method: 'POST' })
+      const res = await fetch(`${API}/terminal?action=stop`, { method: 'POST' })
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { message?: unknown } | null
         setActionNote({ kind: 'err', text: typeof body?.message === 'string' ? body.message : `HTTP ${res.status}` })

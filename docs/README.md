@@ -22,7 +22,7 @@
 | 文档 | 定位 | 单一事实来源（由本篇权威维护） |
 | --- | --- | --- |
 | [README.md](../README.md) / [README.en.md](../README.en.md) | 中英文入口页 | 3 分钟高频速查、安装命令、5 面板与 14 工具总览、数据来源与致谢、开源协议 |
-| [configuration.md](configuration.md) | 配置与部署参考 | 全部 38 项 `Settings` 字段与边界、环境变量优先级、运行时热开关、13 条 Cordis entry 与 14 组件 ID、迁移与配套插件 |
+| [configuration.md](configuration.md) | 配置与部署参考 | 全部 39 项 `Settings` 字段与边界、环境变量优先级、运行时热开关、12 条 Cordis entry 与 13 组件 ID、迁移与配套插件 |
 | [panels-and-materials.md](panels-and-materials.md) | 界面与素材域详述 | 5 大面板交互规范、多根/去重/NSFW/回收站规则、`cwb-material-pack/v1` 开放契约与安全护栏、Danbooru、终端与端口换绑 |
 | [architecture.md](architecture.md) | Monorepo 架构全景 | Monorepo 三层包划分、12 域单向 DAG、`HostContractError` 双向防腐层、`WorkbenchDriver` 5 域契约、构建流水线、裸 Node 复用 `@cwb/core` |
 | [execution-and-workflows.md](execution-and-workflows.md) | 核心引擎与执行状态机 | IO 反推引擎 v2、`/object_info` 渐进增强、`.schema.json` 持久化、实时进度、宿主 `AbortSignal` 转后台、`skipEnsure` 与 `output_timeout` 容错矩阵 |

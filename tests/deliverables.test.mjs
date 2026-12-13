@@ -88,18 +88,18 @@ test('createDeliverablesPresenter：没有 agent / session / append 时静默跳
   assert.doesNotThrow(() => presenter({ session: { append: () => { throw new Error('boom') } } }, [{ path: 'a' }]))
 })
 
-test('createDeliverablesPresenter：空产物列表不写、无 callId 时不带该字段', () => {
+test('createDeliverablesPresenter：空产物列表或缺失非空 callId 时不写无效事件', () => {
   const { calls, session } = fakeSession()
   const presenter = createDeliverablesPresenter(fakeCtx({
     stateOf: () => ({ lastTurn: 3, openTurnStartSeq: 9 }),
   }))
 
-  presenter({ session }, [])
+  presenter({ session }, [], 'call-empty')
   assert.equal(calls.length, 0, '没有产物就没必要写一条空交付物')
 
   presenter({ session }, [{ path: 'D:/out/a.png' }])
-  assert.equal(calls.length, 1)
-  assert.equal('callId' in calls[0].payload, false, '没有 callId 时不该塞一个 undefined 进去')
+  presenter({ session }, [{ path: 'D:/out/a.png' }], '')
+  assert.equal(calls.length, 0, 'DSH 0.3.0 isPresentedData 强要求非空 callId，缺省时不应写废事件')
 })
 
 test('createDeliverablesPresenter：DSH 0.3.0-alpha.1 优先使用 agents.turnBoundaryOf 且不触发 deprecated sessionProjections', () => {
@@ -164,9 +164,10 @@ test('createDeliverablesPresenter：agents 接口破坏时上报 HostContractErr
         : undefined),
   }, err => fallbackErrors.push(err))
   assert.ok(presenter)
-  presenter({ session }, [{ path: 'D:/out/fallback.png' }])
+  presenter({ session }, [{ path: 'D:/out/fallback.png' }], 'call-fallback')
   assert.equal(fallbackErrors.length, 1)
   assert.equal(fallbackErrors[0].capability, 'agents')
   assert.equal(calls.length, 1)
   assert.equal(calls[0].payload.turn, 5)
+  assert.equal(calls[0].payload.callId, 'call-fallback')
 })

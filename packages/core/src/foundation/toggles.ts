@@ -18,6 +18,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { ensureDir, pluginDataDir } from './paths.js'
+import type { NotifyMode } from './config.js'
 
 /** 面板上可切换的开关。字段缺省表示「没覆盖，用配置的默认值」。 */
 export interface Toggles {
@@ -25,12 +26,15 @@ export interface Toggles {
   progressStream?: boolean
   /** 出图默认同步等产物还是异步立刻返回。 */
   runWait?: 'async' | 'sync'
+  /** 后台出图完成后要不要主动唤醒对话（`off` | `done-only` | `all`）。 */
+  notifyMode?: NotifyMode
 }
 
 /** 写开关时的补丁：`null` 表示删掉这一项（回退到配置默认值），`undefined` 表示不动。 */
 export type TogglePatch = {
   progressStream?: boolean | null
   runWait?: 'async' | 'sync' | null
+  notifyMode?: NotifyMode | null
 }
 
 /** 文件名。 */
@@ -65,6 +69,7 @@ function normalize(raw: Record<string, unknown>): Toggles {
   const out: Toggles = {}
   if (typeof raw.progressStream === 'boolean') out.progressStream = raw.progressStream
   if (raw.runWait === 'async' || raw.runWait === 'sync') out.runWait = raw.runWait
+  if (raw.notifyMode === 'off' || raw.notifyMode === 'done-only' || raw.notifyMode === 'all') out.notifyMode = raw.notifyMode
   return out
 }
 
@@ -96,6 +101,10 @@ export function writeToggles(patch: TogglePatch): Toggles {
   const wait = patch.runWait
   if (wait === null) delete raw.runWait
   else if (wait === 'async' || wait === 'sync') raw.runWait = wait
+
+  const notify = patch.notifyMode
+  if (notify === null) delete raw.notifyMode
+  else if (notify === 'off' || notify === 'done-only' || notify === 'all') raw.notifyMode = notify
 
   const target = togglesPath()
   ensureDir(path.dirname(target))
@@ -143,4 +152,16 @@ export function effectiveRunWait(
   toggles: Toggles,
 ): 'async' | 'sync' {
   return toggles.runWait ?? settings.runWait
+}
+
+/**
+ * 求「后台出图提醒策略」的**有效值**：面板开关 > 配置 / 环境变量 > 内置默认（off）。
+ *
+ * 工具侧每次提交都会读一次，所以面板上改完下一次提交就生效，不用重启。
+ */
+export function effectiveNotifyMode(
+  settings: { notifyMode: NotifyMode },
+  toggles: Toggles,
+): NotifyMode {
+  return toggles.notifyMode ?? settings.notifyMode
 }

@@ -22,14 +22,17 @@
 export const TRANSIENT_LIMIT = 6
 
 /**
- * 后台盯一次运行的最短预算（30 分钟）。
+ * 后台盯一次运行的最短预算（60 分钟）。
  *
  * 面板 `/run` 与 `/rerun` 的 `timeoutMs` 是「调用方愿意等多久」，但它**只该放宽
- * 后台的盯守时长，不能收紧** —— 出图实测中位 115 秒、最长 336 秒，拿默认
+ * 后台的盯守时长，不能收紧** —— 高清图、视频流或连续排队动辄十余分钟，拿默认
  * 120s（`COMFYUI_TIMEOUT_MS`）或 300s 去当 `maxWaitMs`，会把真在跑的任务标成
- * `unknown`。所以折算取 `max(30min, timeoutMs)`。
+ * `unknown`。所以折算取 `max(60min, timeoutMs)`。
  */
-export const SWEEP_MIN_BUDGET_MS = 30 * 60_000
+export const SWEEP_MIN_BUDGET_MS = 60 * 60_000
+
+/** 后台 watcher / 批次聚合器的默认最长盯守时长（60 分钟）。 */
+export const BG_WATCH_MAX_MS = 60 * 60_000
 
 /**
  * 把调用方的 `timeoutMs` 折算成 `sweepRun` 的 `maxWaitMs`。
@@ -73,19 +76,26 @@ export function isRetryable(error: unknown): boolean {
   const code = codeOf(error)
   // `output_timeout` 不重试：单次已经等满了整个下载预算，再重试只是把同样的
   // 等待翻倍，而且大概率还是同一个慢 IO。续查（不带预算）才是正确出路。
-  return code !== 'execution_failed' && code !== 'auth_failed' && code !== 'output_timeout'
+  // `execution_interrupted` / `cancelled` 是用户主动中断，绝不重试。
+  return code !== 'execution_failed'
+    && code !== 'execution_interrupted'
+    && code !== 'cancelled'
+    && code !== 'auth_failed'
+    && code !== 'output_timeout'
 }
 
 /**
  * 放弃时，这条记录该写成什么终态。
  *
+ * - `execution_interrupted` / `cancelled` → `cancelled`（用户主动中断，绝不视为失败）
  * - `execution_failed` / `auth_failed` / `no_output` → `failed`（都是确定结论）
  * - 其余（网络、5xx）→ `unknown`（我们只是观测不到，没有证据说任务失败）
  *
  * @param error - 抛出来的错误（任何值）。
  */
-export function finalStateOf(error: unknown): 'failed' | 'unknown' {
+export function finalStateOf(error: unknown): 'failed' | 'cancelled' | 'unknown' {
   const code = codeOf(error)
+  if (code === 'execution_interrupted' || code === 'cancelled') return 'cancelled'
   // `output_unreadable` 也是确定结论：执行完了，但产物读不出来（权限/磁盘/截断）。
   // 漏了它就会落 unknown，而 giveUpMessage 早已按确定语气写"检查权限与磁盘"——
   // 同一处判据缺口换个 code 复发。
@@ -154,6 +164,9 @@ export function giveUpMessage(error: unknown, promptId: string, failures: number
   if (code === 'output_timeout') {
     return `图已经生成，但产物下载超时（promptId ${promptId}）：${detail}。`
       + '可以直接去 ComfyUI 的 output 目录取这个文件，或调大配置里的 viewTimeoutMs 后用同一个 promptId 续查。'
+  }
+  if (code === 'execution_interrupted' || code === 'cancelled') {
+    return `任务已被用户手动中断（promptId ${promptId}）。请不要自动重试，等待用户下一步指示。`
   }
   if (code === 'execution_failed') {
     return `工作流执行失败（promptId ${promptId}）：${detail}`

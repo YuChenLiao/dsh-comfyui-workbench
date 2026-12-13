@@ -1,11 +1,13 @@
 import { describeActual, HostContractError, HOST_TEST_CONTEXT, isHostContractError, isTestContext, markTestContext } from '@cwb/core/foundation'
 import type { LoggerLike } from '@cwb/core/foundation'
 import type { ToolSpec } from '@cwb/core/tools'
+import { tryResolveHostRootV02 } from './compat/v02.js'
+import { HOST_ROOT_SYMBOL, tryResolveHostRootV03 } from './compat/v03.js'
 import { wrapToolForDsh } from './tool-wrap.js'
 import type { DshToolSpec, WrapToolDeps } from './tool-wrap.js'
 import type { Disposer, HostContext } from './types.js'
 
-export { HOST_TEST_CONTEXT, HostContractError, isHostContractError, isTestContext, markTestContext }
+export { HOST_ROOT_SYMBOL, HOST_TEST_CONTEXT, HostContractError, isHostContractError, isTestContext, markTestContext }
 
 /** 宿主工具规格的最小面（只要求有工具名）。 */
 export interface HostToolSpec {
@@ -184,34 +186,12 @@ export function createHostToolRegistrar(
 }
 
 /**
- * cordis 根上下文的候选 symbol 键（`Symbol.for('cordis.root')`）。
+ * 取所有 entry 共同的原点上下文（按能力探测优先 0.3.x / Cordis 4.2+，回退 0.2.x / Cordis 4.0.x）。
  *
- * 用 `Symbol.for` 而不是 `import { Context }`：本包没有 cordis 的运行时依赖，
- * 硬 import 会把宿主提供的类型变成真实依赖。
- *
- * **这不是唯一取法，也不该当成事实断言**：本地打包进 DSH 的 cordis（实测 4.0.2 /
- * DSH 0.2.2-rc.5）里根本没有这个 symbol，根上下文是普通属性 `this.root = self`；
- * 只有 issue #3 报告的 0.2.3-alpha.2（cordis 4.2.0-alpha.1）才换成 symbol。
- * 所以这里只把它当"先试一下"，真正的兜底是下面的 `ctx.root`。
- */
-export const HOST_ROOT_SYMBOL: symbol = Symbol.for('cordis.root')
-
-/**
- * 取所有 entry 共同的原点上下文。
- *
- * cordis 里每条 entry 的 ctx 是 `parent.extend({ fiber })` 出来的独立对象，
- * 兄弟之间不共享自有属性；把共享状态挂在 entry 自己的 ctx 上等于各建一份。
- * 只有根上下文是所有 entry 共同的原点，因此取法必须跟着宿主版本走：
- *
- *   1. 新版 cordis（如 issue #3 实测的 DSH 0.2.3-alpha.2 / cordis 4.2.0-alpha.1；
- *      升级指南标注变更始于 cordis 4.0.0-rc.12）：根上下文是 `ctx[Context.root]`，
- *      直接读 `ctx.root` 会抛 `cannot get property "root" without inject`。
- *   2. 仍保留普通属性的 cordis（实测含本机 DSH 0.2.2-rc.5 / cordis 4.0.2）：
- *      根上下文是普通属性 `ctx.root`，且**没有** root symbol。
- *   3. 单测或非 cordis 环境：两者都不存在，退回 `ctx` 自身。
- *
- * 两条路都必须保留 —— 只认 symbol 会在仍用 `ctx.root` 的宿主上取到 undefined 并静默退回自身，
- * 表现为每个 entry 各建一份 Runtime，比启动失败更难排查。
+ * 具体实现物理隔离在 `./compat/v03.ts`（`Symbol.for('cordis.root')`）与 `./compat/v02.ts`（`ctx.root`）：
+ *   1. 新版 cordis（Cordis 4.2+ / DSH 0.2.3-alpha.2+ / 0.3.x）：走 `v03`；
+ *   2. 旧版 cordis（Cordis 4.0.x / DSH 0.2.2）：回退 `v02`；
+ *   3. 显式测试上下文：两者都不存在时退回 `ctx` 自身。
  *
  * @param ctx - 任意 entry 的上下文。
  */
@@ -223,30 +203,19 @@ export function resolveHostRoot(
   warn?: (message: string) => void,
   onContractError?: (error: HostContractError) => void,
 ): unknown {
-  const candidate = ctx as unknown as Record<symbol, unknown> & { root?: unknown }
-  let symbolError: unknown
-  let propError: unknown
+  const v03 = tryResolveHostRootV03(ctx)
+  if (v03.value !== undefined) return v03.value
 
-  try {
-    const viaSymbol = candidate[HOST_ROOT_SYMBOL]
-    if (viaSymbol !== undefined && viaSymbol !== null) return viaSymbol
-  } catch (error) {
-    symbolError = error
-  }
-
-  try {
-    const viaProperty = candidate.root
-    if (viaProperty !== undefined && viaProperty !== null) return viaProperty
-  } catch (error) {
-    propError = error
-  }
+  const v02 = tryResolveHostRootV02(ctx)
+  if (v02.value !== undefined) return v02.value
 
   // 显式测试上下文允许无 root 退回 ctx 自身；生产上下文两条路都失效属于宿主契约破坏。
   if (isTestContext(ctx)) return ctx
 
+  const candidate = ctx as unknown as { root?: unknown }
   const actualParts = [
-    symbolError !== undefined ? `symbol threw: ${symbolError instanceof Error ? symbolError.message : String(symbolError)}` : 'symbol missing',
-    propError !== undefined ? `root threw: ${propError instanceof Error ? propError.message : String(propError)}` : `root=${describeActual(candidate.root)}`,
+    v03.error !== undefined ? `symbol threw: ${v03.error instanceof Error ? v03.error.message : String(v03.error)}` : 'symbol missing',
+    v02.error !== undefined ? `root threw: ${v02.error instanceof Error ? v02.error.message : String(v02.error)}` : `root=${describeActual(candidate.root)}`,
   ]
   onContractError?.(new HostContractError({
     surface: 'server',

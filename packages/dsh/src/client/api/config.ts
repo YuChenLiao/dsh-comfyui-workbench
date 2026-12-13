@@ -7,6 +7,9 @@ export interface TogglesView {
   /** 出图默认等不等：`async` 提交完就还控制权，`sync` 等到产物落盘。 */
   runWait: 'async' | 'sync'
   runWaitSource: 'toggle' | 'config'
+  /** 后台出图提醒策略：`off`（默认静默）| `done-only`（仅成功提醒）| `all`（成功与真实失败提醒）。 */
+  notifyMode: 'off' | 'done-only' | 'all'
+  notifyModeSource: 'toggle' | 'config'
 }
 
 /** 宿主接口契约异常记录（与服务端 HostContractIssue 同形）。 */
@@ -88,6 +91,11 @@ export async function setProgressStream(progressStream: boolean | null): Promise
 /** 切「出图默认等不等」这个面板开关。 */
 export async function setRunWait(runWait: 'async' | 'sync' | null): Promise<TogglesView> {
   return postToggles({ runWait })
+}
+
+/** 切「后台出图提醒策略」这个面板开关。 */
+export async function setNotifyMode(notifyMode: 'off' | 'done-only' | 'all' | null): Promise<TogglesView> {
+  return postToggles({ notifyMode })
 }
 
 async function postToggles(patch: Record<string, unknown>): Promise<TogglesView> {

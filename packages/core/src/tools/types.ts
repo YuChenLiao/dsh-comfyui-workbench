@@ -1,6 +1,7 @@
 import type { AssetIndex } from '../assets/store/index.js'
 import type { ComfyClient } from '../comfy/index.js'
 import type { WorkbenchDriver } from '../driver/types.js'
+import type { NotifyMode } from '../foundation/config.js'
 import type { LoggerLike } from '../foundation/logger.js'
 import type { MaterialRegistry } from '../materials/types.js'
 import type { SkillReadGate, WorkflowSkillGateMode } from '../workflow/index.js'
@@ -120,10 +121,10 @@ export interface ToolDeps {
   pollIntervalMs: number
   /** 出图默认同步还是异步（面板开关 > 配置 `runWait`）；每次调用时求值，省略按 `async`。 */
   runWait?: () => 'async' | 'sync'
+  /** 后台出图提醒策略（面板开关 > 配置 `notifyMode`）；每次调用时求值，省略按 `off`。 */
+  notifyMode?: () => NotifyMode
   /** 同步等待的上限（配置 `runWaitMaxMs`，默认 30 分钟）；省略时退回 `timeoutMs`。 */
   runWaitMaxMs?: number
-  /** 是否暴露 `wait` 参数（组件 `tool.sync-wait`）；关掉时三个出图工具一律异步，省略按开启。 */
-  syncWait?: boolean
   /** 是否订阅 `/ws` 进度与潜空间预览（面板开关 > 配置 `progressStream`）；省略按关闭。 */
   progressStream?: () => boolean
   /** 把产物登记成本轮交付物（`deliverables/presented`）；宿主缺席时静默跳过。 */
@@ -224,29 +225,20 @@ export function parseWait(
  * @param value - 调用方传的 `wait` 原值。
  */
 export function resolveWait(
-  deps: Pick<ToolDeps, 'runWaitMaxMs' | 'runWait' | 'timeoutMs' | 'syncWait'>,
+  deps: Pick<ToolDeps, 'runWaitMaxMs' | 'runWait' | 'timeoutMs'>,
   value: unknown,
 ): { shouldWait: boolean; waitMs: number } {
   const ceiling = deps.runWaitMaxMs ?? deps.timeoutMs
-  // 组件 `tool.sync-wait` 关掉 = 一律异步。不能只靠 schema 里没有 wait 参数：
-  // 配置里若还是 sync，这里会照着等，行为与「关掉同步等待」自相矛盾。
-  if (deps.syncWait === false) return { shouldWait: false, waitMs: ceiling }
   return parseWait(value, ceiling, deps.runWait?.() ?? 'async')
 }
 
 /**
  * 三个出图工具共用的 `wait` 参数声明。
  *
- * 组件 `tool.sync-wait` 关掉时返回空对象 —— 参数从 schema 里消失，模型看不到也就不会传。
- * 与 `resolveWait` 配套：那边负责"传了怎么解析"，这边负责"要不要让它出现在台面上"。
- *
- * @param deps - 看 `syncWait`。
  * @param description - 每个工具自己的措辞。
  */
 export function waitSchema(
-  deps: Pick<ToolDeps, 'syncWait'>,
   description: string,
 ): Record<string, unknown> {
-  if (deps.syncWait === false) return {}
   return { wait: { type: ['boolean', 'integer'], description } }
 }

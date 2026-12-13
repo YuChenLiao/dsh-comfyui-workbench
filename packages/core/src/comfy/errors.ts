@@ -17,6 +17,7 @@ export type RunErrorCode =
   | 'node_missing'
   | 'submit_rejected'
   | 'execution_failed'
+  | 'execution_interrupted'
   | 'no_output'
   | 'output_unreadable'
   | 'output_timeout'
@@ -192,6 +193,37 @@ function formatNodeErrors(nodeErrors: unknown): string {
     parts.push(`节点 ${nodeId}${message === '' ? '' : `：${message}${details}`}`)
   }
   return parts.join('；')
+}
+
+/**
+ * 判断 ComfyUI `/history/{id}` 是否明确记录了用户手动中断（`execution_interrupted`）。
+ *
+ * ComfyUI 被中断时 `status.status_str` 仍然是 `'error'`，但 `messages` 里带的是
+ * `['execution_interrupted', ...]` 而非 `['execution_error', ...]`。
+ * 必须单独识别，否则会把用户主动中断误判成"执行失败"并触发模型反复重试。
+ */
+export function isInterruptedHistory(entry: unknown): boolean {
+  if (entry === null || typeof entry !== 'object') return false
+  const status = (entry as { status?: unknown }).status
+  if (status === null || typeof status !== 'object') return false
+  const messages = (status as { messages?: unknown }).messages
+  if (!Array.isArray(messages)) return false
+  for (const message of messages) {
+    if (Array.isArray(message) && message.length > 0 && message[0] === 'execution_interrupted') {
+      return true
+    }
+  }
+  return false
+}
+
+/** 用户手动中断了正在执行的 ComfyUI 任务。 */
+export function executionInterrupted(promptId: string, entry?: unknown): RunError {
+  return new RunError(
+    'execution_interrupted',
+    `任务已被用户手动中断（prompt ${promptId}）。`,
+    '用户主动中断了这次出图，请不要自动重试，等待用户下一步指示。',
+    entry,
+  )
 }
 
 export function executionFailed(

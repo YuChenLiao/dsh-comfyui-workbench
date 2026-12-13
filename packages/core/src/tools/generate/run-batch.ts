@@ -15,7 +15,8 @@ import { submitWorkflow, waitForRun } from '../../run/runner.js'
 import { recordArtifacts, sweepRun } from '../../run/index.js'
 import { applyOverrides, overrideNotes } from '../../run/overrides.js'
 import { BatchCollector } from '../../run/batch-notify.js'
-import { codeOf, finalStateOf } from '../../run/policy.js'
+import { BG_WATCH_MAX_MS, codeOf, finalStateOf } from '../../run/policy.js'
+import type { NotifyMode } from '../../foundation/config.js'
 import { asRecord, asString, resolveWait, waitSchema } from '../types.js'
 import type { ToolDeps } from '../types.js'
 import type { ToolSpec } from '../types.js'
@@ -27,8 +28,8 @@ import type { IOSlot } from '../../workflow/types.js'
 /** 一次最多提交几个。 */
 const MAX_RUNS = 20
 
-/** 批量同步等待的总预算上限。超过就标 pending 交给后台通知。 */
-const BATCH_WAIT_BUDGET_MS = 30 * 60_000
+/** 批量同步等待的总预算上限（60 分钟）。超过就标 pending 交给后台收图。 */
+const BATCH_WAIT_BUDGET_MS = BG_WATCH_MAX_MS
 
 /**
  * 把 `grid` 展开成一组 vars。
@@ -218,7 +219,7 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
             + `（外层 workflow 与顶层 vars 共用铺底，网格点覆盖同名键，最多 ${MAX_RUNS} 组）。与 runs 二选一 —— 两者都给时以 runs 为准。`,
           additionalProperties: true,
         },
-        ...waitSchema(deps,
+        ...waitSchema(
           '是否同步等全部出图。不传时按配置 `runWait`（内置 async，即全部异步）。'
           + '批量同步等待很容易撞超时，一般不要开。'),
         tags: {
@@ -259,7 +260,8 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
       const parsedWait = resolveWait(deps, args.wait)
       const shouldWait = parsedWait.shouldWait
       const timeoutMs = parsedWait.waitMs
-      const deliverNotice = exec?.deliverNotice
+      const notifyMode = deps.notifyMode?.() ?? 'off'
+      const deliverNotice = notifyMode === 'off' ? undefined : exec?.deliverNotice
       const canNotify = deliverNotice !== undefined
       const onFlushed = exec?.onDeliverables
 
@@ -267,11 +269,13 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
       const items: RunResultItem[] = []
 
       // 一批只投递一条汇总：逐条 followup 会把"一件事"拆成十次打断。
-      // 但仍是 followup（唤醒）而不是 inject —— 模型得知道出图效果才能继续迭代。
+      // notifyMode === 'off' 时走 sweepOne，完全静默收图不唤醒对话。
       const collector = canNotify
         ? new BatchCollector({
           total: raw.length,
           deliver: deliverNotice,
+          maxWaitMs: BG_WATCH_MAX_MS,
+          notifyMode,
           // 交付物在批次级写一次：逐条登记会在对话里冒出 N 条重复交付物。
           onFlushed,
           ...(deps.logger === undefined ? {} : { logger: deps.logger }),
@@ -279,7 +283,7 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
         : undefined
       const submittedIds: string[] = []
       // 串行等待要有个总预算：不设的话 20 条 × timeoutMs 最坏能挂几个小时。
-      // 预算按"条数 × 单条上限"取，但封顶 30 分钟（对齐 watchRun 的 maxWaitMs）。
+      // 预算按"条数 × 单条上限"取，但封顶 60 分钟（对齐 watchRun 的 maxWaitMs）。
       const startedAt = Date.now()
       const totalBudgetMs = Math.min(timeoutMs * raw.length, BATCH_WAIT_BUDGET_MS)
 
@@ -293,7 +297,6 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
       // 文件才能拿到，而同一份声明必然指向同一个工作流，够用了。
       const sequence = planOrder(raw, args.workflow)
       let aborted = false
-      let detachedCount = 0
 
       // 串行提交：ComfyUI 的队列本身是串行执行的，并发 POST 只是把请求压进队列，
       // 但会让"哪一条对应哪个 promptId"更难对账（尤其有失败时）。
@@ -411,9 +414,9 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
               effectiveVars: submitted.effective,
               ...(allNotes.length === 0 ? {} : { notes: allNotes }),
             })
-            // 有会话就挂 watcher（会通知）；没有就只收敛注册表，否则记录永久 queued
-            if (canNotify) watchOne(deps, deliverNotice, submitted.promptId, outputDir, identity, collector, index, summary)
-            else sweepOne(deps, submitted.promptId, outputDir, identity)
+            // 有会话且允许通知就挂 watcher；否则静默收图并收敛注册表
+            if (canNotify) watchOne(deps, deliverNotice, notifyMode, submitted.promptId, outputDir, identity, collector, index, summary)
+            else sweepOne(deps, submitted.promptId, outputDir, identity, onFlushed)
           } else {
             // 同步等待。每条各自等到产物或超时；超时的条目改用后台通知兜底 ——
             // 不能"等不到就什么都不管"，那和默认异步比反而是退步。
@@ -450,11 +453,10 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
               })
               // 无论是普通超时、取消还是下载超时，紧接着都会由后台 watchOne / sweepOne 接管收图：
               // 绝不能在这里提前写成终态 unknown，否则卡片停表、进度预览断掉。
-              if (canNotify) watchOne(deps, deliverNotice, submitted.promptId, outputDir, identity, collector, index, summary)
-              else sweepOne(deps, submitted.promptId, outputDir, identity)
+              if (canNotify) watchOne(deps, deliverNotice, notifyMode, submitted.promptId, outputDir, identity, collector, index, summary)
+              else sweepOne(deps, submitted.promptId, outputDir, identity, onFlushed)
               if (outcome.aborted === true) {
                 aborted = true
-                detachedCount += 1
                 break
               }
             } else {
@@ -523,17 +525,22 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
               : {}),
             error: message,
           })
-          collector?.settle({ promptId: activePromptId ?? `failed-${index}`, index, ok: false, text: message })
+          const finalState = finalStateOf(error)
+          collector?.settle({
+            promptId: activePromptId ?? `failed-${index}`,
+            index,
+            ok: false,
+            ...(finalState === 'cancelled' ? { cancelled: true } : {}),
+            text: message,
+          })
 
-          // 批次路径同样要收敛终态。原来只 push 一条 item，注册表那条记录会永远停在
-          // queued —— activeCount 虚高、comfyui_runs 一直答"还在跑"。这正是单条工具
-          // 修掉的那类缺陷，在批次入口原样存在（同一处已漏过一次）。
+          // 批次路径同样要收敛终态：用户中断记 cancelled、确定失败记 failed、网络类记 unknown。
           if (activePromptId !== undefined) {
-            const definite = finalStateOf(error) === 'failed'
             deps.runs.update(activePromptId, {
-              state: definite ? 'failed' : 'unknown',
+              state: finalState,
               finishedAt: Date.now(),
               queuePosition: undefined,
+              progress: undefined,
               error: { code, message },
             })
           }
@@ -544,16 +551,6 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
         if (collector !== undefined) {
           if (items.length === 0) collector.dispose()
           else if (items.length < raw.length) collector.shrinkTotal(items.length)
-        }
-        if (canNotify && detachedCount > 0) {
-          try {
-            deliverNotice(
-              `这次批量调用被取消了，已提交的任务仍在 ComfyUI 侧执行（已转入后台 ${detachedCount} 条）。`
-              + '出图后会自动收进相册，并在完成后汇总通知你。',
-            )
-          } catch (error) {
-            deps.logger?.warn?.(`[run_batch] 取消通知未送达：${error instanceof Error ? error.message : String(error)}`)
-          }
         }
       }
 
@@ -570,7 +567,9 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
         promptIds: submittedIds,
         results: items,
         ...(tags.length > 0 ? { tags } : {}),
-        ...(canNotify ? {} : { hint: '没有可用的会话通道，出图结果不会主动推回对话 —— 用 comfyui_run 带 promptId 回来查。' }),
+        hint: canNotify
+          ? '本批任务已提交并在后台正常运行，请不要重复调用 comfyui_run_batch 提交新任务。全部完成后会汇总提醒一次。'
+          : '本批任务已提交并在后台正常运行，请不要重复调用 comfyui_run_batch 提交新任务。后台会自动收图落盘并更新对话卡片（当前未开启主动对话提醒）；稍后可用 comfyui_runs 查看进度或用 comfyui_run 传 promptId 续查。',
       }
     },
   }
@@ -605,23 +604,33 @@ export function planOrder(raw: readonly unknown[], shared: unknown): number[] {
   return sequence
 }
 
-/** 没有会话通道时的收尾：只更新注册表。 */
-function sweepOne(deps: ToolDeps, promptId: string, outputDir: string, identity: RecordIdentity): void {
+/** 静默后台收尾：只更新注册表、落盘登记索引并尝试登记交付物，绝不唤醒对话。 */
+function sweepOne(
+  deps: ToolDeps,
+  promptId: string,
+  outputDir: string,
+  identity: RecordIdentity,
+  onDeliverables?: (files: ReadonlyArray<{ path: string; description?: string }>) => void,
+): void {
   sweepRun({
     client: deps.client!,
     promptId,
     workflowId: identity.workflowId,
     outputDir,
     intervalMs: deps.pollIntervalMs,
+    maxWaitMs: BG_WATCH_MAX_MS,
     registry: deps.runs,
     progressStream: deps.progressStream?.() === true,
-    onCollected: outcome => recordArtifacts(outcome, {
-      index: deps.index,
-      workflowId: identity.workflowId,
-      workflowHash: identity.workflowHash,
-      ...(identity.tags === undefined || identity.tags.length === 0 ? {} : { tags: identity.tags }),
-      ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
-    }),
+    onCollected: outcome => {
+      recordArtifacts(outcome, {
+        index: deps.index,
+        workflowId: identity.workflowId,
+        workflowHash: identity.workflowHash,
+        ...(identity.tags === undefined || identity.tags.length === 0 ? {} : { tags: identity.tags }),
+        ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
+      })
+      onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
+    },
     ...(deps.logger === undefined ? {} : { logger: deps.logger }),
   })
 }
@@ -637,6 +646,7 @@ interface RecordIdentity {
 function watchOne(
   deps: ToolDeps,
   deliverNotice: (text: string) => void,
+  notifyMode: NotifyMode,
   promptId: string,
   outputDir: string,
   identity: RecordIdentity,
@@ -650,6 +660,8 @@ function watchOne(
     promptId,
     outputDir,
     intervalMs: deps.pollIntervalMs,
+    maxWaitMs: BG_WATCH_MAX_MS,
+    notifyMode,
     registry: deps.runs,
     progressStream: deps.progressStream?.() === true,
     // 批次路径同样要进索引：否则批量出的图在相册里按工作流或标签筛不出来
@@ -668,6 +680,7 @@ function watchOne(
           promptId,
           ...(index === undefined ? {} : { index }),
           ok: run.ok,
+          ...(run.cancelled === true ? { cancelled: true } : {}),
           text: run.text,
           ...(summary === undefined || summary === '' ? {} : { summary }),
           ...(run.artifacts === undefined ? {} : { artifacts: run.artifacts }),

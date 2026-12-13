@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import { getSharedSkillReadGate, hasPreset, normalizedPresets } from '../../workflow/index.js'
 import { resolveOutputDir } from '../../foundation/paths.js'
-import { applyOverrides, codeOrDefault, finalStateOf, hasWatcher, overrideNotes, recallRun, recordArtifacts, resumeRun, submitWorkflow, sweepRun, waitForRun, watchRun } from '../../run/index.js'
+import { applyOverrides, BG_WATCH_MAX_MS, codeOrDefault, finalStateOf, hasWatcher, overrideNotes, recallRun, recordArtifacts, resumeRun, stopWatcher, submitWorkflow, sweepRun, waitForRun, watchRun } from '../../run/index.js'
 import type { PendingRun, RunOutcome } from '../../run/index.js'
 import { buildSurface, readEntry } from '../../workflow/index.js'
 import { detectFormat, formatHint } from '../../workflow/detect.js'
@@ -81,13 +81,17 @@ function loadWorkflow(deps: ToolDeps, args: Record<string, unknown>): LoadedWork
   return { workflowId, workflow, surface: buildSurface({ workflowId, workflow }), presets: {}, fromLibrary: false }
 }
 
-/** 没有会话通道时用的收尾：只更新注册表，不投递消息。 */
+/** 静默后台收尾：只更新注册表、落盘登记索引并尝试登记交付物，绝不唤醒对话。 */
 function sweepFallback(
   deps: ToolDeps,
   promptId: string,
   workflowId: string,
   outputDir: string,
-  context: { workflowHash: string; tags?: string[] },
+  context: {
+    workflowHash: string
+    tags?: string[]
+    onDeliverables?: (files: ReadonlyArray<{ path: string; description?: string }>) => void
+  },
 ): void {
   sweepRun({
     client: deps.client!,
@@ -95,17 +99,21 @@ function sweepFallback(
     workflowId,
     outputDir,
     intervalMs: deps.pollIntervalMs,
+    maxWaitMs: BG_WATCH_MAX_MS,
     registry: deps.runs,
     progressStream: deps.progressStream?.() === true,
-    // 这条路径是"没有 agent 可通知"时的兜底，产物仍要进索引 ——
+    // 这条路径是"静默后台 / 没有 agent 可通知"时的兜底，产物仍要进索引 ——
     // 否则用户会发现"图出来了，但相册里按标签搜不到"。
-    onCollected: outcome => recordArtifacts(outcome, {
-      index: deps.index,
-      workflowId,
-      workflowHash: context.workflowHash,
-      ...(context.tags === undefined ? {} : { tags: context.tags }),
-      ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
-    }),
+    onCollected: outcome => {
+      recordArtifacts(outcome, {
+        index: deps.index,
+        workflowId,
+        workflowHash: context.workflowHash,
+        ...(context.tags === undefined ? {} : { tags: context.tags }),
+        ...(deps.logger === undefined ? {} : { warn: message => deps.logger?.warn?.(message) }),
+      })
+      context.onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
+    },
     ...(deps.logger === undefined ? {} : { logger: deps.logger }),
   })
 }
@@ -174,11 +182,11 @@ export function runTool(deps: ToolDeps): ToolSpec {
             + '同时传的 `vars` 覆盖它。用 `comfyui_workflow` 看有哪些预设。',
         },
         outputPath: { type: 'string', description: '产物落盘目录（仅接受目录路径，不要带文件名如 .png）；不传用配置的 outputDir' },
-        ...waitSchema(deps,
+        ...waitSchema(
           '要不要同步等到出图。不传时按配置 `runWait`（内置默认 async：提交后立刻返回 promptId，'
-          + '出完图插件主动通知对话）；`false` 强制不等；`true` 等到产物落盘或超时；'
-          + '也可以直接给毫秒数（如 300000），表示等，但最多等这么久。'
-          + '不再有独立的 waitMs / timeoutMs —— 要设上限就把数字传给 wait。'),
+          + '由后台自动收图落盘并更新卡片；是否主动提醒对话由 `notifyMode` 控制，默认 off）。'
+          + '高清图/视频常耗时 5~15 分钟，建议走默认 async，不要传短 wait（如 120000）去硬撞宿主工具超时；'
+          + '`false` 强制不等；`true` 等到产物落盘或超时；也可以直接给毫秒数表示上限。'),
         tags: {
           type: 'array',
           items: { type: 'string' },
@@ -191,6 +199,8 @@ export function runTool(deps: ToolDeps): ToolSpec {
     async execute(args, exec) {
       const sessionDir = exec?.sessionDir ?? deps.resolveSessionDirFor?.(undefined)
       const onDeliverables = exec?.onDeliverables
+      const notifyMode = deps.notifyMode?.() ?? 'off'
+      const effectiveDeliverNotice = notifyMode === 'off' ? undefined : exec?.deliverNotice
 
       // 续查：上一次调用超时返回 pending 后，用 promptId 回来问结果。
       const resumeId = asString(args.promptId).trim()
@@ -249,26 +259,28 @@ export function runTool(deps: ToolDeps): ToolSpec {
           if ('pending' in outcome) {
             // 续查确认任务仍在跑：绝不把活跃记录覆写成终态 unknown；
             // 若后台还没有 watcher 在盯（例如进程重启过或历史记录），顺手挂上后台接管继续收图。
-            const deliverNotice = exec?.deliverNotice
-            const canNotify = deliverNotice !== undefined
+            const canNotify = effectiveDeliverNotice !== undefined
             if (!hasWatcher(resumeId)) {
               if (recordBefore === undefined) {
                 deps.runs.submit(resumeId, resumeWorkflowId, undefined, exec?.callId)
               } else if (recordBefore.state === 'unknown') {
                 deps.runs.update(resumeId, { state: 'running', finishedAt: undefined, error: undefined, stale: undefined })
               }
-              if (deliverNotice === undefined) {
+              if (effectiveDeliverNotice === undefined) {
                 sweepFallback(deps, resumeId, resumeWorkflowId, resumeOutputDir, {
                   workflowHash: resumeWorkflowHash,
                   ...(resumeTags === undefined || resumeTags.length === 0 ? {} : { tags: resumeTags }),
+                  ...(onDeliverables === undefined ? {} : { onDeliverables }),
                 })
               } else {
                 watchRun({
                   client: deps.client!,
-                  deliverNotice,
+                  deliverNotice: effectiveDeliverNotice,
                   promptId: resumeId,
                   outputDir: resumeOutputDir,
                   intervalMs: deps.pollIntervalMs,
+                  maxWaitMs: BG_WATCH_MAX_MS,
+                  notifyMode,
                   registry: deps.runs,
                   progressStream: deps.progressStream?.() === true,
                   onCollected: collected => {
@@ -290,11 +302,13 @@ export function runTool(deps: ToolDeps): ToolSpec {
               ...formatted,
               detached: true,
               hint: canNotify
-                ? '还在出图，已由后台继续盯着：出图后会自动收进相册并在对话里通知你；也可以稍后再用 comfyui_run 传 promptId 续查。'
-                : formatted.hint,
+                ? '任务已在后台正常运行，请不要重复调用 comfyui_run 启动新任务。出图完成后会自动收进相册并在对话里提醒一次；也可以稍后传此 promptId 续查。'
+                : '任务已在后台正常运行，请不要重复调用 comfyui_run 启动新任务。后台会自动收图落盘并更新卡片（当前未开启主动对话提醒）；稍后可用 comfyui_runs 查看状态或传此 promptId 续查。',
             }
           }
 
+          // 续查已经拿到成图：立刻停掉后台 watcher，防止几秒后重复推送一条完成通知。
+          stopWatcher(resumeId)
           deps.runs.update(resumeId, {
             state: 'done',
             finishedAt: Date.now(),
@@ -320,12 +334,15 @@ export function runTool(deps: ToolDeps): ToolSpec {
           onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
           return formatOutcome(outcome, deps)
         } catch (error) {
-          // 续查失败同样按二维判据收敛：确定的写 failed，网络类写 unknown
+          // 续查失败同样按二维判据收敛：中断写 cancelled、确定失败写 failed、网络类写 unknown
           const code = codeOrDefault(error, 'wait_failed')
-          const definite = finalStateOf(error) === 'failed'
+          const finalState = finalStateOf(error)
+          if (finalState !== 'unknown') {
+            stopWatcher(resumeId, { cancelled: finalState === 'cancelled' })
+          }
           deps.runs.update(resumeId, {
-            state: definite ? 'failed' : 'unknown',
-            finishedAt: definite ? Date.now() : undefined,
+            state: finalState,
+            finishedAt: finalState === 'unknown' ? undefined : Date.now(),
             queuePosition: undefined,
             progress: undefined,
             error: { code, message: error instanceof Error ? error.message : String(error) },
@@ -487,6 +504,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
             sweepFallback(deps, submitted.promptId, loaded.workflowId, outputDir, {
               workflowHash: loaded.surface.workflowHash,
               ...(tags.length === 0 ? {} : { tags }),
+              ...(onDeliverables === undefined ? {} : { onDeliverables }),
             })
             return
           }
@@ -496,6 +514,8 @@ export function runTool(deps: ToolDeps): ToolSpec {
             promptId: submitted.promptId,
             outputDir,
             intervalMs: deps.pollIntervalMs,
+            maxWaitMs: BG_WATCH_MAX_MS,
+            notifyMode,
             registry: deps.runs,
             progressStream: deps.progressStream?.() === true,
             // 异步 / 转后台路径的产物从这里进索引，与同步分支共用同一份登记逻辑。
@@ -517,20 +537,17 @@ export function runTool(deps: ToolDeps): ToolSpec {
         // 默认异步：提交完就把控制权交回对话。出图要几分钟，
         // 让工具调用一直挂着会让用户以为连接断了。
         if (!shouldWait) {
-          // 有 agent 就挂一个后台等待者：出图后由它调 Agent.followup 把结果塞回
-          // 这个会话（与子代理回传同一条通道），用户不用再问一次。
-          const deliverNotice = exec?.deliverNotice
-          const canNotify = deliverNotice !== undefined
-          attachBackground(deliverNotice)
+          const canNotify = effectiveDeliverNotice !== undefined
+          attachBackground(effectiveDeliverNotice)
           return {
             ok: true,
             pending: true,
             promptId: submitted.promptId,
             waitedMs: 0,
-            message: `已提交（promptId ${submitted.promptId}），ComfyUI 正在出图。`,
+            message: `已提交（promptId ${submitted.promptId}），ComfyUI 正在后台出图。`,
             hint: canNotify
-              ? '出图完成后我会在这个对话里主动通知你（含产物路径）；也可以随时用 comfyui_run 传 promptId 手动查。'
-              : '出图要几分钟。稍后用 comfyui_run 传 promptId 就能取结果；这次调用结束后任务不会中断。',
+              ? '任务已提交并在后台正常运行，请不要重复调用 comfyui_run 启动新任务。出图完成后会在对话里提醒一次（含产物路径）；也可以随时用 comfyui_runs 查看进度或传 promptId 续查。'
+              : '任务已提交并在后台正常运行，请不要重复调用 comfyui_run 启动新任务。后台会自动收图落盘、登记相册并更新对话卡片（当前未开启主动对话提醒）；需要看结果时可用 comfyui_runs 查看或用 comfyui_run 传 promptId 续查。',
             notes: [...preNotes, ...submitted.notes],
           }
         }
@@ -559,18 +576,16 @@ export function runTool(deps: ToolDeps): ToolSpec {
         } catch (error) {
           // 可重试的（5xx / 网络）不该让这次运行变成"失败"，更不该把记录留在 queued：
           // ComfyUI 重启窗口里很常见，任务可能还在跑。标 unknown 并给出续查方式。
-          // `waitForRun` 抛出来的已经是"攒满 6 次"的**放弃结论**，这里不该再降级。
-          // 判据要用 finalStateOf 而不是 isRetryable：`no_output` 是"可重试但终态确定失败"
-          // （见 policy.ts 的二维说明）—— 按 isRetryable 判会把它错写成 pending，
-          // 让用户去续查一个永远查不到的结果，而且 wait 路径不挂 watcher，
-          // 记录会永久停在 unknown（error.code 却是 no_output，自相矛盾）。
+          // 判据要用 finalStateOf：`cancelled` 表示用户手动中断，`failed` 表示确定失败。
           const code = codeOrDefault(error, 'wait_failed')
-          const definite = finalStateOf(error) === 'failed'
+          const finalState = finalStateOf(error)
+          const definite = finalState === 'failed' || finalState === 'cancelled'
           const kind = (error as { kind?: unknown }).kind
           deps.runs.update(submitted.promptId, {
-            state: definite ? 'failed' : 'unknown',
-            finishedAt: definite ? Date.now() : undefined,
+            state: finalState,
+            finishedAt: Date.now(),
             queuePosition: undefined,
+            progress: undefined,
             error: {
               code,
               message: error instanceof Error ? error.message : String(error),
@@ -578,15 +593,12 @@ export function runTool(deps: ToolDeps): ToolSpec {
             },
           })
           if (!definite) {
-            // 超时/网络类的 pending 也要写 finishedAt —— 否则 runs.ts 的 elapsedMs
-            // 用 (finishedAt ?? now) 会一直涨，面板上"耗时"永远在跳。
-            deps.runs.update(submitted.promptId, { finishedAt: Date.now() })
             return {
               ok: true,
               pending: true,
               promptId: submitted.promptId,
               message: `提交成功，但查询状态时出错（${code}）：${error instanceof Error ? error.message : String(error)}`,
-              hint: '任务可能还在 ComfyUI 那边跑。稍后用 comfyui_run 传这个 promptId 续查。',
+              hint: '任务可能还在 ComfyUI 那边跑，请不要重复提交新任务。稍后用 comfyui_run 传这个 promptId 续查。',
               notes: [...preNotes, ...submitted.notes],
             }
           }
@@ -599,60 +611,48 @@ export function runTool(deps: ToolDeps): ToolSpec {
            *
            * 宿主取消后已经把这次调用改写成 `ABORTED`（`dsh-tools` 的
            * `toolAbortedResult`），不会再等结果；但 ComfyUI 侧任务仍在执行。
-           * 这里必须接住后台：否则产物不落盘、不进索引、不通知，用户只看到
-           * 一张红色 `ABORTED` 卡片，而图其实白跑了。
+           * 这里必须接住后台继续收图，但**绝不在转后台瞬间立刻发 followup 唤醒对话**
+           * （否则模型收到 ABORTED + 提醒极易误判重跑，造成重复出图与多次打断）。
            *
-           * 注意**不能**像超时分支那样写 `state: 'unknown'` —— 那是终态，
-           * 前端状态卡片会停表并显示"状态未知"，后台收图后就再也刷不出来。
+           * 注意**不能**写成 `state: 'unknown'` —— 那是终态，前端状态卡片会停表。
            */
           if (outcome.aborted === true) {
-            const pendingDeliver = exec?.deliverNotice
-            attachBackground(pendingDeliver)
-            if (pendingDeliver !== undefined) {
-              try {
-                pendingDeliver(
-                  `这次调用被取消了，但任务仍在 ComfyUI 侧执行（promptId ${submitted.promptId}）。`
-                  + '插件已转入后台等图：出图后会自动收进相册，并在对话里通知你。',
-                )
-              } catch (noticeError) {
-                deps.logger?.warn?.(`[run] 取消通知未送达：${noticeError instanceof Error ? noticeError.message : String(noticeError)}`)
-              }
-            }
+            attachBackground(effectiveDeliverNotice)
             return {
               ok: true,
               pending: true,
               detached: true,
               promptId: submitted.promptId,
               waitedMs: outcome.waitedMs,
-              message: '这次调用被取消，但任务仍在 ComfyUI 侧执行，已转入后台等图。',
-              hint: '出图后会自动收进相册并通知你；也可以随时用 comfyui_run 传 promptId 续查。',
+              message: '这次调用被取消，但任务仍在 ComfyUI 侧执行，已静默转入后台收图。',
+              hint: '任务已在后台正常运行，请不要重复调用 comfyui_run 启动新任务。出图后会自动收进相册并更新卡片；也可以随时用 comfyui_run 传 promptId 续查。',
               notes: [...preNotes, ...submitted.notes],
             }
           }
           if (outcome.reason === 'output_timeout') {
             // 图已经生成，只是同步等待预算内没下载完：保留活跃态并交后台继续下载，
             // 不能写成 `state: 'unknown'` + "仍未出图"。
-            attachBackground(exec?.deliverNotice)
+            attachBackground(effectiveDeliverNotice)
             return {
               ...formatOutcome(outcome, deps),
               detached: true,
               message: `图已经生成，等了 ${Math.round(outcome.waitedMs / 1000)} 秒未完成下载，已转入后台继续取回。`,
+              hint: '图已生成并正在后台取回，请不要重复提交新任务；稍后可用 comfyui_run 传 promptId 续查。',
               ...((preNotes.length + submitted.notes.length) > 0 ? { notes: [...preNotes, ...submitted.notes] } : {}),
             }
           }
           // 同步 wait 超时：ComfyUI 侧仍在继续跑。必须交给后台 watcher/sweep 接管收图、
           // 落盘、写 sidecar、登记索引并收敛终态；严禁在这里提前写成终态 unknown（否则卡片
           // 立刻停表，图出完也滞留在 ComfyUI output 目录拿不回来）。
-          const deliverNotice = exec?.deliverNotice
-          const canNotify = deliverNotice !== undefined
-          attachBackground(deliverNotice)
+          const canNotify = effectiveDeliverNotice !== undefined
+          attachBackground(effectiveDeliverNotice)
           const formatted = formatOutcome(outcome, deps)
           return {
             ...formatted,
             detached: true,
             hint: canNotify
-              ? '同步等待预算已到，但 ComfyUI 侧不会中断；插件已转入后台继续等图，出图后会自动收进相册并在对话里通知你。也可以随时用 comfyui_run 传 promptId 续查。'
-              : '同步等待预算已到，但 ComfyUI 侧不会中断；插件已转入后台继续收图并落盘登记资产，稍后可用 comfyui_run 传 promptId 续查。',
+              ? '同步等待预算已到，任务已在后台正常运行，请不要重复提交新任务。出图后会自动收进相册并在对话里提醒一次；也可以随时用 comfyui_run 传 promptId 续查。'
+              : '同步等待预算已到，任务已在后台正常运行，请不要重复提交新任务。后台会自动收图落盘并更新卡片（当前未开启主动对话提醒）；稍后可用 comfyui_runs 查看状态或传 promptId 续查。',
             ...((preNotes.length + submitted.notes.length) > 0 ? { notes: [...preNotes, ...submitted.notes] } : {}),
           }
         }
@@ -742,9 +742,12 @@ function formatOutcome(
 /** 失败统一出口。 */
 function failureOf(error: unknown): Record<string, unknown> {
   const bag = error !== null && typeof error === 'object' ? (error as { code?: unknown; hint?: unknown }) : null
+  const code = typeof bag?.code === 'string' ? bag.code : 'execution_failed'
+  const cancelled = code === 'execution_interrupted' || code === 'cancelled'
   return {
     ok: false,
-    code: typeof bag?.code === 'string' ? bag.code : 'execution_failed',
+    code,
+    ...(cancelled ? { cancelled: true } : {}),
     message: error instanceof Error ? error.message : String(error),
     ...(typeof bag?.hint === 'string' ? { hint: bag.hint } : {}),
   }

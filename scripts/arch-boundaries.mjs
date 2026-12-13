@@ -31,6 +31,7 @@ export const SHELL_ASSEMBLY = new Set([
 export const ALLOWED_DSH_EXTERNAL = new Set([
   'react',
   'react-dom',
+  'react-dom/client',
   'react/jsx-runtime',
 ])
 

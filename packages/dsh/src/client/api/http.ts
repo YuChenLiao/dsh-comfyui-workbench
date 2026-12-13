@@ -1,9 +1,10 @@
 /**
  * 客户端 HTTP 底层封装：统一处理 API 前缀、JSON 解析与 `ok !== true` 报错。
  *
- * 与 `packages/dsh/src/http/router.ts` 的 `PREFIX` 保持一致。
+ * 使用 document-relative 相对路径（无前导 `/`），与 DSH 0.3.0 Web 约定对齐，
+ * 既支持根路径直连也兼容反代子路径挂载；与服务端 `PREFIX = '/comfyui-workbench/api'` 对应。
  */
-export const API = '/comfyui-workbench/api'
+export const API = 'comfyui-workbench/api'
 
 export interface JsonRequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'

@@ -10,6 +10,9 @@ export const DEFAULT_POSES_ORIGIN = 'https://ai-pose-gallery.anhao.app'
 /** 外观图鉴（female-appearance-atlas）的默认图床（GitHub Pages WebP 拼图板）。 */
 export const DEFAULT_ATLAS_ORIGIN = 'https://gladosai.github.io/female-appearance-atlas'
 
+/** 后台出图提醒策略：off（默认，静默后台不唤醒对话）| done-only（仅成功提醒一次）| all（成功与真实失败提醒，不含手动中断）。 */
+export type NotifyMode = 'off' | 'done-only' | 'all'
+
 /** 归一化后的宿主配置。 */
 export interface Settings {
   // ── 资产库 ──
@@ -45,9 +48,9 @@ export interface Settings {
   indexFile: string | null
   /**
    * 关掉的组件 id。可用的有（与 `runtime.ts` 的 `componentStateOf` 一一对应）：
-   * `panel.gallery` / `panel.workflow` / `panel.tags` / `panel.poses` / `panel.costumes`
-   * / `panel.terminal` / `tool.generate` / `tool.workflow-edit` / `tool.danbooru`
-   * / `tool.sync-wait`（关掉后出图工具不再接受 `wait`，一律异步）。
+   * `panel.gallery` / `panel.workflow` / `panel.materials` / `panel.atlas` / `panel.personal`
+   * / `panel.tags` / `panel.poses` / `panel.costumes` / `panel.characters` / `panel.terminal`
+   * / `tool.generate` / `tool.workflow-edit` / `tool.danbooru`。
    * 空数组表示全开；某个组件出问题时可以单独关掉，不影响其他。
    */
   disabledComponents: string[]
@@ -98,6 +101,13 @@ export interface Settings {
   /** 出图工具默认等不等：`async` 提交完就还控制权（默认），`sync` 等到产物落盘。 */
   runWait: 'async' | 'sync'
   /**
+   * 后台出图完成后要不要主动唤醒对话（`Agent.followup`）：
+   * - `off`（默认）：完全静默后台收图、写索引并更新卡片，绝不主动唤醒对话；
+   * - `done-only`：仅真正出图成功时提醒一次，中断/失败/超时均静默；
+   * - `all`：成功与真实失败时提醒（用户手动中断与转后台仍静默）。
+   */
+  notifyMode: NotifyMode
+  /**
    * 同步等待的上限（毫秒），默认 30 分钟。
    *
    * 不能借 `timeoutMs`：那个是单次 HTTP 请求超时（默认 2 分钟），而出图普遍比它久。
@@ -134,6 +144,7 @@ const ENV_KEYS: Array<[string, keyof Settings]> = [
   ['COMFYUI_BASE_URL', 'baseUrl'],
   ['COMFYUI_TIMEOUT_MS', 'timeoutMs'],
   ['COMFYUI_RUN_WAIT', 'runWait'],
+  ['COMFYUI_NOTIFY_MODE', 'notifyMode'],
 ]
 
 /** 从环境变量读一层。 */
@@ -236,6 +247,9 @@ export function resolveSettings(input: unknown, env: NodeJS.ProcessEnv = process
     // 默认异步：出图要几分钟，让工具调用一直挂着会让用户以为连接断了。
     // 想每次都同步拿产物（顺带登记资产索引）就设成 sync。
     runWait: oneOf(pick('runWait'), ['async', 'sync'] as const, 'async'),
+    // 默认关闭后台主动唤醒：后台仍自动收图、写 sidecar、登记相册索引并刷新卡片，
+    // 避免长图/批量/中断场景下意外唤醒模型导致重复出图。
+    notifyMode: oneOf(pick('notifyMode'), ['off', 'done-only', 'all'] as const, 'off'),
     runWaitMaxMs: int(raw.runWaitMaxMs, 1_800_000, 1_000, 1_800_000),
     pollIntervalMs: int(raw.pollIntervalMs, 1_000, 100, 10_000),
     indexMode: oneOf(raw.indexMode, ['auto', 'off'] as const, 'auto'),

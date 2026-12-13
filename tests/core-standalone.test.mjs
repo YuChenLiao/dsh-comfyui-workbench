@@ -276,7 +276,6 @@ describe('@cwb/core standalone', () => {
       materialRegistry,
       runWait: () => 'sync',
       runWaitMaxMs: 5_000,
-      syncWait: true,
     })
 
     assert.equal(tools.length, 11, '不含可选旧库依赖时应返回 11 条核心工具')

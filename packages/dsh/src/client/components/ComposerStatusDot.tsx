@@ -13,6 +13,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 
+import { API } from '../api/http.js'
 import type { ComposerStatusProps } from '../host/props.js'
 import DOT_CSS from './ComposerStatusDot.css'
 
@@ -101,7 +102,7 @@ export function ComposerStatusDot(props: ComposerStatusDotProps): React.ReactEle
       }
       inflight = true
       try {
-        const res = await fetch('/comfyui-workbench/api/service/stats')
+        const res = await fetch(`${API}/service/stats`)
         if (!res.ok) return
         const data = (await res.json()) as StatsPayload
         if (!alive || data.ok !== true) return
@@ -137,7 +138,7 @@ export function ComposerStatusDot(props: ComposerStatusDotProps): React.ReactEle
   const start = async (): Promise<void> => {
     setBusy(true)
     try {
-      await fetch('/comfyui-workbench/api/service/start', { method: 'POST' })
+      await fetch(`${API}/service/start`, { method: 'POST' })
     } catch {
       // 拉不起来的原因会从下一轮状态里反映
     } finally {

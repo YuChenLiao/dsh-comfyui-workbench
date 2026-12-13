@@ -469,6 +469,28 @@ test('POST /config 的 runWait 开关：与 progressStream 互不覆盖', async 
       })).json()
       assert.equal(res.error, 'bad-body', `runWait=${JSON.stringify(bad)} 该被拒`)
     }
+
+    // notifyMode 默认 off，可热切 done-only / all / null 且拒绝非法值
+    assert.equal(before.config.toggles.notifyMode, 'off', '内置默认是 off')
+    assert.equal(before.config.toggles.notifyModeSource, 'config')
+    const doneOnly = await (await fetch(`${app.origin}/comfyui-workbench/api/config`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notifyMode: 'done-only' }),
+    })).json()
+    assert.equal(doneOnly.ok, true)
+    assert.equal(doneOnly.toggles.notifyMode, 'done-only')
+    assert.equal(doneOnly.toggles.notifyModeSource, 'toggle')
+    const clearedNotify = await (await fetch(`${app.origin}/comfyui-workbench/api/config`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notifyMode: null }),
+    })).json()
+    assert.equal(clearedNotify.toggles.notifyMode, 'off')
+    assert.equal(clearedNotify.toggles.notifyModeSource, 'config')
+    const badNotify = await (await fetch(`${app.origin}/comfyui-workbench/api/config`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notifyMode: 'always' }),
+    })).json()
+    assert.equal(badNotify.error, 'bad-body')
   } finally {
     await app.close()
   }
@@ -1731,7 +1753,7 @@ test('issue #7：/items 阈值提高至 4000/2000 且超限时标 *Clipped，cop
     try {
       globalThis.fetch = async url => {
         metaCalls += 1
-        return await prevFetch(`${app.origin}${url}`)
+        return await prevFetch(new URL(String(url), `${app.origin}/`))
       }
       await copyPrompt(mediumItem, key => key)
       assert.equal(metaCalls, 0, '未截断条目不应白发 /meta 请求')

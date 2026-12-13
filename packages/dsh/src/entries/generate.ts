@@ -11,7 +11,7 @@ import { createDeliverablesPresenter } from '../host/session.js'
 import { wrapToolForDsh } from '../host/tool-wrap.js'
 import type { HostContext } from '../host/types.js'
 import { resolveSettings } from '@cwb/core/foundation'
-import { effectiveProgressStream, effectiveRunWait, readToggles } from '@cwb/core/foundation'
+import { effectiveNotifyMode, effectiveProgressStream, effectiveRunWait, readToggles } from '@cwb/core/foundation'
 import { acquire, release } from '../runtime.js'
 
 /** 组件被配置关闭时的统一提示。 */
@@ -56,13 +56,12 @@ export function apply(ctx: HostContext, config: unknown): void {
     timeoutMs: rt.settings.timeoutMs,
     pollIntervalMs: rt.settings.pollIntervalMs,
     runWait: () => effectiveRunWait(rt.settings, readToggles()),
+    notifyMode: () => effectiveNotifyMode(rt.settings, readToggles()),
     runWaitMaxMs: rt.settings.runWaitMaxMs,
     // 与面板同源：工具侧也能吃到 /ws 进度与潜空间预览（默认关，开关改完下一次提交生效）。
     progressStream: () => effectiveProgressStream(rt.settings, readToggles()),
     // 宿主没这套投影时返回 undefined，工具侧用可选链调用；若契约破坏则隔离降级并记录到 hostContractErrors。
     presentDeliverables,
-    // 组件 tool.sync-wait 关掉时，三个出图工具不再暴露 wait 参数。
-    syncWait: !new Set(rt.settings.disabledComponents).has('tool.sync-wait'),
     workflowSkillGate: () => rt.settings.workflowSkillGate,
     runs: rt.runs,
     index: rt.index,

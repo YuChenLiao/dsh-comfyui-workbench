@@ -32,12 +32,11 @@ export const MATERIAL_SUB_COMPONENTS = [
   'panel.characters',
 ] as const
 
-/** 工具与行为开关组件。 */
+/** 工具组件。 */
 export const TOOL_COMPONENTS = [
   'tool.generate',
   'tool.workflow-edit',
   'tool.danbooru',
-  'tool.sync-wait',
 ] as const
 
 /** 全量面板组件 id（顶层页签 + 素材子库）。 */

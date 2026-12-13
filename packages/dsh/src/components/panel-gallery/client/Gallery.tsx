@@ -241,6 +241,11 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
             setNotice({ kind: 'err', text: t('rerunFailed').replace('{message}', status.error?.message ?? status.state) })
             return
           }
+          if (status.state === 'cancelled') {
+            setWatching(null)
+            setNotice({ kind: 'ok', text: t('rerunCancelled') })
+            return
+          }
           if (status.state === 'unknown') {
             setWatching(null)
             // 图可能已经在盘上了：不刷新的话用户会以为没出图

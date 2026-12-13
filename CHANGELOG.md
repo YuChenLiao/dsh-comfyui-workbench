@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## 0.10.2 — 2026-12-13
+
+收口后台运行体验（手动中断精确识别、`notifyMode` 静默收图与移除独立 `tool.sync-wait`），并完成 DSH `0.2.x` / `0.3.x` 适配层物理隔离与 `0.3.0-rc.1` 深度对齐。
+
+### DSH `0.2.x` / `0.3.x` 物理隔离与 `0.3.0-rc.1` 深度对齐
+
+- **双向适配层按代际物理隔离**：在 [packages/dsh/src/host/compat/](packages/dsh/src/host/compat/) 与 [packages/dsh/src/client/host/compat/](packages/dsh/src/client/host/compat/) 拆分 `v02.ts` / `v03.ts`，收口全部 5 处代际分叉契约（`Symbol.for('cordis.root')` vs `ctx.root`、`agents.turnBoundaryOf` vs `sessionProjections.stateOf`、`session.surface.replaceGeneration` vs 旧 epoch、`sidebarRight` / `sidebarRightTabs` vs `betterSidebar`、`selectPanel(null)` vs `selectPanel('conversation')`）；公共适配层按能力探测逐项优先走 `v03`、未命中回退 `v02`，为后续平滑弃用 `0.2.x` 留出干净边界。
+- **PTC 严格 JSON Schema 兼容（零侵入 `@cwb/core`）**：在 [compat/v03.ts](packages/dsh/src/host/compat/v03.ts) 新增 `normalizeJsonSchemaForV03()` 并由 [tool-wrap.ts](packages/dsh/src/host/tool-wrap.ts) 统一执行，递归将 `type: [...]` 与 `anyOf` 无副作用翻译为 `oneOf`，消除 DSH 0.3.0 PTC 模式下 5 个核心工具参数退化为 `unknown` 的问题，同时保持 `@cwb/core` 通用 Schema 零宿主耦合。
+- **宿主契约与路径对齐**：[session.ts](packages/dsh/src/host/session.ts) 为 `deliverables/presented` 补齐非空 `callId` 守卫（对齐 0.3.0 强校验）；清理 [tool-wrap.ts](packages/dsh/src/host/tool-wrap.ts) 中 DSH 无效的 `exec.onProgress` 转发；[conversation.ts](packages/dsh/src/client/conversation.ts) 优先识别 `data-composer-input`；客户端请求统一改为 document-relative 路径（`comfyui-workbench/api`）以兼容反代子路径部署。
+- **版本约束与 React 19.3 工具链对齐**：[package.json](package.json) 增补 `engines.dsh: ">=0.2.2-rc.5 <0.4.0"`；开发依赖升级至 `react@19.3.1` / `react-dom@19.3.1` / `@types/react@19.3.3`，构建脚本补齐 `react-dom/client` 外部声明，使 `tsc` 与 `tests/render.mjs` 对齐真机 React 19.3 运行时。
+
+### 后台静默通知、中断识别与组件收口
+
+- **精准识别 ComfyUI 手动中断**：[errors.ts](packages/core/src/comfy/errors.ts) 新增 `execution_interrupted` 错误码与 `isInterruptedHistory()`，将用户主动中断从 `execution_failed` 中分离，避免误报失败与模型自动重试；相册与 `ToolRunCard` 同步展示 `cancelled` 状态。
+- **后台静默收图策略（`notifyMode`）与 `watcher-pool` 拆分**：新增 `notifyMode` 配置与设置抽屉热切换开关（`off` / `done-only` / `all`，默认 `off` 静默收图不主动唤醒对话），后台通知统一包裹防误触抬头 `NOTICE_HEADER`；拆分 [watcher-pool.ts](packages/core/src/run/watcher-pool.ts) 统一管理跨 bundle 活跃 watcher 与 60 分钟盯守预算（`BG_WATCH_MAX_MS` / `SWEEP_MIN_BUDGET_MS`）。
+- **移除独立 `tool.sync-wait` entry**：同步/异步策略统一收口到 `runWait` 配置与面板开关（Cordis entry 从 13 条精简为 12 条，组件从 14 个精简为 13 个），同步更新 `cordis.patch.yml` 与全套文档。
+
 ## 0.10.1 — 2026-12-12
 
 阶段 A 收口：打通人机协作体验闭环，并一次定型 `@cwb/core` / `WorkbenchDriver` 对外契约（ESLint 同步新增单文件 500 行软警告与 800 行硬限制）。

@@ -1,4 +1,4 @@
-# 配置参考、13 条 Entry 与部署迁移
+# 配置参考、12 条 Entry 与部署迁移
 
 > 本文为 `dsh-comfyui-workbench` 配置项、Cordis entry 与组件开关的单一事实来源（SSOT），内容与 [config.ts](../packages/core/src/foundation/config.ts)、[cordis.patch.yml](../cordis.patch.yml) 及 [runtime.ts](../packages/dsh/src/runtime.ts) 逐字段对齐。
 
@@ -20,7 +20,7 @@
 
 ---
 
-## 二、完整 38 项 `Settings` 配置参考
+## 二、完整 39 项 `Settings` 配置参考
 
 ### 2.1 资产库与多根治理（8 项）
 
@@ -46,7 +46,7 @@
 | `uploadsDir` | `null` | `string \| null` | 上传参考图目录（默认 `~/.dsh-comfyui-workbench/uploads`） |
 | `indexFile` | `null` | `string \| null` | 资产索引 JSONL 路径（默认 `~/.dsh-comfyui-workbench/assets.jsonl`） |
 | `assetRoots` | `[]` | `string[]` | 除 `outputDir` 外纳入索引与写入授权集合的目录 |
-| `disabledComponents` | `[]` | `string[]` | 单独关闭的组件 ID（共 14 个，见[第四节](#四13-条-cordis-entry-与-14-组件对照)）；`tool.sync-wait` 仅能通过此项关闭 |
+| `disabledComponents` | `[]` | `string[]` | 单独关闭的组件 ID（共 13 个，见[第四节](#四12-条-cordis-entry-与-13-组件对照)） |
 
 ### 2.3 服务托管（5 项）
 
@@ -58,7 +58,7 @@
 | `readyTimeoutMs` | `180000` | `5000 – 900000`（ms） | 冷启动就绪超时上限 |
 | `idleShutdownMs` | `0` | `0 – 3600000`（ms） | 空闲多久后停掉自管进程；默认 `0` 不回收（避免拉大模型时被误判空闲杀掉） |
 
-### 2.4 执行、超时、等待与进度（9 项）
+### 2.4 执行、超时、等待与进度（11 项）
 
 | 字段 | 默认值 | 区间 / 类型 | 说明 |
 | --- | --- | --- | --- |
@@ -70,7 +70,8 @@
 | `viewTimeoutMs` | `120000` | `10000 – 600000`（ms） | 单次 `/view` 取大产物下载上限；同步等待时只按剩余预算收窄不放大，超时归为 `output_timeout` |
 | `pollIntervalMs` | `1000` | `100 – 10000`（ms） | 轮询 `/history/{promptId}` 的时间间隔 |
 | `runWait` | `'async'` | `'async' \| 'sync'` | 出图工具默认异步返回还是同步等待落盘（可在工作流面板实时切换） |
-| `runWaitMaxMs` | `1800000` | `1000 – 1800000`（ms） | 同步等待 `wait: true` 的上限（默认 30 分钟） |
+| `notifyMode` | `'off'` | `'off' \| 'done-only' \| 'all'` | 后台出图完成后是否经 `Agent.followup` 主动唤醒对话（默认 `off` 静默后台收图并更新卡片；`done-only` 仅成功提醒一次；`all` 成功与真实失败提醒，手动中断与转后台永不提醒；可用 `COMFYUI_NOTIFY_MODE` 或面板热切换） |
+| `runWaitMaxMs` | `1800000` | `1000 – 1800000`（ms） | 同步等待 `wait: true` 的上限（默认 30 分钟；后台最长盯守预算默认 60 分钟） |
 | `progressStream` | `true` | `boolean` | 是否启用 `/ws` 实时采样百分比与内存潜空间预览（可用 `COMFYUI_PROGRESS_WS=0` 或面板切换关闭） |
 
 ### 2.5 界面、索引与素材库（6 项）
@@ -97,14 +98,14 @@
 
 修改 [cordis.patch.yml](../cordis.patch.yml) 需要重启 DSH 生效；而**工作流管理面板 →「运行设置」** 提供免重启热开关，调用 `POST /comfyui-workbench/api/config` 将覆盖值写入 `~/.dsh-comfyui-workbench/settings.json`，下一次提交立即生效：
 
-- 支持热切换字段：`progressStream`（`boolean | null`）与 `runWait`（`'async' | 'sync' | null`）；传 `null` 表示清除覆盖并回退 `cordis.patch.yml` / 环境变量默认值。
+- 支持热切换字段：`progressStream`（`boolean | null`）、`runWait`（`'async' | 'sync' | null`）与 `notifyMode`（`'off' | 'done-only' | 'all' | null`）；传 `null` 表示清除覆盖并回退 `cordis.patch.yml` / 环境变量默认值。
 - `GET /comfyui-workbench/api/config` 返回当前只读运行快照（不含 `headers` 等凭据），包含 `baseUrl`、`outputDir`、`outputSource`、`workflowsDir`、`runMode`、`returnImages`、`timeoutMs`、`viewTimeoutMs`、`toggles`（含 `progressStreamSource` / `runWaitSource`）、`workspaceProbe`、`components`、`tools` 与 `hostContractErrors`。
 
 ---
 
-## 四、13 条 Cordis Entry 与 14 组件对照
+## 四、12 条 Cordis Entry 与 13 组件对照
 
-[cordis.patch.yml](../cordis.patch.yml) 通过 YAML 锚点 `&cwf` 为全部 13 条 entry 共享同一份配置；其中仅包根 `comfyui-workbench:core` 携带浏览器端 `exports["./client"]`：
+[cordis.patch.yml](../cordis.patch.yml) 通过 YAML 锚点 `&cwf` 为全部 12 条 entry 共享同一份配置；其中仅包根 `comfyui-workbench:core` 携带浏览器端 `exports["./client"]`：
 
 | Cordis Entry ID | 包路径导出 | 形态 | 静态 `inject` | 对应 `disabledComponents` ID |
 | --- | --- | --- | --- | --- |
@@ -120,12 +121,11 @@
 | `comfyui-workbench:generate` | `./generate` | 模型工具（7 个） | `['tools', 'workspaceRegistry']` | `tool.generate` |
 | `comfyui-workbench:edit` | `./edit` | 模型工具（1 个） | `['tools', 'workspaceRegistry']` | `tool.workflow-edit` |
 | `comfyui-workbench:danbooru` | `./danbooru` | 模型工具（2 个，不建 Runtime） | `['tools']` | `tool.danbooru` |
-| `comfyui-workbench:sync-wait` | `./sync-wait` | 能力开关（控制 `wait` 参数） | （无 `inject`） | `tool.sync-wait` |
 
-**14 个可关闭组件 ID 汇总**：
+**13 个可关闭组件 ID 汇总**：
 - 5 个顶层面板：`panel.gallery`、`panel.workflow`、`panel.materials`、`panel.tags`、`panel.terminal`
 - 5 个素材子包：`panel.personal`、`panel.atlas`、`panel.costumes`、`panel.poses`、`panel.characters`（全部关闭时自动隐藏「素材库」顶层页签）
-- 4 个工具 / 开关：`tool.generate`、`tool.workflow-edit`、`tool.danbooru`、`tool.sync-wait`
+- 3 个工具组：`tool.generate`、`tool.workflow-edit`、`tool.danbooru`
 
 ---
 

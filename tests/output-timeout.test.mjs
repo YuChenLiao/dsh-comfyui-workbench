@@ -288,6 +288,7 @@ test('comfyui_run 因下载预算耗尽转 pending 时，保留活跃态并交�
     outputDir: dir,
     timeoutMs: 30_000,
     pollIntervalMs: 20,
+    notifyMode: () => 'all',
     overrides: new Map(),
     runs: new RunRegistry(dir),
     index: { add: () => {}, list: () => [], remove: () => {}, dropItems: () => {} },

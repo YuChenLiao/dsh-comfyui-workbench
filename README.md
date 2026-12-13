@@ -72,7 +72,7 @@ dsh plugin --profile desktop add dsh-plugin-comfyui-workbench
 
 | 插件版本 | 已验证 DSH / Cordis 版本 | 支持的 ComfyUI 生态 | Node | 说明 |
 | --- | --- | --- | --- | --- |
-| `0.10.x` | DSH `0.2.2-rc.5`（Cordis `4.0.2`） / `0.2.3-alpha.2`（Cordis `4.2.0-alpha.1`） / `0.3.0-alpha.1`（Cordis `4.2.0-alpha.4`） | Checkpoint / UNET / Flux / 视频图 | `>= 20` | 当前主线；提供 npm 单包开箱安装；同时适配 `0.3.0-alpha.1` 内置 `sidebarRight` 与 `0.2.x` `dsh-better-sidebar`（均可选） |
+| `0.10.x` | DSH `0.2.2-rc.5`（Cordis `4.0.2`） / `0.2.3-alpha.2`（Cordis `4.2.0-alpha.1`） / `0.3.0-rc.1`（Cordis `4.2.0`） | Checkpoint / UNET / Flux / 视频图 | `>= 20` | 当前主线；`engines.dsh: ">=0.2.2-rc.5 <0.4.0"`；0.2.x / 0.3.x 适配层物理隔离（`compat/v02.ts` / `compat/v03.ts`），同时兼容 Native 与 PTC 工具注册表、React 18/19 与内置 `sidebarRight` / `dsh-better-sidebar` |
 | `0.9.x` | DSH `0.2.2-rc.5` / `0.2.3-alpha.2` | Checkpoint | `>= 20` | 上一版兼容线（已适配新版 `Symbol.for('cordis.root')` 与旧版 `ctx.root`） |
 
 ---
@@ -83,13 +83,13 @@ dsh plugin --profile desktop add dsh-plugin-comfyui-workbench
 - **自动读懂工作流输入输出**：支持导入 API / UI 格式 JSON 或 ComfyUI 原图 PNG，自动识别提示词、模型、尺寸与图像/蒙版槽位（含 Checkpoint / Flux / UNET / 视频图），无需手写复杂配置。
 - **开箱自带中文创意素材库**：随包提供 99,372 条 Danbooru 中文标签、7,539 条外观图鉴（含 246 套角色搭配）、写实/二次元衣装、姿势线稿与角色设定板，并支持在本地可写个人库收藏、建卡与导入导出 ZIP。
 - **多根资产治理与图片工具**：统一浏览图片、视频与音频产物，支持回收站恢复、双图对比、涂抹局部重绘蒙版、按路径或 SHA-256 去重，并可排除无关自动目录。
-- **轻量安全、零外部运行时依赖**：按需懒拉起本机 ComfyUI 且永不关闭你手动启动的外部实例；不篡改宿主全局布局，可按组件 ID 单独开关 14 个面板与工具。
+- **轻量安全、零外部运行时依赖**：按需懒拉起本机 ComfyUI 且永不关闭你手动启动的外部实例；不篡改宿主全局布局，可按组件 ID 单独开关 13 个面板与工具组。
 
 ---
 
 ## 常用配置与高阶速查
 
-默认开箱可用；如需自定义地址、目录或开关，可修改插件配置（全部 38 项字段见 [docs/configuration.md](docs/configuration.md)）：
+默认开箱可用；如需自定义地址、目录或开关，可修改插件配置（全部 39 项字段见 [docs/configuration.md](docs/configuration.md)）：
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -140,7 +140,7 @@ npm install agent-comfyui-workbench-core
 
 - **[docs/README.md](docs/README.md)**：文档中心与按角色阅读路线
 - **[docs/panels-and-materials.md](docs/panels-and-materials.md)**：五大面板、统一素材中心开放契约（`cwb-material-pack/v1`）与产物机制
-- **[docs/configuration.md](docs/configuration.md)**：全部 38 项配置参考、环境变量、13 条 entry、14 组件与迁移指南
+- **[docs/configuration.md](docs/configuration.md)**：全部 39 项配置参考、环境变量、12 条 entry、13 组件与迁移指南
 - **[docs/architecture.md](docs/architecture.md)**：轻量化 Monorepo 拓扑、12 域 DAG、防腐层契约与 `@cwb/core` 独立复用
 - **[docs/execution-and-workflows.md](docs/execution-and-workflows.md)**：工作流 IO 反推、取消信号、实时进度与下载超时状态机
 - **[docs/development.md](docs/development.md)**：目录速查、开发命令、门禁矩阵与双包发布流程

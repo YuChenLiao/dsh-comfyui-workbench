@@ -12,6 +12,10 @@
  * 单条 `comfyui_run` 不走这里 —— 那本来只有一次，汇总没有意义。
  */
 
+import type { NotifyMode } from '../foundation/config.js'
+import { formatNoticeEnvelope } from './watcher-pool.js'
+import { BG_WATCH_MAX_MS } from './policy.js'
+
 /** 一条运行结束时的结果。 */
 export interface SettledRun {
   /** ComfyUI 的 promptId。 */
@@ -20,6 +24,8 @@ export interface SettledRun {
   index?: number
   /** 成功还是失败。 */
   ok: boolean
+  /** 是否为用户手动中断（绝不视为失败、全批中断时静默不唤醒对话）。 */
+  cancelled?: boolean
   /** 原本要投递给会话的那段文本（失败时就是错误说明）。 */
   text: string
   /** 实际生效参数摘要（seed / steps / 尺寸 / prompt 摘要），便于通知直观核对。 */
@@ -52,6 +58,7 @@ export class BatchCollector {
   private readonly deliver: (text: string) => void
   private readonly startedAt: number
   private readonly maxWaitMs: number
+  private readonly notifyMode: NotifyMode
   private readonly logger: { warn?: (message: string) => void } | undefined
   /** 凑齐（或超时）汇总时回调一次产物路径 —— 交给交付物登记，只在批次级写一次。 */
   private readonly onFlushed: ((files: Array<{ path: string }>) => void) | undefined
@@ -66,6 +73,7 @@ export class BatchCollector {
     total: number
     deliver: (text: string) => void
     maxWaitMs?: number
+    notifyMode?: NotifyMode
     startedAt?: number
     logger?: { warn?: (message: string) => void } | undefined
     /** 汇总时回调产物路径（可选）：批量出图只在批次级登记一次交付物。 */
@@ -74,7 +82,8 @@ export class BatchCollector {
     this.total = Math.max(1, options.total)
     this.deliver = options.deliver
     this.startedAt = options.startedAt ?? Date.now()
-    this.maxWaitMs = options.maxWaitMs ?? 30 * 60 * 1000
+    this.maxWaitMs = options.maxWaitMs ?? BG_WATCH_MAX_MS
+    this.notifyMode = options.notifyMode ?? 'all'
     this.logger = options.logger
     this.onFlushed = options.onFlushed
     // 到点还没凑齐也要说一声，别让用户一直等
@@ -132,24 +141,45 @@ export class BatchCollector {
 
     const all = [...this.settled.values()]
     const ok = all.filter(item => item.ok)
-    const failed = all.filter(item => !item.ok)
+    const cancelled = all.filter(item => !item.ok && item.cancelled === true)
+    const failed = all.filter(item => !item.ok && item.cancelled !== true)
     const seconds = Math.round((Date.now() - this.startedAt) / 1000)
     const duration = seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`
-
-    const lines: string[] = []
-    // 措辞按**实际收到的条数**算，不信调用方传的 reason ——
-    // 传 'complete' 但只收到 2/3 条时，"全部结束"就是撒谎。
-    if (this.pending > 0) {
-      lines.push(`本批 ${this.total} 条里已结束 ${all.length} 条（${ok.length} 成功，${failed.length} 失败），还有 ${this.pending} 条在跑。稍后用 comfyui_runs 查。`)
-    } else {
-      lines.push(`本批 ${this.total} 条全部结束（${ok.length} 成功，${failed.length} 失败），用时 ${duration}。`)
-    }
 
     // 产物逐行列出：模型要拿路径去读图，不能只给"完成了几张"
     const artifacts: ArtifactLine[] = []
     for (const item of ok) {
       for (const line of this.artifactsOf(item)) artifacts.push(line)
     }
+
+    // 交付物登记：批次级只写一次（逐条写会在对话里冒出 N 条重复交付物）。
+    // 即使通知被策略静默，交付物仍应登记。
+    if (artifacts.length > 0) {
+      try {
+        this.onFlushed?.(artifacts.map(artifact => ({ path: artifact.path })))
+      } catch {
+        // 登记失败不影响汇总投递
+      }
+    }
+
+    // 静默条件：
+    // 1. notifyMode === 'off'；
+    // 2. 整批全部由用户手动中断（无成功、无真实失败）；
+    // 3. notifyMode === 'done-only' 且没有一条真正出图成功。
+    if (this.notifyMode === 'off') return
+    if (ok.length === 0 && failed.length === 0 && cancelled.length > 0) return
+    if (this.notifyMode === 'done-only' && ok.length === 0) return
+
+    const cancelledPart = cancelled.length > 0 ? `，${cancelled.length} 已中断` : ''
+    const lines: string[] = []
+    // 措辞按**实际收到的条数**算，不信调用方传的 reason ——
+    // 传 'complete' 但只收到 2/3 条时，"全部结束"就是撒谎。
+    if (this.pending > 0) {
+      lines.push(`本批 ${this.total} 条里已结束 ${all.length} 条（${ok.length} 成功，${failed.length} 失败${cancelledPart}），还有 ${this.pending} 条在跑。请不要重复提交，稍后用 comfyui_runs 查。`)
+    } else {
+      lines.push(`本批 ${this.total} 条全部结束（${ok.length} 成功，${failed.length} 失败${cancelledPart}），用时 ${duration}。`)
+    }
+
     if (artifacts.length > 0) {
       lines.push('')
       for (const artifact of artifacts) {
@@ -170,17 +200,16 @@ export class BatchCollector {
       }
     }
 
-    // 交付物登记：批次级只写一次（逐条写会在对话里冒出 N 条重复交付物）。
-    if (artifacts.length > 0) {
-      try {
-        this.onFlushed?.(artifacts.map(artifact => ({ path: artifact.path })))
-      } catch {
-        // 登记失败不影响汇总投递
+    if (cancelled.length > 0) {
+      lines.push('')
+      for (const item of cancelled) {
+        const label = item.index === undefined ? item.promptId : `第 ${item.index + 1} 条`
+        lines.push(`已中断：${label}（由用户手动中断，不要自动重试）`)
       }
     }
 
     try {
-      this.deliver(lines.join('\n'))
+      this.deliver(formatNoticeEnvelope(lines.join('\n')))
     } catch (error) {
       // 投递失败不该让聚合器抛到调用方（它在 watcher 的 tick 里跑）
       try {

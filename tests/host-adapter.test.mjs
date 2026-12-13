@@ -497,3 +497,113 @@ test('根上下文取法：新 cordis（symbol）与旧 cordis（ctx.root）都�
   const both = { [HOST_ROOT_SYMBOL]: rootCtx, root: legacyRoot }
   assert.equal(resolveHostRoot(both), rootCtx)
 })
+
+test('DSH 0.3.0 PTC 兼容：全部 14 个工具的 parameters 与 output.schema 符合严格 JSON Schema 子集', async () => {
+  const coreTools = await import('../packages/core/dist/tools/index.js')
+  const VALID_TYPES = new Set(['object', 'array', 'string', 'number', 'integer', 'boolean', 'null'])
+  const ALLOWED_KEYWORDS = new Set([
+    'type', 'oneOf', 'properties', 'required', 'additionalProperties',
+    'items', 'enum', 'const', 'description', 'title', 'default', 'examples',
+  ])
+  const violations = []
+  function checkSchema(node, label) {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) {
+      violations.push(`${label}: must be object`)
+      return
+    }
+    for (const key of Object.keys(node)) {
+      if (!ALLOWED_KEYWORDS.has(key)) violations.push(`${label}.${key}: unsupported keyword`)
+    }
+    if ('type' in node && (typeof node.type !== 'string' || !VALID_TYPES.has(node.type))) {
+      violations.push(`${label}.type=${JSON.stringify(node.type)}: must be a single valid type string`)
+    }
+    if ('additionalProperties' in node && typeof node.additionalProperties !== 'boolean') {
+      violations.push(`${label}.additionalProperties: must be boolean`)
+    }
+    if ('required' in node && Array.isArray(node.required)) {
+      const props = node.properties ?? {}
+      for (const req of node.required) {
+        if (!(req in props)) violations.push(`${label}.required[${req}]: missing from properties`)
+      }
+    }
+    if (node.properties && typeof node.properties === 'object') {
+      for (const [k, v] of Object.entries(node.properties)) checkSchema(v, `${label}.properties.${k}`)
+    }
+    if (node.items) checkSchema(node.items, `${label}.items`)
+    if (Array.isArray(node.oneOf)) node.oneOf.forEach((v, i) => checkSchema(v, `${label}.oneOf[${i}]`))
+  }
+
+  const dummyDeps = {
+    driver: { mode: 'local', workflows: {}, nodes: {}, runs: {}, assets: {}, materials: {} },
+    client: {},
+    workflowsDir: '/tmp',
+    outputDir: '/tmp',
+    timeoutMs: 1000,
+    pollIntervalMs: 1000,
+    runs: { list: () => [] },
+    index: {},
+    assertWritable: () => {},
+    getMaterialRegistry: () => ({ list: () => [] }),
+    uploadsDir: () => '/tmp',
+  }
+  const allSpecs = []
+  for (const group of coreTools.TOOL_GROUPS) {
+    const built = group.build(dummyDeps)
+    allSpecs.push(...(Array.isArray(built) ? built : [built]))
+  }
+  allSpecs.push(
+    coreTools.danbooruLookupTool({}),
+    coreTools.danbooruSyncTool({ sync: () => {} }, coreTools.DEFAULT_SYNC),
+    coreTools.poseTool({}),
+    coreTools.costumeTool({}),
+    coreTools.characterTool({}),
+    coreTools.materialTool({ getRegistry: () => ({ list: () => [] }) }),
+  )
+  assert.equal(allSpecs.length, 14, '应校验全部 14 个工具')
+
+  for (const rawSpec of allSpecs) {
+    const wrapped = wrapToolForDsh(rawSpec)
+    checkSchema(wrapped.parameters, `${wrapped.name}.parameters`)
+    checkSchema(wrapped.output.schema, `${wrapped.name}.output.schema`)
+  }
+  assert.deepEqual(violations, [], `存在不符合 DSH 0.3.0 PTC JSON Schema 子集的声明：\n${violations.join('\n')}`)
+
+  // 确认 @cwb/core 保持原始通用 JSON Schema（未被 DSH 约束侵入），而 wrapToolForDsh 无副作用翻译为 oneOf
+  const rawRun = coreTools.runTool(dummyDeps)
+  assert.deepEqual(rawRun.parameters.properties.wait.type, ['boolean', 'integer'], '@cwb/core 原生 schema 不应被改写')
+  const wrappedRun = wrapToolForDsh(rawRun)
+  assert.deepEqual(wrappedRun.parameters.properties.wait.oneOf, [{ type: 'boolean' }, { type: 'integer' }])
+  assert.deepEqual(rawRun.parameters.properties.wait.type, ['boolean', 'integer'], 'wrapToolForDsh 不得原地修改入参对象')
+})
+
+test('DSH 0.2.x / 0.3.x 混合代际能力切换与 0.3.0 输入框识别', async () => {
+  // 模拟混合环境：0.2.x 的旧 contextEpoch 与 0.3.x 的 surface.replaceGeneration 同时存在时优先 v03
+  const epochs = []
+  const wrapped = wrapToolForDsh({
+    name: 'epoch_probe',
+    description: 'probe',
+    parameters: { type: 'object', properties: {} },
+    execute: async (_args, exec) => {
+      epochs.push(exec.contextEpoch)
+      return { ok: true }
+    },
+  })
+  await wrapped.execute({}, {
+    agent: { session: { id: 's1', contextEpoch: 2, surface: { replaceGeneration: 9 } } },
+  })
+  await wrapped.execute({}, {
+    agent: { session: { id: 's2', compactionSeq: 5 } },
+  })
+  assert.deepEqual(epochs, ['surface:9', 5])
+
+  // 客户端：data-composer-input（0.3.0）优先于 data-input-scroll（0.2.x）
+  const mod = await loadClientModule()
+  const makeEl = attrs => ({
+    hasAttribute: name => Boolean(attrs[name]),
+    closest: sel => (sel === '[data-input-scroll]' && attrs.inScroll ? {} : null),
+  })
+  const legacy = makeEl({ inScroll: true })
+  const modern = makeEl({ 'data-composer-input': true })
+  assert.equal(mod.__test.pickComposerEditor([legacy, modern], () => true), modern)
+  assert.equal(mod.__test.pickComposerEditor([legacy], () => true), legacy)
+})

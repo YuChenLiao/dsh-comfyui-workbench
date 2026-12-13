@@ -5,8 +5,11 @@
  */
 export {
   checkRun,
+  clearInterrupted,
   collectArtifacts,
   fileRefsOf,
+  isInterrupted,
+  markInterrupted,
   pickArtifacts,
   forgetRun,
   recallRun,
@@ -16,7 +19,7 @@ export {
   submitWorkflow,
   waitForRun,
 } from './runner.js'
-export { hasWatcher, stopAllWatchers, sweepRun, watchRun } from './notify.js'
+export { formatNoticeEnvelope, hasWatcher, NOTICE_HEADER, stopAllWatchers, stopWatcher, sweepRun, watchRun } from './notify.js'
 export type { CollectedCallback } from './notify.js'
 export { recordArtifacts } from './record.js'
 export type { RecordableOutcome, RecordOptions } from './record.js'
@@ -33,4 +36,4 @@ export { RunRegistry } from './registry.js'
 export type { RunRecord, RunState } from './registry.js'
 export { applyOverrides, overrideNotes } from './overrides.js'
 export type { OverrideOutcome } from './overrides.js'
-export { codeOf, codeOrDefault, finalStateOf, giveUpMessage, isFatalRunError, isRetryable, SWEEP_MIN_BUDGET_MS, sweepBudgetOf, TRANSIENT_FINAL_STATE, TRANSIENT_LIMIT } from './policy.js'
+export { BG_WATCH_MAX_MS, codeOf, codeOrDefault, finalStateOf, giveUpMessage, isFatalRunError, isRetryable, SWEEP_MIN_BUDGET_MS, sweepBudgetOf, TRANSIENT_FINAL_STATE, TRANSIENT_LIMIT } from './policy.js'

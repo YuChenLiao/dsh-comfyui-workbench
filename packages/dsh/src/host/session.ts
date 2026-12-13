@@ -1,6 +1,9 @@
 import crypto from 'node:crypto'
 
 import { describeActual, HostContractError } from '@cwb/core/foundation'
+import { tryResolveTurnBoundaryV02 } from './compat/v02.js'
+import { tryResolveTurnBoundaryV03 } from './compat/v03.js'
+import type { TurnBoundaryReader } from './compat/types.js'
 import type { HostContext, LoggerLike } from './types.js'
 
 /**
@@ -87,16 +90,6 @@ export type DeliverablesPresenter = (
   callId?: string,
 ) => void
 
-/** 宿主 `agents` 服务的最小面（0.3.0-alpha.1 起推荐的 turnBoundary 读取入口）。 */
-interface HostAgentsLike {
-  turnBoundaryOf: (session: unknown) => unknown
-}
-
-/** 宿主 `sessionProjections` 服务的最小面（0.2.x 兼容回退）。 */
-interface SessionProjectionsLike {
-  stateOf: (session: unknown, key: string) => unknown
-}
-
 /** 会话最小面（只要 append）。 */
 interface AppendableSession {
   append: (type: string, payload: unknown) => void
@@ -105,71 +98,10 @@ interface AppendableSession {
 function resolveTurnBoundary(
   ctx: HostContext,
   onContractError?: (error: HostContractError) => void,
-): { read: (session: unknown) => unknown; source: 'agents' | 'sessionProjections' } | undefined {
-  // 1. DSH 0.3.0-alpha.1+：`ctx.agents.turnBoundaryOf(session)` 为非废弃官方入口
-  //    （`sessionProjections.stateOf` 在 0.3.0 起会打印废弃警告）。
-  let rawAgents: unknown
-  try {
-    rawAgents = ctx.get?.('agents')
-  } catch (error) {
-    onContractError?.(new HostContractError({
-      surface: 'server',
-      capability: 'agents',
-      feature: 'get',
-      expected: 'AgentRegistry service | undefined',
-      actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
-    }))
-    rawAgents = undefined
-  }
-  if (rawAgents !== undefined && rawAgents !== null) {
-    if (typeof (rawAgents as Partial<HostAgentsLike>).turnBoundaryOf === 'function') {
-      const agents = rawAgents as HostAgentsLike
-      return {
-        source: 'agents',
-        read: session => agents.turnBoundaryOf(session),
-      }
-    }
-    onContractError?.(new HostContractError({
-      surface: 'server',
-      capability: 'agents',
-      feature: 'turnBoundaryOf',
-      expected: 'function',
-      actual: describeActual(typeof rawAgents === 'object' ? (rawAgents as { turnBoundaryOf?: unknown }).turnBoundaryOf ?? rawAgents : rawAgents),
-    }))
-  }
-
-  // 2. DSH 0.2.x 回退：`sessionProjections.stateOf(session, 'turnBoundary')`。
-  let raw: unknown
-  try {
-    raw = ctx.get?.('sessionProjections')
-  } catch (error) {
-    // 宿主读取服务时抛错：隔离降级，同时上报契约异常。
-    onContractError?.(new HostContractError({
-      surface: 'server',
-      capability: 'sessionProjections',
-      feature: 'get',
-      expected: 'SessionProjections service | undefined',
-      actual: `threw: ${error instanceof Error ? error.message : String(error)}`,
-    }))
-    return undefined
-  }
-  // 可选服务未安装：静默缺席，不上报契约错误
-  if (raw === undefined || raw === null) return undefined
-  if (typeof (raw as Partial<SessionProjectionsLike>).stateOf !== 'function') {
-    onContractError?.(new HostContractError({
-      surface: 'server',
-      capability: 'sessionProjections',
-      feature: 'stateOf',
-      expected: 'function',
-      actual: describeActual(typeof raw === 'object' ? (raw as { stateOf?: unknown }).stateOf ?? raw : raw),
-    }))
-    return undefined
-  }
-  const service = raw as SessionProjectionsLike
-  return {
-    source: 'sessionProjections',
-    read: session => service.stateOf(session, 'turnBoundary'),
-  }
+): TurnBoundaryReader | undefined {
+  // 优先走 DSH 0.3.x（agents.turnBoundaryOf），未命中再回退 DSH 0.2.x（sessionProjections.stateOf）。
+  return tryResolveTurnBoundaryV03(ctx, onContractError)
+    ?? tryResolveTurnBoundaryV02(ctx, onContractError)
 }
 
 /**
@@ -178,10 +110,11 @@ function resolveTurnBoundary(
  * 与内置 `present` 工具写的是**同一个 durable event**（`deliverables/presented`，
  * 形状 `{ turn, callId, files }`），所以对话里会走同一套交付物渲染。
  *
- * 三条硬约束（照抄宿主 `tool-present` 的实现）：
+ * 四条硬约束（与宿主 `tool-present` 及 `dsh-client-ui-deliverables` 对齐）：
  * 1. 必须 `openTurnStartSeq !== null` —— 回合已关闭时写进去的交付物不会有人渲染；
  * 2. `turn` 用 `turnBoundary.lastTurn`，不是自己数；
- * 3. 全程 try/catch：优先走 DSH 0.3+ `agents.turnBoundaryOf`，回退 0.2.x `sessionProjections.stateOf`，
+ * 3. `callId` 必须是非空字符串 —— DSH 0.3.0 `isPresentedData` 强校验 `callId.length > 0`，缺省时跳过以免污染 durable log；
+ * 4. 全程 try/catch：优先走 `./compat/v03.ts`（`agents.turnBoundaryOf`），回退 `./compat/v02.ts`（`sessionProjections.stateOf`），
  *    均不可用时静默降级，不能让出图失败。
  *
  * @param ctx - 服务端上下文。
@@ -196,6 +129,7 @@ export function createDeliverablesPresenter(
 
   return (agent, files, callId) => {
     if (files.length === 0) return
+    if (typeof callId !== 'string' || callId.length === 0) return
     try {
       const session = (agent as { session?: unknown } | undefined)?.session as AppendableSession | undefined
       if (session === undefined || session === null) return
@@ -239,7 +173,7 @@ export function createDeliverablesPresenter(
 
       session.append('deliverables/presented', {
         turn,
-        ...(callId === undefined ? {} : { callId }),
+        callId,
         files: files.map(file => ({
           path: file.path,
           ...(file.description === undefined ? {} : { description: file.description }),

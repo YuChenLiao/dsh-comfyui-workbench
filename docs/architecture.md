@@ -12,7 +12,7 @@
 | --- | --- | --- | --- | --- |
 | **发布壳**（`dsh-comfyui-workbench`） | 仓库根 | `false` | `{}` | 保留根 [package.json](../package.json)、15 个子路径 `exports`、`lib/**` 自包含构建产物、`data/**` 只读元数据与 [cordis.patch.yml](../cordis.patch.yml)。老用户 `dsh plugin add github:YuChenLiao/dsh-comfyui-workbench` 100% 零破坏 |
 | **核心引擎包**（`@cwb/core`） | [packages/core](../packages/core) | `true` | `{}` | 零 DSH / Cordis / React 依赖的纯 Node ESM 库（仅允许 `node:*`）。承载 12 个业务域、工作流 IO 反推引擎 v2、执行状态机、`WorkbenchDriver` 抽象与宿主无关工具工厂 `createCoreTools`。另导出两个**零 `node:*` 依赖**的浏览器安全子路径：`@cwb/core/foundation/prefs` 与 `@cwb/core/foundation/contract-error` |
-| **DSH 宿主适配壳**（`@cwb/dsh`） | [packages/dsh](../packages/dsh) | `true` | `{}`（仅 `devDependencies` 引用 `"@cwb/core": "workspace:*"`） | 承载 DSH 双向防腐层（`host/` 与 `client/host/`）、13 条 Cordis entry、HTTP 路由器、5 页签 React 工作台与对话流槽位组件；构建期由 esbuild 通过 `coreInlinePlugin` 将 `@cwb/core` 全量内联至 `lib/**` |
+| **DSH 宿主适配壳**（`@cwb/dsh`） | [packages/dsh](../packages/dsh) | `true` | `{}`（仅 `devDependencies` 引用 `"@cwb/core": "workspace:*"`） | 承载 DSH 双向防腐层（`host/` 与 `client/host/`）、12 条 Cordis entry、HTTP 路由器、5 页签 React 工作台与对话流槽位组件；构建期由 esbuild 通过 `coreInlinePlugin` 将 `@cwb/core` 全量内联至 `lib/**` |
 
 **未来生态扩展位（不进本仓重依赖）**：
 - **多 Harness 适配壳**：未来在 `packages/mcp`（及按需扩展的薄壳）直接复用 `@cwb/core` 与根 `data/`，一次对接 AGY / Claude Code / Codex / Cursor 等宿主；
@@ -26,7 +26,7 @@
 flowchart LR
     subgraph Host["DSH 宿主环境"]
         HostWeb["Web 宿主服务\n(slots / betterSidebar / layout / locale)"]
-        Loader["Cordis Loader\n(13 entries / webServer / tools / skills / sessionProjections)"]
+        Loader["Cordis Loader\n(12 entries / webServer / tools / skills / sessionProjections)"]
         Agent["对话模型 / Agent\n(tool calls / followup / deliverables)"]
     end
 
@@ -127,21 +127,17 @@ flowchart TD
 
 所有原始 DSH / Cordis 宿主 API 调用（`ctx.get`、`ctx.effect`、`slots.register`、`slots.inject`、`sidebarRight` / `sidebarRightTabs`、`betterSidebar`、`agents` / `sessionProjections`、`Agent.followup`）均被锁死在两处适配层内，业务逻辑与组件不得直接触碰：
 
-- **服务端适配层**（[packages/dsh/src/host](../packages/dsh/src/host)）：`adapter.ts`、`session.ts`、`skill.ts`、`tool-wrap.ts`、`workspace.ts`、`types.ts`
-- **客户端适配层**（[packages/dsh/src/client/host](../packages/dsh/src/client/host)）：`slots.ts`、`props.ts`、`runtime.ts`、`types.ts`
+- **服务端适配层**（[packages/dsh/src/host](../packages/dsh/src/host)）：`adapter.ts`、`session.ts`、`skill.ts`、`tool-wrap.ts`、`workspace.ts`、`types.ts`，以及按代际物理隔离的 `compat/v03.ts`（DSH 0.3.x / Cordis 4.2+）与 `compat/v02.ts`（DSH 0.2.x / Cordis 4.0.x）
+- **客户端适配层**（[packages/dsh/src/client/host](../packages/dsh/src/client/host)）：`slots.ts`、`props.ts`、`runtime.ts`、`types.ts`，以及按代际物理隔离的 `compat/v03.ts`（DSH 0.3.x）与 `compat/v02.ts`（DSH 0.2.x）
 
-### 1. 根上下文解析（`resolveHostRoot`）与 `0.2.x` / `0.3.0-alpha.1` 双版本协议兼容
+### 1. 代际物理隔离（`compat/v03.ts` vs `compat/v02.ts`）与按能力自动切换
 
-Cordis 不同版本对根上下文的暴露方式不一致：
-- **新版 Cordis**（实测 DSH `0.2.3-alpha.2` / Cordis `4.2.0-alpha.1` 与 DSH `0.3.0-alpha.1` / Cordis `4.2.0-alpha.4`）：根上下文挂载于 `Symbol.for('cordis.root')`（`HOST_ROOT_SYMBOL`），直接读 `ctx.root` 会抛错；
-- **旧版 Cordis**（实测 DSH `0.2.2-rc.5` / Cordis `4.0.2`）：无该 symbol，根上下文为普通属性 `ctx.root`。
+所有 0.2.x 与 0.3.x 的协议分叉点均物理隔离到 `compat/v02.ts` 与 `compat/v03.ts`，主适配层仅保留共用逻辑，运行时**逐项按能力探测（优先 v03，未命中回退 v02）**，避免中间版本（如 `0.2.3-alpha.2` 既有 Cordis 4.2 Symbol 根上下文又未上线 `sidebarRight`）两头踩空，将来弃用 0.2.x 时可直接删除两个 `compat/v02.ts`：
 
-`resolveHostRoot(ctx)` 按 **Symbol 优先 → `ctx.root` 兜底** 解析共享原点上下文；仅当传入 `markTestContext(ctx)` 显式标记的测试上下文时允许直接退回 `ctx` 自身，生产环境中两者均失效会记录 `HostContractError` 并留痕告警，确保 13 条 entry 锚定在同一份 `Runtime`。
-
-此外，两处适配层按「`0.3.0-alpha.1` 优先、自动回退 `0.2.x`」方式抹平宿主协议演进：
-- **回合边界与交付物**（`session.ts`）：优先读取 `ctx.get('agents').turnBoundaryOf(session)`，避免触发 `0.3.0-alpha.1` 已弃用的 `sessionProjections.stateOf`，缺失时无感回退 `sessionProjections`；
-- **内置右侧栏与全局导航**（`slots.ts` / `runtime.ts`）：同时挂载 `0.3.0-alpha.1` 内置 `sidebarRight` + `sidebarRightTabs` + `sidebar.right.pane.tab` 与 `0.2.x` `betterSidebar`；切回对话页时按 `layout.panelInfo` 存在性决定传 `null`（`0.3.0-alpha.1`）或 `'conversation'`（`0.2.x`）；
-- **无损 JSON 与真实压缩代次**（`tool-wrap.ts`）：规整工具 Schema 与返回值（剔除 `undefined` 键、`NaN`/`Infinity` → `null`、`-0` → `0`）以适配 `0.3.0-alpha.1` `snapshotJsonValue()` 强校验，并从 `agent.session.surface.replaceGeneration` 提取真实压缩代次驱动 `SkillReadGate` 自动失效。
+- **根上下文**（`host/compat/v03.ts` → `v02.ts`）：优先 `ctx[Symbol.for('cordis.root')]`（Cordis 4.2+ / DSH `0.2.3-alpha.2+` / `0.3.x`），未命中再读 `ctx.root`（Cordis 4.0.x / DSH `0.2.2`）；仅显式 `markTestContext(ctx)` 允许退回 `ctx` 自身，生产全失效则记录 `HostContractError` 并告警。
+- **回合边界与交付物**（`host/compat/v03.ts` → `v02.ts` + `session.ts`）：优先 `ctx.get('agents').turnBoundaryOf(session)`（避免触发 0.3.0 废弃的 `sessionProjections.stateOf` 告警），缺失时无感回退 `sessionProjections`；并强制校验非空 `callId` 以匹配 0.3.0 `isPresentedData` 契约。
+- **上下文压缩代次与无损 JSON**（`host/compat/v03.ts` → `v02.ts` + `tool-wrap.ts`）：优先 `session.surface.replaceGeneration`，回退旧 `contextEpoch`/`compactionSeq`；统一规整工具 Schema 与返回值（兼容 0.3.0 `snapshotJsonValue` 与 PTC `json-schema` `oneOf` 子集）。
+- **右侧栏与全局导航**（`client/host/compat/v03.ts` → `v02.ts` + `slots.ts` / `runtime.ts`）：`v03.ts` 负责 `sidebarRight` + `sidebarRightTabs` + `sidebar.right.pane.tab`（`useTabInfo`）与 `layout.panelInfo` → `selectPanel(null)`；`v02.ts` 负责 `betterSidebar` 与 `selectPanel('conversation')`。客户端 HTTP 路由采用 document-relative 相对路径（`comfyui-workbench/api`），并按 React 19.3 类型编译（保持 18/19 公共子集以通吃双代运行时）。
 
 ### 2. 分级契约策略：可选缺席 vs 契约破坏
 
@@ -186,7 +182,7 @@ Cordis 不同版本对根上下文的暴露方式不一致：
 1. **`@cwb/core` 独立包产物**（`packages/core/dist/**`，已 `.gitignore`）：
    - 根入口 `dist/index.js` + 12 个子域入口 `dist/<domain>/index.js`（Node ESM，`.md` 按 `text` 内联，`external: ['node:*', 'sharp']`）
    - 2 个浏览器安全独立子路径：`dist/foundation/prefs.js`、`dist/foundation/contract-error.js`（`platform: 'neutral'`，零 `node:*`）
-2. **DSH 服务端 13 条 Entry**（入仓的 `lib/index.js` + `lib/entries/*.js`）：
+2. **DSH 服务端 12 条 Entry**（入仓的 `lib/index.js` + `lib/entries/*.js`）：
    - 通过 `coreInlinePlugin` 将 `@cwb/core` 与 `@cwb/core/*` 在编译期全量内联，仅保留 `node:*` 与可选 `sharp` 为 external。
 3. **DSH 浏览器端包**（入仓的 `lib/client.js`）：
    - `platform: 'browser'`、CJS 包装为 `window.__ModuleLoader__.load({ id: "dsh-comfyui-workbench", factory: (require) => ... })`，`react` / `react-dom` / `react/jsx-runtime` 由宿主 `require` 注入，`.css` 与 `.md` 按文本内联。

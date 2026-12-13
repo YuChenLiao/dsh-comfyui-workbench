@@ -154,6 +154,7 @@ test('comfyui_run 异步路径：产物出来后索引多一行，tags 跟着提
       outputDir: dir,
       timeoutMs: 30_000,
       pollIntervalMs: 30,
+      notifyMode: () => 'all',
       overrides: new Map(),
       runs: new RunRegistry(dir),
       // 只实现真正被调用的那个方法：多写等于替生产代码猜接口
@@ -216,6 +217,7 @@ test('没有会话通道时（sweepFallback 分支）产物也要进索引', asy
       outputDir: dir,
       timeoutMs: 30_000,
       pollIntervalMs: 30,
+      notifyMode: () => 'all',
       overrides: new Map(),
       runs: new RunRegistry(dir),
       index: { add: record => added.push(record), list: () => [], remove: () => {}, dropItems: () => {} },

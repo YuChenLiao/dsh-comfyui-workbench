@@ -1,160 +1,23 @@
-import { watchProgress } from '../comfy/progress.js'
 import type { ComfyClient } from '../comfy/index.js'
+import type { NotifyMode } from '../foundation/config.js'
 import type { LoggerLike } from '../foundation/logger.js'
-import { getProcessSlot } from '../foundation/process-state.js'
-import { codeOf, finalStateOf, giveUpMessage, isFatalRunError, TRANSIENT_LIMIT } from './policy.js'
-import { checkRun, collectArtifacts, recallRun } from './runner.js'
-import type { PendingContext, RunOutcome } from './runner.js'
+import { BG_WATCH_MAX_MS, codeOf, finalStateOf, giveUpMessage, isFatalRunError, TRANSIENT_LIMIT } from './policy.js'
+import { checkRun, collectArtifacts, isInterrupted, recallRun } from './runner.js'
+import {
+  attachProgress,
+  formatNoticeEnvelope,
+  hasWatcher,
+  NOTICE_HEADER,
+  notifyCollected,
+  stopAllWatchers,
+  stopWatcher,
+  syncQueueState,
+  watchers,
+} from './watcher-pool.js'
+import type { CollectedCallback, QueueRegistry } from './watcher-pool.js'
 
-/**
- * 产物收完后的回调。
- *
- * 后台路径原先只更新运行注册表、不登记资产索引 —— 而默认模式就是异步，所以
- * `tags` 在没人改配置的情况下等于没写。这条回调就是补上的接线。
- *
- * 只给 `outcome`：工作流 id / hash / tags 由装配层的闭包持有（它们比 `PendingContext`
- * 里那份 fallback 更准 —— 跨 bundle 丢登记时 fallback 的 `workflowHash` 是空串）。
- *
- * **回调抛错会被吞掉**：索引是派生的（真源是 sidecar），登记失败不该让一次成功的
- * 出图变成失败，更不该挡住已经攒好的通知。
- */
-export type CollectedCallback = (outcome: RunOutcome) => void
-
-/** 调一次回调，只兜错不上报（登记失败会由调用方自己 `warn`）。 */
-function notifyCollected(callback: CollectedCallback | undefined, outcome: RunOutcome): void {
-  if (callback === undefined) return
-  try {
-    callback(outcome)
-  } catch {
-    // 派生数据：登记失败不影响这次运行，也不影响通知
-  }
-}
-
-/** 正在等待的运行。 */
-interface Watcher {
-  timer: NodeJS.Timeout
-  startedAt: number
-}
-
-/** 活跃的等待者：promptId → watcher（跨 bundle 共享，插件卸载或续查可统一感知）。 */
-const watchers = getProcessSlot('run-watchers', () => new Map<string, Watcher>())
-
-/** 查询某条运行是否已有活跃后台 watcher（续查路径避免重复替换带 BatchCollector 的 watcher）。 */
-export function hasWatcher(promptId: string): boolean {
-  return watchers.has(promptId)
-}
-
-/**
- * 注册表里这段代码用到的两个方法。
- *
- * `shared/run` 与 `shared/tools` 互不允许依赖（`tests/arch.mjs` 双向检查），
- * 所以不 import `RunRegistry` 的类型，只声明用到的形状。
- */
-interface QueueRegistry {
-  update: (promptId: string, patch: object) => void
-  get: (promptId: string) => { state?: string; startedAt?: number } | undefined
-  /** 存一帧潜空间预览（可选：裁剪过的部署可能不提供）。 */
-  setPreview?: (promptId: string, mime: string, bytes: Uint8Array) => void
-}
-
-/**
- * 从 `/queue` 同步「正在跑 / 排队第几」。
- *
- * `watchRun` 与 `sweepRun` 共用。原来只有 `watchRun` 有这段，于是面板提交
- * （走 `sweepRun`，没有会话通道）的记录永远停在 `queued`、`queuePosition`
- * 一直是 undefined —— 真机实测一次 11 秒的运行从头到尾没出现过 `running`，
- * 面板上看不出"正在跑"与"排队中"的区别，而 `comfyui_runs` 的描述写着
- * "queued 是排队中的（带 queuePosition）"。同一条 `/run` 提交，两个消费者
- * 看到的状态不一样。
- *
- * 纯观测动作：查不到就保持上一次的状态，绝不影响下面判完成。
- */
-async function syncQueueState(
-  client: ComfyClient,
-  promptId: string,
-  registry: QueueRegistry | undefined,
-): Promise<void> {
-  if (registry === undefined) return
-  try {
-    const queue = await client.queue()
-    const runningAt = queue.running.indexOf(promptId)
-    const pendingAt = queue.pending.indexOf(promptId)
-    if (runningAt >= 0) {
-      // queuePosition 0 表示"正在跑"；1 表示"下一个就轮到"。
-      registry.update(promptId, {
-        state: 'running',
-        startedAt: registry.get(promptId)?.startedAt ?? Date.now(),
-        queuePosition: 0,
-      })
-    } else if (pendingAt >= 0) {
-      registry.update(promptId, { state: 'queued', queuePosition: pendingAt + 1 })
-    }
-  } catch {
-    // 查不到就保持上一次的状态，不影响下面判完成
-  }
-}
-
-/**
- * 订阅一条运行的 `/ws` 进度与潜空间预览帧。
- *
- * `watchRun`（对话工具）与 `sweepRun`（面板/无会话通道）共用同一份接线，
- * 避免再次出现"只接了 sweepRun 却漏掉 watchRun"的分叉。
- */
-function attachProgress(options: {
-  enabled: boolean
-  client: ComfyClient
-  promptId: string
-  registry?: QueueRegistry | undefined
-  logger?: LoggerLike | undefined
-}): () => void {
-  if (!options.enabled) return () => {}
-
-  const unsubscribe = watchProgress(options.client.baseUrl, options.promptId, tick => {
-    try {
-      const current = options.registry?.get(options.promptId)
-      const patch: Record<string, unknown> = {
-        progress: {
-          value: tick.value,
-          max: tick.max,
-          ...(tick.node === undefined ? {} : { node: tick.node }),
-        },
-      }
-      // ComfyUI 开始推本任务的采样进度时它一定已经在跑了：不必等到下一次 /queue 轮询
-      if (current?.state === 'queued') {
-        patch.state = 'running'
-        patch.startedAt = current.startedAt ?? Date.now()
-        patch.queuePosition = 0
-      }
-      options.registry?.update(options.promptId, patch)
-    } catch {
-      // 写不进去就算了
-    }
-  }, {
-    clientId: options.client.clientId,
-    onPreview: frame => {
-      try {
-        options.registry?.setPreview?.(options.promptId, frame.mime, frame.bytes)
-      } catch {
-        // 存不进去不影响出图
-      }
-    },
-    ...(options.logger === undefined ? {} : { logger: options.logger }),
-  })
-
-  let stopped = false
-  const stop = (): void => {
-    if (stopped) return
-    stopped = true
-    progressStops.delete(stop)
-    try {
-      unsubscribe()
-    } catch {
-      // 已经断了
-    }
-  }
-  progressStops.add(stop)
-  return stop
-}
+export { formatNoticeEnvelope, hasWatcher, NOTICE_HEADER, stopAllWatchers, stopWatcher }
+export type { CollectedCallback }
 
 /**
  * 后台盯着一次运行，完成时把结果作为插件通知塞回发起它的会话。
@@ -173,18 +36,25 @@ export function watchRun(options: {
   outputDir: string
   /** 轮询间隔。 */
   intervalMs?: number
-  /** 最长盯多久，超过就放弃（默认 30 分钟）。 */
+  /** 最长盯多久，超过就放弃（默认 60 分钟）。 */
   maxWaitMs?: number
+  /**
+   * 提醒策略（仅影响单条 `deliverNotice`；传了 `onSettled` 时由聚合器统一判断）：
+   * - `off`：不发任何提醒
+   * - `done-only`：仅 `ok: true` 提醒一次，失败/超时/中断均静默
+   * - `all`（直调 `watchRun` 默认）：成功与真实失败提醒，手动中断仍静默
+   */
+  notifyMode?: NotifyMode
   logger?: LoggerLike | undefined
   /**
    * 结果交给谁。
    *
    * 默认直接 `followup` 到会话；批量提交时换成"交给批次收集器"，由它凑齐后
    * 投递一条汇总 —— 否则 10 张图就是 10 次 `followup`、10 轮打断。
-   * **仍走 followup（唤醒）**，不是 inject：模型不知道出图效果就没法继续迭代。
    */
   onSettled?: (run: {
     ok: boolean
+    cancelled?: boolean
     text: string
     artifacts?: string[]
     /** 结构化产物信息；有它汇总里才有宽高与体积。 */
@@ -217,7 +87,8 @@ export function watchRun(options: {
   const { client, promptId, outputDir } = options
   // 与 sweepRun 对称：调用方传超小值时不该把 ComfyUI 打爆
   const intervalMs = Math.max(50, options.intervalMs ?? 5_000)
-  const maxWaitMs = options.maxWaitMs ?? 30 * 60 * 1000
+  const maxWaitMs = options.maxWaitMs ?? BG_WATCH_MAX_MS
+  const notifyMode: NotifyMode = options.notifyMode ?? 'all'
   const startedAt = Date.now()
 
   let stopProgress: () => void = () => {}
@@ -241,19 +112,6 @@ export function watchRun(options: {
     logger: options.logger,
   })
 
-  /**
-   * 并发守卫。
-   *
-   * `setInterval` 不等上一轮 async 结束：慢一点的情况下两个 tick 会同时读到 done，
-   * 各投递一条通知（实测全量跑测试时约 1/3 概率出现"收到 2 条"）。
-   * `settled` 保证只交付一次，`inflight` 防重入；后者必须在 finally 里复位，
-   * 否则超时那条收尾通知会被自己挡掉。
-   */
-  /**
-   * 投递一条结果。
-   *
-   * 有 `onSettled` 就交给它（批量汇总用），否则直接写会话。
-   */
   type SettledPayload = NonNullable<Parameters<NonNullable<typeof options.onSettled>>[0]>
   const emit = (payload: SettledPayload): void => {
     if (options.onSettled !== undefined) {
@@ -269,9 +127,13 @@ export function watchRun(options: {
       }
       return
     }
+    // 用户手动中断、notifyMode=off，或 done-only 模式下的非成功终态：绝不唤醒对话
+    if (payload.cancelled === true) return
+    if (notifyMode === 'off') return
+    if (notifyMode === 'done-only' && !payload.ok) return
     if (options.deliverNotice !== undefined) {
       try {
-        options.deliverNotice(payload.text)
+        options.deliverNotice(formatNoticeEnvelope(payload.text))
       } catch (error) {
         // 投递与日志双重兜底：避免回调或日志抛错变成 unhandledRejection
         try {
@@ -285,12 +147,42 @@ export function watchRun(options: {
 
   let inflight = false
   let settled = false
-  /** 连续的可重试失败次数。只有确定终态（execution_failed / auth_failed）才立即判死。 */
+  /** 连续的可重试失败次数。只有确定终态（execution_failed / execution_interrupted / auth_failed）才立即判死。 */
   let transientFailures = 0
+
+  const settleCancelled = (message = '任务已被用户手动中断。'): void => {
+    if (settled) return
+    settled = true
+    stop()
+    if (options.registry?.get(promptId)?.state !== 'cancelled') {
+      options.registry?.update(promptId, {
+        state: 'cancelled',
+        finishedAt: Date.now(),
+        queuePosition: undefined,
+        progress: undefined,
+        error: { code: 'execution_interrupted', message },
+      })
+    }
+    // 若挂在 BatchCollector 上，通知聚合器这条已中断（单条模式不会触发 deliverNotice）
+    if (options.onSettled !== undefined) {
+      emit({ ok: false, cancelled: true, text: message })
+    }
+  }
 
   const timer = setInterval(() => {
     void (async () => {
       if (settled || inflight) return
+      const existingState = options.registry?.get(promptId)?.state
+      if (isInterrupted(promptId) || existingState === 'cancelled') {
+        settleCancelled()
+        return
+      }
+      // 已被其他路径（例如 comfyui_run 续查）收敛成 done：直接静默停表，绝不再发重复通知
+      if (existingState === 'done') {
+        settled = true
+        stop()
+        return
+      }
       inflight = true
       try {
         // 先问队列：这一步只写注册表，绝不进对话 —— 进度是秒级高频数据，
@@ -322,7 +214,7 @@ export function watchRun(options: {
             })
             emit({
               ok: false,
-              text: `工作流仍在跑（promptId ${promptId}），已经等了 ${Math.round((Date.now() - startedAt) / 60000)} 分钟，先不盯了。\n需要结果时让模型用 comfyui_run 传这个 promptId。`,
+              text: `工作流仍在跑（promptId ${promptId}），已经等了 ${Math.round((Date.now() - startedAt) / 60000)} 分钟，先不盯了。\n请不要自动重新提交；需要结果时用 comfyui_run 传这个 promptId 续查。`,
             })
           }
           return
@@ -337,6 +229,17 @@ export function watchRun(options: {
           submittedAt: startedAt,
         }
         const outcome = await collectArtifacts(client, promptId, state.entry, context)
+        // 二次检查：收集期间若已被中断或已被续查标成 done，绝不重复投递通知
+        const stateBeforeEmit = options.registry?.get(promptId)?.state
+        if (settled || isInterrupted(promptId) || stateBeforeEmit === 'cancelled') {
+          settleCancelled()
+          return
+        }
+        if (stateBeforeEmit === 'done') {
+          settled = true
+          stop()
+          return
+        }
         stop()
         // 产物已经在磁盘上了：先把索引登记补上，再拼通知文本。
         // 放在 `settled = true` 之前 —— 那之后才允许投递，但登记不该被投递失败牵连。
@@ -391,6 +294,11 @@ export function watchRun(options: {
       } catch (error) {
         if (settled) return
         const message = error instanceof Error ? error.message : String(error)
+        // 用户手动中断：立即收敛为 cancelled，绝不唤醒对话
+        if (finalStateOf(error) === 'cancelled' || isInterrupted(promptId)) {
+          settleCancelled(message)
+          return
+        }
         // 兜底不能是 execution_failed —— 无 code 的错误会记成"执行失败"而 state=unknown，
         // 按 code 分支的消费方会误判。用中性的 wait_failed。
         const code = codeOf(error) === '' ? 'wait_failed' : codeOf(error)
@@ -459,7 +367,7 @@ export function watchRun(options: {
   }, intervalMs)
 
   timer.unref?.()
-  watchers.set(promptId, { timer, startedAt })
+  watchers.set(promptId, { timer, startedAt, stop, cancel: () => settleCancelled() })
   return stop
 }
 
@@ -508,7 +416,7 @@ export function sweepRun(options: {
 }): () => void {
   const { client, promptId, outputDir, workflowId } = options
   const intervalMs = Math.max(50, options.intervalMs ?? 1_000)
-  const maxWaitMs = options.maxWaitMs ?? 30 * 60 * 1000
+  const maxWaitMs = options.maxWaitMs ?? BG_WATCH_MAX_MS
   const startedAt = Date.now()
   /** 连续的网络类失败次数；达到阈值才判 failed。 */
   let transientFailures = 0
@@ -558,6 +466,26 @@ export function sweepRun(options: {
       if (settled || inflight) return
       // 记录已经被裁掉（trim）就别再白轮询
       if (options.registry !== undefined && options.registry.get(promptId) === undefined) {
+        settled = true
+        stop()
+        return
+      }
+      const existingState = options.registry?.get(promptId)?.state
+      if (isInterrupted(promptId) || existingState === 'cancelled') {
+        if (existingState !== 'cancelled') {
+          finish({
+            state: 'cancelled',
+            finishedAt: Date.now(),
+            queuePosition: undefined,
+            error: { code: 'execution_interrupted', message: '任务已被用户手动中断。' },
+          })
+        } else {
+          settled = true
+          stop()
+        }
+        return
+      }
+      if (existingState === 'done') {
         settled = true
         stop()
         return
@@ -623,6 +551,20 @@ export function sweepRun(options: {
       } catch (error) {
         // 兜底不能是 execution_failed —— 无 code 的错误会记成"执行失败"而 state=unknown
         const code = codeOf(error) === '' ? 'wait_failed' : codeOf(error)
+        const finalState = isInterrupted(promptId) ? 'cancelled' : finalStateOf(error)
+        // 用户手动中断：立即记 cancelled，绝不记成 failed
+        if (finalState === 'cancelled') {
+          finish({
+            state: 'cancelled',
+            finishedAt: Date.now(),
+            queuePosition: undefined,
+            error: {
+              code: code === 'wait_failed' ? 'execution_interrupted' : code,
+              message: error instanceof Error ? error.message : String(error),
+            },
+          })
+          return
+        }
         // 确定终态（ComfyUI 明确告知失败，或认证失败）立即记
         if (isFatalRunError(error)) {
           finish({
@@ -671,24 +613,6 @@ export function sweepRun(options: {
 
   timer.unref?.()
   // 与 watchRun 共用同一张表：stopAllWatchers() 才能一起清掉
-  watchers.set(promptId, { timer, startedAt })
+  watchers.set(promptId, { timer, startedAt, stop })
   return stop
-}
-
-/** 停掉全部等待者（插件卸载时调用）。 */
-/** 所有活着的进度订阅（跨 bundle 共享）；插件卸载时要一起断。 */
-const progressStops = getProcessSlot('run-progress-stops', () => new Set<() => void>())
-
-export function stopAllWatchers(): void {
-  for (const [, watcher] of watchers) clearInterval(watcher.timer)
-  watchers.clear()
-  // 进度连接也要断：插件卸载/热重载时不清的话，socket 会残留到进程结束
-  for (const stopProgress of progressStops) {
-    try {
-      stopProgress()
-    } catch {
-      // 已经断了
-    }
-  }
-  progressStops.clear()
 }

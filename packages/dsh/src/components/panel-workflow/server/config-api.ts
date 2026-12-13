@@ -1,6 +1,6 @@
-import type { Settings } from '@cwb/core/foundation'
+import type { NotifyMode, Settings } from '@cwb/core/foundation'
 import type { HostContractIssue } from '@cwb/core/foundation'
-import { effectiveProgressStream, effectiveRunWait } from '@cwb/core/foundation'
+import { effectiveNotifyMode, effectiveProgressStream, effectiveRunWait } from '@cwb/core/foundation'
 import type { TogglePatch, Toggles } from '@cwb/core/foundation'
 import { readJsonBody, sendJson } from '../../../http/respond.js'
 
@@ -41,6 +41,8 @@ export function createConfigHandler(deps: {
     progressStreamSource: 'toggle' | 'config'
     runWait: 'async' | 'sync'
     runWaitSource: 'toggle' | 'config'
+    notifyMode: NotifyMode
+    notifyModeSource: 'toggle' | 'config'
   } => {
     const stored = deps.toggles?.read() ?? {}
     return {
@@ -48,6 +50,8 @@ export function createConfigHandler(deps: {
       progressStreamSource: stored.progressStream === undefined ? 'config' : 'toggle',
       runWait: effectiveRunWait(deps.settings, stored),
       runWaitSource: stored.runWait === undefined ? 'config' : 'toggle',
+      notifyMode: effectiveNotifyMode(deps.settings, stored),
+      notifyModeSource: stored.notifyMode === undefined ? 'config' : 'toggle',
     }
   }
 
@@ -111,7 +115,14 @@ export function createConfigHandler(deps: {
         sendJson(res, 400, { ok: false, error: 'bad-body', message: "runWait 只接受 'async' / 'sync' 或 null。" })
         return
       }
-      if (patch.progressStream === undefined && patch.runWait === undefined) {
+      // 后台出图提醒策略：'off' / 'done-only' / 'all' 写入，null 删掉覆盖、回退到配置默认值
+      if (bag.notifyMode === 'off' || bag.notifyMode === 'done-only' || bag.notifyMode === 'all') patch.notifyMode = bag.notifyMode
+      else if (bag.notifyMode === null) patch.notifyMode = null
+      else if (bag.notifyMode !== undefined) {
+        sendJson(res, 400, { ok: false, error: 'bad-body', message: "notifyMode 只接受 'off' / 'done-only' / 'all' 或 null。" })
+        return
+      }
+      if (patch.progressStream === undefined && patch.runWait === undefined && patch.notifyMode === undefined) {
         sendJson(res, 400, { ok: false, error: 'bad-body', message: '没有要改的开关。' })
         return
       }

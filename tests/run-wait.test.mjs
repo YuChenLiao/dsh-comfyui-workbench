@@ -131,7 +131,7 @@ test('参数表只剩七个（多了 preset），wait 承担了原来的 wait + 
 test('wait 的 schema 同时接受布尔与整数', async () => {
   const { deps, dir } = makeDeps()
   const wait = runTool(deps).parameters.properties.wait
-  assert.deepEqual(wait.type, ['boolean', 'integer'], '一个参数两种类型，模型才知道可以传毫秒数')
+  assert.deepEqual(wait.oneOf, [{ type: 'boolean' }, { type: 'integer' }], '一个参数两种类型（且使用 DSH 0.3.0 PTC 兼容的 oneOf），模型才知道可以传毫秒数')
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
@@ -239,7 +239,7 @@ test('run_batch 的数字 wait 真的生效（上一版只解析不消费，参�
 test('run_batch 的 schema 也接受两种类型（三个工具一致）', () => {
   const { deps, dir } = makeBatchDeps()
   const wait = runBatchTool(deps).parameters.properties.wait
-  assert.deepEqual(wait.type, ['boolean', 'integer'])
+  assert.deepEqual(wait.oneOf, [{ type: 'boolean' }, { type: 'integer' }])
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
@@ -254,24 +254,15 @@ test('run_batch 也认配置 runWait（三处手抄同一行，抄漏一处就�
   fs.rmSync(batch.dir, { recursive: true, force: true })
 })
 
-test('组件 tool.sync-wait 关掉时，三个工具都不再暴露 wait 参数', async () => {
+test('三个出图工具均暴露 wait 参数', () => {
   const { deps, dir } = makeDeps()
-  const off = { ...deps, syncWait: false }
-  for (const tool of [runTool(off), runBatchTool(off), rerunTool(off)]) {
-    assert.equal('wait' in tool.parameters.properties, false, `${tool.name} 关掉组件后不该有 wait 参数`)
+  try {
+    for (const tool of [runTool(deps), runBatchTool(deps), rerunTool(deps)]) {
+      assert.equal('wait' in tool.parameters.properties, true, `${tool.name} 应暴露 wait 参数`)
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
-  // 开着的默认形态仍带这个参数
-  assert.equal('wait' in runTool(deps).parameters.properties, true)
-  fs.rmSync(dir, { recursive: true, force: true })
-})
-
-test('组件关掉时即使传了 wait 也按异步走（参数不在 schema，但也不能反过来阻塞）', async () => {
-  const { deps, file, dir, polls } = makeDeps()
-  const off = { ...deps, syncWait: false, runWait: () => 'sync' }
-  const result = await runTool(off).execute({ workflow: { path: file }, vars: { seed: 1 } })
-  assert.equal(result.pending, true)
-  assert.equal(polls(), 0, '组件关掉 = 一律异步，配置成 sync 也不该去等')
-  fs.rmSync(dir, { recursive: true, force: true })
 })
 
 test('resolveWait 一处收口：三个工具共享同一份默认值逻辑', () => {

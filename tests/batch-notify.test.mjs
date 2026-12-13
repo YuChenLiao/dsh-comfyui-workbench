@@ -49,6 +49,7 @@ function makeDeps(historyFor) {
     outputDir: dir,
     timeoutMs: 5_000,
     pollIntervalMs: 30,
+    notifyMode: () => 'all',
     overrides: new Map(),
     runs,
     index: { add: () => {}, list: () => [], remove: () => {}, dropItems: () => {} },

@@ -41,3 +41,33 @@ export function recallRun(promptId: string): PendingContext | undefined {
 export function forgetRun(promptId: string): void {
   pending.delete(promptId)
 }
+
+/**
+ * 进程内跨 bundle 共享的手动中断登记表（promptId → 中断时间戳）。
+ *
+ * 面板点击「中断当前任务」后立即写入，使不同 entry 里的 `checkRun` / `watchRun` /
+ * `sweepRun` / `waitForRun` 第一时间识别为 `cancelled`（已中断）而不是 `failed`（执行失败），
+ * 绝不再往对话推送失败提醒。
+ */
+const interrupted = getProcessSlot('run-interrupted', () => new Map<string, number>())
+
+/** 标记某条运行已被用户手动中断。 */
+export function markInterrupted(promptId: string): void {
+  if (promptId === '') return
+  interrupted.set(promptId, Date.now())
+  if (interrupted.size > 200) {
+    const oldest = [...interrupted.entries()].sort((a, b) => a[1] - b[1])[0]
+    if (oldest !== undefined) interrupted.delete(oldest[0])
+  }
+}
+
+/** 查询某条运行是否已被标记为手动中断。 */
+export function isInterrupted(promptId: string): boolean {
+  return interrupted.has(promptId)
+}
+
+/** 清除某条运行的中断标记（测试清理用）。 */
+export function clearInterrupted(promptId?: string): void {
+  if (promptId === undefined) interrupted.clear()
+  else interrupted.delete(promptId)
+}

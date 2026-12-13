@@ -12,6 +12,8 @@ export {
   authFailed,
   comfyUnreachable,
   executionFailed,
+  executionInterrupted,
+  isInterruptedHistory,
   nodeMissing,
   noOutput,
   outputTimeout,

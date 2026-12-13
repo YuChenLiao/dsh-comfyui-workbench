@@ -133,7 +133,7 @@ const clientJob = {
   platform: 'browser',
   target: 'chrome120',
   jsx: 'automatic',
-  external: ['react', 'react-dom', 'react/jsx-runtime'],
+  external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
   plugins: [coreInlinePlugin],
   banner: {
     js: 'window.__ModuleLoader__.load({ id: "dsh-comfyui-workbench", factory: (require) => { var module = { exports: {} }; var exports = module.exports;',
@@ -188,7 +188,6 @@ const jobs = [
   entryJob('materials'),
   entryJob('generate'),
   entryJob('edit'),
-  entryJob('sync-wait'),
   entryJob('danbooru'),
   entryJob('terminal'),
   hostJob,
@@ -229,7 +228,7 @@ function walkJsFiles(dir, out = []) {
 /** 验证 DSH 产物 lib/** 已完全内联 @cwb/core，且无额外运行时依赖。 */
 function verifyBuiltBundles() {
   const libDir = path.join(ROOT, 'lib')
-  const allowedExternals = new Set(['sharp', 'react', 'react-dom', 'react/jsx-runtime'])
+  const allowedExternals = new Set(['sharp', 'react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'])
   const importRe = /(?:from\s+|import\s*\()\s*['"]([^'"]+)['"]/g
   for (const file of walkJsFiles(libDir)) {
     const rel = path.relative(ROOT, file).replace(/\\/g, '/')

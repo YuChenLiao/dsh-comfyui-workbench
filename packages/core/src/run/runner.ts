@@ -2,7 +2,7 @@ import type { LoggerLike } from '../foundation/logger.js'
 import { codeOf, isFatalRunError, isRetryable, TRANSIENT_LIMIT } from './policy.js'
 import { collectArtifacts, fileRefsOf, pickArtifacts } from './artifacts.js'
 import type { Artifact, RunOutcome } from './artifacts.js'
-import { forgetRun, recallRun, rememberRun } from './pending-store.js'
+import { clearInterrupted, forgetRun, isInterrupted, markInterrupted, recallRun, rememberRun } from './pending-store.js'
 import type { PendingContext } from './pending-store.js'
 import type { ComfyClient, HistoryEntry } from '../comfy/index.js'
 import { watchProgress } from '../comfy/progress.js'
@@ -10,6 +10,8 @@ import {
   asRunError,
   availableModels,
   executionFailed,
+  executionInterrupted,
+  isInterruptedHistory,
   materializeImages,
   nodeMissing,
   RunError,
@@ -17,7 +19,7 @@ import {
 import type { ApiWorkflow, IOSlot } from '../workflow/types.js'
 import { applyVariables, VariableError } from '../workflow/variables.js'
 
-export { collectArtifacts, fileRefsOf, forgetRun, pickArtifacts, recallRun, rememberRun }
+export { clearInterrupted, collectArtifacts, fileRefsOf, forgetRun, isInterrupted, markInterrupted, pickArtifacts, recallRun, rememberRun }
 export type { Artifact, PendingContext, RunOutcome }
 
 /**
@@ -249,16 +251,27 @@ export async function submitWorkflow(
   return { promptId, effective: applied.effective, notes }
 }
 
-/** 查一次状态；执行出错时抛 execution_failed。 */
+/** 查一次状态；用户中断抛 execution_interrupted，执行出错时抛 execution_failed。 */
 export async function checkRun(
   client: ComfyClient,
   promptId: string,
   options?: { signal?: AbortSignal | undefined },
 ): Promise<{ done: boolean; entry?: HistoryEntry }> {
+  if (isInterrupted(promptId)) {
+    throw executionInterrupted(promptId)
+  }
   const entry = options?.signal === undefined
     ? await client.history(promptId)
     : await client.history(promptId, { signal: options.signal })
-  if (entry === undefined) return { done: false }
+  if (entry === undefined) {
+    if (isInterrupted(promptId)) throw executionInterrupted(promptId)
+    return { done: false }
+  }
+  // ComfyUI 被中断后在 history 里写 status_str: 'error' + ['execution_interrupted', ...]。
+  // 必须先于 execution_failed 判断，否则会把用户主动中断当成模型/显存错误。
+  if (isInterrupted(promptId) || isInterruptedHistory(entry)) {
+    throw executionInterrupted(promptId, entry)
+  }
   if (entry.status?.status_str === 'error') {
     const effective = recallRun(promptId)?.effective
     const width = typeof effective?.width === 'number' ? effective.width : undefined
@@ -306,8 +319,8 @@ export async function waitForRun(
     reason: 'aborted',
     promptId,
     waitedMs: Date.now() - startedAt,
-    hint: '这次调用已被取消，ComfyUI 侧的任务不会中断。插件已转入后台等图：'
-      + '出图后会自动收进相册并通知你；也可以用 comfyui_run 传这个 promptId 手动续查。',
+    hint: '这次调用已被取消，ComfyUI 侧的任务仍在后台运行。插件已转入后台自动收图，'
+      + '请不要重复调用 comfyui_run 提交新任务；如需查看结果可调用 comfyui_runs 或传此 promptId 续查。',
   })
 
   if (cancelled()) return abortedPending()
@@ -441,7 +454,7 @@ export async function waitForRun(
           reason: 'timeout',
           promptId,
           waitedMs: Date.now() - startedAt,
-          hint: '还在出图。用同一个工具传 promptId 续查；这次调用结束后 ComfyUI 侧不会中断。',
+          hint: '还在出图，任务已在后台正常运行，请不要重复提交新任务。稍后可用 comfyui_runs 查看状态或传 promptId 续查。',
         }
       }
       await sleepUnlessAborted(options.pollIntervalMs, options.signal)
