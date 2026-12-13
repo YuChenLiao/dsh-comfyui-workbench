@@ -3,8 +3,9 @@
 **中文** · [English](README.en.md)
 
 [![npm version](https://img.shields.io/npm/v/dsh-plugin-comfyui-workbench?color=cb3837&label=npm)](https://www.npmjs.com/package/dsh-plugin-comfyui-workbench)
-![DSH](https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.0--alpha.1-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.0--rc.1-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
+[![QQ交流群](https://img.shields.io/badge/QQ%E4%BA%A4%E6%B5%81%E7%BE%A4-868254738-12B7F5?logo=tencentqq&logoColor=white)](https://qm.qq.com/q/vEyF02dVtu)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 让 AI 对话直接驱动你本机的 ComfyUI 工作流：在聊天流里直接看实时采样进度与潜空间预览，成图自动入库、支持对比与一键重跑；需要手动连节点时随时回 ComfyUI，不在插件里套壳复制画布。
@@ -145,6 +146,13 @@ npm install agent-comfyui-workbench-core
 - **[docs/execution-and-workflows.md](docs/execution-and-workflows.md)**：工作流 IO 反推、取消信号、实时进度与下载超时状态机
 - **[docs/development.md](docs/development.md)**：目录速查、开发命令、门禁矩阵与双包发布流程
 - **[docs/roadmap-v0.10-v1.x.md](docs/roadmap-v0.10-v1.x.md)** · **[CHANGELOG.md](CHANGELOG.md)** · **[历史归档](docs/archive/)**
+
+---
+
+## 交流与反馈
+
+- **QQ 交流反馈群**：[点击直接加入【dsh-comfyui-workbench交流反馈群】（群号 `868254738`）](https://qm.qq.com/q/vEyF02dVtu)
+- **问题反馈与建议**：欢迎在 [GitHub Issues](https://github.com/YuChenLiao/dsh-comfyui-workbench/issues) 提交 Bug、兼容反馈或新功能想法。
 
 ---
 

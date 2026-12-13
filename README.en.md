@@ -3,8 +3,9 @@
 [中文](README.md) · **English**
 
 [![npm version](https://img.shields.io/npm/v/dsh-plugin-comfyui-workbench?color=cb3837&label=npm)](https://www.npmjs.com/package/dsh-plugin-comfyui-workbench)
-![DSH](https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.0--alpha.1-blue)
+![DSH](https://img.shields.io/badge/DSH-0.2.x%20%7C%200.3.0--rc.1-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
+[![QQ Group](https://img.shields.io/badge/QQ%20Group-868254738-12B7F5?logo=tencentqq&logoColor=white)](https://qm.qq.com/q/vEyF02dVtu)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Let AI chat drive your local ComfyUI workflows: watch live sampling progress and latent previews right inside the conversation, with automatic gallery indexing, comparison, and one-click variants. Switch back to ComfyUI whenever you want to wire nodes by hand — no parallel canvas UI is duplicated here.
@@ -145,6 +146,13 @@ See [docs/architecture.md](docs/architecture.md) and [docs/README.md](docs/READM
 - **[docs/execution-and-workflows.md](docs/execution-and-workflows.md)**: Workflow IO inference, live progress, cancellation & timeout state machine (Chinese)
 - **[docs/development.md](docs/development.md)**: Directory layout, scripts, gate matrix & npm publishing workflow (Chinese)
 - **[docs/roadmap-v0.10-v1.x.md](docs/roadmap-v0.10-v1.x.md)** · **[CHANGELOG.md](CHANGELOG.md)** · **[Archive](docs/archive/)**
+
+---
+
+## Community & Feedback
+
+- **QQ Group**: [Click to join **dsh-comfyui-workbench交流反馈群** (Group ID: `868254738`)](https://qm.qq.com/q/vEyF02dVtu)
+- **Issues & Suggestions**: Feel free to open a [GitHub Issue](https://github.com/YuChenLiao/dsh-comfyui-workbench/issues) for bug reports, compatibility notes, or feature ideas.
 
 ---
 
