@@ -55,10 +55,26 @@ function locateSidecar(input: string): { sidecarPath: string; imagePath?: string
   const dir = path.dirname(resolved)
   const base = path.basename(resolved)
   if (fs.existsSync(dir)) {
-    const candidates = fs.readdirSync(dir)
+    const entries = fs.readdirSync(dir)
+    const candidates = entries
       .filter(name => name.startsWith(base) && name.toLowerCase().endsWith('.json'))
     // 排序取第一个：readdirSync 的顺序依文件系统而定，不排序会随机挑到别的 sidecar
     if (candidates.length > 0) return { sidecarPath: path.join(dir, candidates.sort()[0] as string), imagePath: resolved }
+    // 单次运行产出多图时，第 2..N 张图没有同名 .json，通过主图 sidecar 的 artifacts 清单反查
+    for (const jsonName of entries.filter(n => n.toLowerCase().endsWith('.json')).sort()) {
+      const fullJson = path.join(dir, jsonName)
+      try {
+        const parsed = JSON.parse(fs.readFileSync(fullJson, 'utf8')) as { artifacts?: unknown } | null
+        const items = Array.isArray(parsed?.artifacts) ? parsed.artifacts : []
+        const hit = items.some(item => {
+          const itemPath = item !== null && typeof item === 'object' ? (item as { path?: unknown }).path : undefined
+          return typeof itemPath === 'string' && (path.resolve(itemPath) === resolved || path.basename(itemPath) === base)
+        })
+        if (hit) return { sidecarPath: fullJson, imagePath: resolved }
+      } catch {
+        continue
+      }
+    }
   }
   return { sidecarPath: guess, imagePath: resolved }
 }

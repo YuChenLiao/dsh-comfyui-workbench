@@ -2,6 +2,7 @@ import { watchProgress } from '../comfy/progress.js'
 import type { ComfyClient } from '../comfy/index.js'
 import type { LoggerLike } from '../foundation/logger.js'
 import { getProcessSlot } from '../foundation/process-state.js'
+import { isInterrupted } from './pending-store.js'
 import type { RunOutcome } from './runner.js'
 
 /** 后台通知统一抬头：防止模型把插件状态回报误当成用户的新指令而擅自重跑。 */
@@ -135,10 +136,19 @@ export async function syncQueueState(
   client: ComfyClient,
   promptId: string,
   registry: QueueRegistry | undefined,
+  options?: { isStillValid?: () => boolean },
 ): Promise<void> {
   if (registry === undefined) return
+  const canUpdate = (): boolean => {
+    if (isInterrupted(promptId)) return false
+    if (options?.isStillValid?.() === false) return false
+    const state = registry.get(promptId)?.state
+    return state === undefined || state === 'queued' || state === 'running'
+  }
+  if (!canUpdate()) return
   try {
     const queue = await client.queue()
+    if (!canUpdate()) return
     const runningAt = queue.running.indexOf(promptId)
     const pendingAt = queue.pending.indexOf(promptId)
     if (runningAt >= 0) {
@@ -176,6 +186,8 @@ export function attachProgress(options: {
   const unsubscribe = watchProgress(options.client.baseUrl, options.promptId, tick => {
     try {
       const current = options.registry?.get(options.promptId)
+      if (isInterrupted(options.promptId)) return
+      if (current !== undefined && current.state !== 'queued' && current.state !== 'running') return
       const patch: Record<string, unknown> = {
         progress: {
           value: tick.value,

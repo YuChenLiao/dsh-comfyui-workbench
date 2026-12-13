@@ -135,8 +135,15 @@ async function syncWaitQueue(
   registry: WaitRegistry | undefined,
 ): Promise<void> {
   if (registry === undefined || typeof client.queue !== 'function') return
+  const canUpdate = (): boolean => {
+    if (isInterrupted(promptId)) return false
+    const state = registry.get(promptId)?.state
+    return state === undefined || state === 'queued' || state === 'running'
+  }
+  if (!canUpdate()) return
   try {
     const queue = await client.queue()
+    if (!canUpdate()) return
     const runningAt = queue.running.indexOf(promptId)
     const pendingAt = queue.pending.indexOf(promptId)
     if (runningAt >= 0) {
@@ -338,6 +345,8 @@ export async function waitForRun(
     stopProgress = watchProgress(client.baseUrl, promptId, tick => {
       try {
         const current = options.registry?.get(promptId)
+        if (isInterrupted(promptId)) return
+        if (current !== undefined && current.state !== 'queued' && current.state !== 'running') return
         const patch: Record<string, unknown> = {
           progress: {
             value: tick.value,

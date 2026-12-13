@@ -183,7 +183,37 @@ export function attachDriverBackground(
         ...(opts.tags === undefined || opts.tags.length === 0 ? {} : { tags: opts.tags }),
         signal: ac.signal,
       })
-      if (ac.signal.aborted || cancelledByPanel || 'pending' in outcome) return
+      if (ac.signal.aborted || cancelledByPanel) return
+      if ('pending' in outcome) {
+        const timeoutMinutes = Math.round(BG_WATCH_MAX_MS / 60_000)
+        deps.runs.update(opts.promptId, {
+          state: 'unknown',
+          finishedAt: Date.now(),
+          queuePosition: undefined,
+          progress: undefined,
+          error: {
+            code: 'wait_timeout',
+            message: `等了 ${timeoutMinutes} 分钟仍未出图。`,
+          },
+        })
+        if (opts.collector !== undefined) {
+          opts.collector.settle({
+            promptId: opts.promptId,
+            ...(opts.index === undefined ? {} : { index: opts.index }),
+            ok: false,
+            text: `工作流 ${opts.workflowId} 仍在跑（promptId ${opts.promptId}），已经等了 ${timeoutMinutes} 分钟，先不盯了；请用 comfyui_run 传此 promptId 续查。`,
+          })
+        } else if (opts.deliverNotice !== undefined && opts.notifyMode === 'all') {
+          try {
+            opts.deliverNotice(formatNoticeEnvelope(
+              `工作流仍在跑（promptId ${opts.promptId}），已经等了 ${timeoutMinutes} 分钟，先不盯了。\n请不要自动重新提交；需要结果时用 comfyui_run 传这个 promptId 续查。`,
+            ))
+          } catch {
+            // ignore notice delivery errors
+          }
+        }
+        return
+      }
       if (isDriverRunSettled(opts.promptId)) return
       markDriverRunSettled(opts.promptId)
       recordArtifacts(outcome, {

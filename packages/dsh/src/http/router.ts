@@ -1,9 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { isMethodAllowed } from './route-def.js'
+import type { RouteTable } from './route-def.js'
 import { sendJson } from './respond.js'
-import type { HostContext } from '../host/types.js'
-import { mergedRoutes } from '../runtime.js'
 
 /** API 前缀。统一挂在独立前缀下，避免和 SPA fallback 抢路径。 */
 export const PREFIX = '/comfyui-workbench/api'
@@ -12,10 +11,10 @@ export const PREFIX = '/comfyui-workbench/api'
  * 构造分派器。
  *
  * 只做三件事：解析 URL、按路由自身声明的 `methods` 校验方法、分派给组件 handler。
- * 路由表由各组件 entry 在上线时经 `mountRoutes` 挂入 —— 关掉某个组件，它的路径即返回 404；
- * HTTP 方法白名单内聚在每条 `RouteDef` 自身，不再维护集中式 `WRITABLE` / `POST_ONLY` / `selfManaged` 表。
+ * 路由表通过 `getRoutes` 惰性读取（避免 router 反向导入 runtime 形成循环依赖）——
+ * 关掉某个组件，它的路径即返回 404；HTTP 方法白名单内聚在每条 `RouteDef` 自身。
  */
-export function createDispatch(ctx: HostContext): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+export function createDispatch(getRoutes: () => RouteTable): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   return async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -26,7 +25,7 @@ export function createDispatch(ctx: HostContext): (req: IncomingMessage, res: Se
         return
       }
 
-      const { exact, prefix } = mergedRoutes(ctx)
+      const { exact, prefix } = getRoutes()
       let matched = exact[sub]
       if (matched === undefined && prefix !== undefined) {
         // 动态段：/workflows/<id> 这类，最长前缀优先

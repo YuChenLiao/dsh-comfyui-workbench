@@ -89,6 +89,43 @@ export const MAX_PREVIEW_BYTES = 2 * 1024 * 1024
 /** 文件名。 */
 const FILE_NAME = 'runs.json'
 
+/** 已收敛终态集合：一旦进入这些状态，禁止被迟到的活跃态（queued / running / unknown）或纯进度补丁覆写回退。 */
+const TERMINAL_STATES = new Set<RunState>(['done', 'failed', 'cancelled'])
+
+function mergeRecordsForFlush(
+  diskRecords: readonly RunRecord[],
+  memRecords: ReadonlyMap<string, RunRecord>,
+  dirtyIds: ReadonlySet<string>,
+): RunRecord[] {
+  const merged = new Map<string, RunRecord>()
+  for (const diskRec of diskRecords) {
+    merged.set(diskRec.promptId, diskRec)
+  }
+  for (const [id, memRec] of memRecords) {
+    const diskRec = merged.get(id)
+    if (diskRec === undefined) {
+      merged.set(id, memRec)
+      continue
+    }
+    if (!dirtyIds.has(id)) {
+      merged.set(id, diskRec)
+      continue
+    }
+    if (TERMINAL_STATES.has(diskRec.state) && !TERMINAL_STATES.has(memRec.state)) {
+      merged.set(id, diskRec)
+    } else {
+      merged.set(id, memRec)
+    }
+  }
+  return [...merged.values()]
+    .sort((a, b) => {
+      const ta = Math.max(a.finishedAt ?? 0, a.startedAt ?? 0, a.submittedAt)
+      const tb = Math.max(b.finishedAt ?? 0, b.startedAt ?? 0, b.submittedAt)
+      return tb - ta || b.seq - a.seq
+    })
+    .slice(0, MAX_RECORDS)
+}
+
 /**
  * 运行注册表。
  *
@@ -97,6 +134,8 @@ const FILE_NAME = 'runs.json'
  */
 export class RunRegistry {
   private readonly records = new Map<string, RunRecord>()
+  /** 自上次落盘后本实例修改过的 promptId，供多写入者 flush 合并时判定归属。 */
+  private readonly dirtyIds = new Set<string>()
   /** 下一个登记序号；从盘上读回时取最大值 +1，重启后仍单调。 */
   private nextSeq = 1
   /** 下一个预览帧序号（纯内存，每次写入新帧自增）。 */
@@ -181,19 +220,38 @@ export class RunRegistry {
     this.writeTimer.unref?.()
   }
 
-  /** 立即落盘（插件卸载时用）。 */
+  /** 立即落盘（插件卸载时用）。合并同目录其他写入者已落盘的记录，且写入失败时保留 dirty 以便后续重试。 */
   flush(): void {
     if (this.filePath === undefined || !this.dirty) return
-    this.dirty = false
     try {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true })
-      const all = [...this.records.values()].sort((a, b) => b.seq - a.seq).slice(0, MAX_RECORDS)
-      // 先写临时文件再 rename：中途失败不会留半个 JSON
-      const tmp = `${this.filePath}.tmp`
+      let diskRecords: RunRecord[] = []
+      try {
+        if (fs.existsSync(this.filePath)) {
+          const raw: unknown = JSON.parse(fs.readFileSync(this.filePath, 'utf8'))
+          if (Array.isArray(raw)) {
+            diskRecords = raw.filter((item): item is RunRecord =>
+              item !== null && typeof item === 'object' && typeof (item as { promptId?: unknown }).promptId === 'string' && (item as { promptId: string }).promptId !== '')
+          }
+        }
+      } catch {
+        diskRecords = []
+      }
+      const all = mergeRecordsForFlush(diskRecords, this.records, this.dirtyIds)
+      for (const rec of all) {
+        if (!this.records.has(rec.promptId)) {
+          this.records.set(rec.promptId, rec)
+          if (typeof rec.seq === 'number' && rec.seq >= this.nextSeq) this.nextSeq = rec.seq + 1
+        }
+      }
+      // 先写进程+时间戳唯一临时文件再 rename：避免多写入者踩同一个 .tmp 文件
+      const tmp = `${this.filePath}.${process.pid}.${Date.now()}.tmp`
       fs.writeFileSync(tmp, `${JSON.stringify(all, null, 1)}\n`, 'utf8')
       fs.renameSync(tmp, this.filePath)
+      this.dirty = false
+      this.dirtyIds.clear()
     } catch {
-      // 写不了就只留内存态；查询仍可用
+      // 保留 dirty=true 以便后续写入重试；内存查询仍可用
     }
   }
 
@@ -216,11 +274,14 @@ export class RunRegistry {
       ...(batchId === undefined ? {} : { batchId }),
       ...(callId === undefined || callId === '' ? {} : { callId }),
     })
+    this.dirtyIds.add(promptId)
     this.scheduleFlush()
   }
 
   /**
    * 更新状态。只合并传入的字段。
+   *
+   * 终态（done / failed / cancelled）不允许被迟到的队列快照或进度心跳改回活跃态。
    *
    * @param promptId - 运行 id。
    * @param patch - 要改的字段。
@@ -228,9 +289,18 @@ export class RunRegistry {
   update(promptId: string, patch: object): void {
     const current = this.records.get(promptId)
     if (current === undefined) return
+    const nextState = (patch as { state?: unknown }).state as RunState | undefined
+    if (TERMINAL_STATES.has(current.state)) {
+      if (nextState === 'queued' || nextState === 'running' || nextState === 'unknown') return
+      if (nextState === undefined) {
+        const keys = Object.keys(patch)
+        if (keys.length === 0 || keys.every(k => k === 'progress' || k === 'queuePosition' || k === 'startedAt')) return
+      }
+    }
     Object.assign(current, patch)
+    this.dirtyIds.add(promptId)
     // 进终态就丢掉预览帧：再没有谁会看"上一张已经画完的中间态"。
-    const state = (patch as { state?: unknown }).state
+    const state = current.state
     if (state === 'done' || state === 'failed' || state === 'cancelled' || state === 'unknown') this.previews.delete(promptId)
     this.scheduleFlush()
   }
@@ -299,5 +369,7 @@ export class RunRegistry {
   clear(): void {
     this.records.clear()
     this.previews.clear()
+    this.dirtyIds.clear()
+    this.dirty = false
   }
 }

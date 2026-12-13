@@ -212,45 +212,211 @@ function targetFor(outputDir: string, filename: string): string {
   return path.join(outputDir, `${stamp}-${safe}`)
 }
 
-/** 检查这份产物是否已经为本 promptId 收过（磁盘级 sidecar 幂等判据）。 */
-function collectedBefore(outputDir: string, filename: string, promptId: string): Artifact | undefined {
-  const safe = path.basename(filename)
-  let candidates: string[]
+interface ParsedSidecarSummary {
+  file: string
+  promptId: unknown
+  artifacts: Array<{
+    path: string
+    source?: { nodeId?: unknown; subfolder?: unknown; type?: unknown; filename?: unknown }
+  }>
+}
+
+function loadOutputSidecars(outputDir: string, dirNames: readonly string[]): ParsedSidecarSummary[] {
+  const out: ParsedSidecarSummary[] = []
+  for (const name of dirNames) {
+    if (!name.toLowerCase().endsWith('.json')) continue
+    const file = path.join(outputDir, name)
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'))
+      if (parsed === null || typeof parsed !== 'object') continue
+      const bag = parsed as { comfy?: { promptId?: unknown }; artifacts?: unknown }
+      const rawArtifacts = Array.isArray(bag.artifacts) ? bag.artifacts : []
+      const artifacts: ParsedSidecarSummary['artifacts'] = []
+      for (const item of rawArtifacts) {
+        if (item === null || typeof item !== 'object') continue
+        const rec = item as { path?: unknown; source?: unknown }
+        if (typeof rec.path !== 'string' || rec.path === '') continue
+        const src = rec.source !== null && typeof rec.source === 'object'
+          ? (rec.source as { nodeId?: unknown; subfolder?: unknown; type?: unknown; filename?: unknown })
+          : undefined
+        artifacts.push({ path: rec.path, ...(src === undefined ? {} : { source: src }) })
+      }
+      out.push({ file, promptId: bag.comfy?.promptId, artifacts })
+    } catch {
+      continue
+    }
+  }
+  return out
+}
+
+function readExistingArtifact(target: string): Artifact | undefined {
   try {
-    candidates = fs.readdirSync(outputDir)
-      .filter(name => name === safe || name.endsWith(`-${safe}`))
-      .map(name => path.join(outputDir, name))
+    const bytes = fs.readFileSync(target)
+    const artifact: Artifact = { path: target, digest: digestOf(bytes), mime: mimeOfPath(target), bytes: bytes.length }
+    if (path.extname(target).toLowerCase() === '.png') {
+      const parsed = readPngTextChunks(target, bytes.length)
+      if (parsed !== undefined && parsed.width > 0 && parsed.height > 0) {
+        artifact.width = parsed.width
+        artifact.height = parsed.height
+      }
+    }
+    return artifact
   } catch {
     return undefined
   }
+}
+
+function sourceMatches(
+  recorded: { nodeId?: unknown; subfolder?: unknown; type?: unknown; filename?: unknown } | undefined,
+  ref: { nodeId: string; subfolder: string; type: string; filename: string } | undefined,
+): boolean {
+  if (ref === undefined || recorded === undefined) return true
+  if (recorded.filename !== ref.filename || recorded.subfolder !== ref.subfolder || recorded.type !== ref.type) {
+    return false
+  }
+  if (typeof recorded.nodeId === 'string' && recorded.nodeId !== ref.nodeId) return false
+  return true
+}
+
+/** 检查这份产物是否已经为本 promptId 收过（支持同名 sidecar 与主产物 manifest 反查）。 */
+function collectedBefore(
+  outputDir: string,
+  filename: string,
+  promptId: string,
+  ref?: { nodeId: string; subfolder: string; type: string; filename: string },
+  cachedDirNames?: readonly string[],
+  cachedSidecars?: readonly ParsedSidecarSummary[],
+): Artifact | undefined {
+  const safe = path.basename(filename)
+  let names: readonly string[]
+  if (cachedDirNames !== undefined) {
+    names = cachedDirNames
+  } else {
+    try {
+      names = fs.readdirSync(outputDir)
+    } catch {
+      return undefined
+    }
+  }
+  const candidates = names
+    .filter(name => name === safe || name.endsWith(`-${safe}`))
+    .map(name => path.join(outputDir, name))
 
   for (const target of candidates) {
-    let recorded: unknown
+    let meta: unknown
     try {
-      const meta: unknown = JSON.parse(fs.readFileSync(`${target}.json`, 'utf8'))
-      recorded = meta !== null && typeof meta === 'object'
-        ? (meta as { comfy?: { promptId?: unknown } }).comfy?.promptId
-        : undefined
+      meta = JSON.parse(fs.readFileSync(`${target}.json`, 'utf8'))
     } catch {
       continue
     }
-    if (recorded !== promptId) continue
-    try {
-      const bytes = fs.readFileSync(target)
-      const artifact: Artifact = { path: target, digest: digestOf(bytes), mime: mimeOfPath(target), bytes: bytes.length }
-      if (path.extname(target).toLowerCase() === '.png') {
-        const parsed = readPngTextChunks(target, bytes.length)
-        if (parsed !== undefined && parsed.width > 0 && parsed.height > 0) {
-          artifact.width = parsed.width
-          artifact.height = parsed.height
-        }
-      }
-      return artifact
-    } catch {
-      continue
+    if (meta === null || typeof meta !== 'object') continue
+    const bag = meta as {
+      comfy?: { promptId?: unknown }
+      source?: { nodeId?: unknown; subfolder?: unknown; type?: unknown; filename?: unknown }
+    }
+    if (bag.comfy?.promptId !== promptId) continue
+    if (!sourceMatches(bag.source, ref)) continue
+    const artifact = readExistingArtifact(target)
+    if (artifact !== undefined) return artifact
+  }
+
+  // 主产物 sidecar 内的 artifacts 清单反查（多图运行时第 2..N 张图共享主图的 .json 凭据）
+  const sidecars = cachedSidecars ?? loadOutputSidecars(outputDir, names)
+  for (const sc of sidecars) {
+    if (sc.promptId !== promptId) continue
+    for (const entry of sc.artifacts) {
+      if (!sourceMatches(entry.source, ref)) continue
+      const base = path.basename(entry.path)
+      if (base !== safe && !base.endsWith(`-${safe}`)) continue
+      const resolvedTarget = path.isAbsolute(entry.path) ? entry.path : path.join(outputDir, base)
+      const artifact = readExistingArtifact(resolvedTarget)
+      if (artifact !== undefined) return artifact
     }
   }
   return undefined
+}
+
+/** 写主产物 sidecar（仅主产物写 `<primary>.json`；若主图复用且有新图补收，仅合并补齐 `artifacts` 清单）。 */
+function writePrimarySidecar(options: {
+  artifacts: readonly Artifact[]
+  fresh: ReadonlySet<string>
+  promptId: string
+  workflowId: string
+  workflowHash: string
+  effective: Record<string, unknown>
+  tags?: string[]
+  durationMs: number
+  sourceUrl: string
+  sourceByPath?: ReadonlyMap<string, { nodeId: string; subfolder: string; type: string; filename: string }>
+  notes: string[]
+}): string | undefined {
+  const { artifacts, fresh, promptId, workflowId, workflowHash, effective, tags, durationMs, sourceUrl, sourceByPath, notes } = options
+  const primary = artifacts[0]
+  if (primary === undefined) return undefined
+  const metadataPath = `${primary.path}.json`
+  const summaryArtifacts = artifacts.map(item => {
+    const src = sourceByPath?.get(item.path)
+    return {
+      path: item.path,
+      digest: item.digest,
+      bytes: item.bytes,
+      ...(src === undefined ? {} : { source: src }),
+    }
+  })
+
+  if (!fresh.has(primary.path)) {
+    if (fresh.size > 0 && fs.existsSync(metadataPath)) {
+      try {
+        const existing = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as Record<string, unknown>
+        if (existing !== null && typeof existing === 'object') {
+          const prev = Array.isArray(existing.artifacts) ? (existing.artifacts as Array<{ path?: unknown }>) : []
+          const seen = new Set(prev.map(a => String(a?.path ?? '')))
+          const additions = summaryArtifacts.filter(a => !seen.has(a.path))
+          if (additions.length > 0) {
+            existing.artifacts = [...prev, ...additions]
+            fs.writeFileSync(metadataPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf8')
+          }
+        }
+      } catch {
+        // 补写清单元数据失败不影响产物本身
+      }
+    }
+    return undefined
+  }
+
+  const prompt = typeof effective.prompt === 'string'
+    ? effective.prompt
+    : (typeof effective.text === 'string' ? effective.text : undefined)
+  const negativePrompt = typeof effective.negative_prompt === 'string' ? effective.negative_prompt : undefined
+  const seed = typeof effective.seed === 'number'
+    ? effective.seed
+    : (typeof effective.noise_seed === 'number' ? effective.noise_seed : undefined)
+  const primarySource = sourceByPath?.get(primary.path)
+
+  const meta = {
+    plugin: 'dsh-comfyui-workbench',
+    createdAt: new Date().toISOString(),
+    workflowId,
+    workflowHash,
+    ...(tags === undefined || tags.length === 0 ? {} : { tags }),
+    vars: effective,
+    prompt,
+    negativePrompt,
+    seed,
+    width: primary.width,
+    height: primary.height,
+    durationMs,
+    artifacts: summaryArtifacts,
+    comfy: { url: sourceUrl, promptId },
+    ...(primarySource === undefined ? {} : { source: primarySource }),
+  }
+  try {
+    fs.writeFileSync(metadataPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
+    return metadataPath
+  } catch (error) {
+    notes.push(`警告：产物已落盘到 ${primary.path}，但写入 sidecar（${metadataPath}）失败：${error instanceof Error ? error.message : String(error)}`)
+    return undefined
+  }
 }
 
 /** 让带预算/取消约束的调用搭便车等待无界在途收集，超时或取消仅局部退出。 */
@@ -351,37 +517,20 @@ export function saveExternalArtifacts(options: {
   if (artifacts.length === 0) throw noOutput()
 
   const durationMs = Math.max(0, Date.now() - options.submittedAt)
-  const primary = artifacts[0]
-  let metadataPath: string | undefined
-  if (options.writeMetadata !== false && primary !== undefined && fresh.has(primary.path)) {
-    metadataPath = `${primary.path}.json`
-    const meta = {
-      plugin: 'dsh-comfyui-workbench',
-      createdAt: new Date().toISOString(),
+  const metadataPath = options.writeMetadata !== false
+    ? writePrimarySidecar({
+      artifacts,
+      fresh,
+      promptId: options.promptId,
       workflowId: options.workflowId,
       workflowHash: options.workflowHash,
-      ...(options.tags === undefined || options.tags.length === 0 ? {} : { tags: options.tags }),
-      vars: options.effective,
-      prompt: typeof options.effective.prompt === 'string'
-        ? options.effective.prompt
-        : (typeof options.effective.text === 'string' ? options.effective.text : undefined),
-      negativePrompt: typeof options.effective.negative_prompt === 'string' ? options.effective.negative_prompt : undefined,
-      seed: typeof options.effective.seed === 'number'
-        ? options.effective.seed
-        : (typeof options.effective.noise_seed === 'number' ? options.effective.noise_seed : undefined),
-      width: primary.width,
-      height: primary.height,
+      effective: options.effective,
+      ...(options.tags === undefined ? {} : { tags: options.tags }),
       durationMs,
-      artifacts: artifacts.map(item => ({ path: item.path, digest: item.digest, bytes: item.bytes })),
-      comfy: { url: options.sourceUrl, promptId: options.promptId },
-    }
-    try {
-      fs.writeFileSync(metadataPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
-    } catch (error) {
-      notes.push(`警告：产物已落盘到 ${primary.path}，但写入 sidecar（${metadataPath}）失败：${error instanceof Error ? error.message : String(error)}`)
-      metadataPath = undefined
-    }
-  }
+      sourceUrl: options.sourceUrl,
+      notes,
+    })
+    : undefined
 
   return {
     ok: true,
@@ -481,9 +630,17 @@ async function collectArtifactsOnce(
   if (refs.length === 0) throw noOutput()
 
   ensureDir(context.outputDir)
+  let dirNames: string[] = []
+  try {
+    dirNames = fs.readdirSync(context.outputDir)
+  } catch {
+    dirNames = []
+  }
+  const cachedSidecars = loadOutputSidecars(context.outputDir, dirNames)
   const artifacts: Artifact[] = []
   const unreadable: string[] = []
   const fresh = new Set<string>()
+  const sourceByPath = new Map<string, { nodeId: string; subfolder: string; type: string; filename: string }>()
   const budgetDeadline = options.budgetMs === undefined ? undefined : Date.now() + Math.max(0, options.budgetMs)
   let budgetExhausted = false
   let lastTimeoutError: unknown
@@ -491,7 +648,7 @@ async function collectArtifactsOnce(
 
   for (const ref of refs) {
     if (isCancelled()) throw new RunError('cancelled', '已取消。')
-    const reused = collectedBefore(context.outputDir, ref.filename, promptId)
+    const reused = collectedBefore(context.outputDir, ref.filename, promptId, ref, dirNames, cachedSidecars)
     if (reused !== undefined) {
       artifacts.push(reused)
       continue
@@ -522,7 +679,14 @@ async function collectArtifactsOnce(
     }
     const target = targetFor(context.outputDir, ref.filename)
     fs.writeFileSync(target, bytes)
+    dirNames.push(path.basename(target))
     fresh.add(target)
+    sourceByPath.set(target, {
+      nodeId: ref.nodeId,
+      subfolder: ref.subfolder,
+      type: ref.type,
+      filename: ref.filename,
+    })
 
     const artifact: Artifact = { path: target, digest: digestOf(bytes), mime: mimeOfPath(target), bytes: bytes.length }
     if (path.extname(target).toLowerCase() === '.png') {
@@ -555,37 +719,21 @@ async function collectArtifactsOnce(
   }
 
   const durationMs = Date.now() - context.submittedAt
-  const primary = artifacts[0]
-  let metadataPath: string | undefined
-  if (context.writeMetadata && primary !== undefined && fresh.has(primary.path)) {
-    metadataPath = `${primary.path}.json`
-    const meta = {
-      plugin: 'dsh-comfyui-workbench',
-      createdAt: new Date().toISOString(),
+  const metadataPath = context.writeMetadata
+    ? writePrimarySidecar({
+      artifacts,
+      fresh,
+      promptId,
       workflowId: context.workflowId,
       workflowHash: context.workflowHash,
+      effective: context.effective,
       ...(context.tags === undefined ? {} : { tags: context.tags }),
-      vars: context.effective,
-      prompt: typeof context.effective.prompt === 'string'
-        ? context.effective.prompt
-        : (typeof context.effective.text === 'string' ? context.effective.text : undefined),
-      negativePrompt: typeof context.effective.negative_prompt === 'string' ? context.effective.negative_prompt : undefined,
-      seed: typeof context.effective.seed === 'number'
-        ? context.effective.seed
-        : (typeof context.effective.noise_seed === 'number' ? context.effective.noise_seed : undefined),
-      width: primary.width,
-      height: primary.height,
       durationMs,
-      artifacts: artifacts.map(item => ({ path: item.path, digest: item.digest, bytes: item.bytes })),
-      comfy: { url: client.baseUrl, promptId },
-    }
-    try {
-      fs.writeFileSync(metadataPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
-    } catch (error) {
-      notes.push(`警告：产物已落盘到 ${primary.path}，但写入 sidecar（${metadataPath}）失败：${error instanceof Error ? error.message : String(error)}`)
-      metadataPath = undefined
-    }
-  }
+      sourceUrl: client.baseUrl,
+      sourceByPath,
+      notes,
+    })
+    : undefined
 
   forgetRun(promptId)
   return {

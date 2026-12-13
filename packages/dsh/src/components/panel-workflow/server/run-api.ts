@@ -103,7 +103,20 @@ async function submitAndTrack(
         pollIntervalMs: activeSettings.pollIntervalMs,
         progressStream,
       }).then(outcome => {
-        if (!('pending' in outcome) && index !== undefined) {
+        if ('pending' in outcome) {
+          deps.runs?.update(submitted.promptId, {
+            state: 'unknown',
+            finishedAt: Date.now(),
+            queuePosition: undefined,
+            progress: undefined,
+            error: {
+              code: 'wait_timeout',
+              message: `等了 ${Math.round(budgetMs / 60_000)} 分钟仍未出图。`,
+            },
+          })
+          return
+        }
+        if (index !== undefined) {
           recordArtifacts(outcome, {
             index,
             workflowId: outcome.workflowId !== '' ? outcome.workflowId : options.workflowId,

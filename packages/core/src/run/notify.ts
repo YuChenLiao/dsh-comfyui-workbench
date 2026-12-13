@@ -189,7 +189,13 @@ export function watchRun(options: {
         // 先问队列：这一步只写注册表，绝不进对话 —— 进度是秒级高频数据，
         // 对话是回合制，每写一次就要排一轮。验收标准 14～16 钉的就是这条。
         // 与 `sweepRun` 共用 `syncQueueState`（它失败只影响状态显示，不影响判完成）。
-        await syncQueueState(client, promptId, options.registry)
+        await syncQueueState(client, promptId, options.registry, {
+          isStillValid: () => !settled && !isInterrupted(promptId),
+        })
+        if (settled || isInterrupted(promptId)) {
+          if (!settled && isInterrupted(promptId)) settleCancelled()
+          return
+        }
 
         const state = await checkRun(client, promptId)
         if (!state.done || state.entry === undefined) {
@@ -496,7 +502,20 @@ export function sweepRun(options: {
         // 与 watchRun 对称：面板提交走这条路、没有会话通道，没人查队列的话记录
         // 会一直停在 queued —— 面板上看不出"正在跑"，`queuePosition` 也一直是空。
         // 真机实测过：一次 11 秒的运行从头到尾只有 queued → done。
-        await syncQueueState(client, promptId, options.registry)
+        await syncQueueState(client, promptId, options.registry, {
+          isStillValid: () => !settled && !isInterrupted(promptId),
+        })
+        if (settled || isInterrupted(promptId)) {
+          if (!settled && isInterrupted(promptId)) {
+            finish({
+              state: 'cancelled',
+              finishedAt: Date.now(),
+              queuePosition: undefined,
+              error: { code: 'execution_interrupted', message: '任务已被用户手动中断。' },
+            })
+          }
+          return
+        }
         const state = await checkRun(client, promptId)
         if (state.done && state.entry !== undefined) {
           const context = recallRun(promptId) ?? {

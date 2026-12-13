@@ -336,6 +336,19 @@ for (const [rel, key] of PERSISTED_SWITCHES) {
       `package.json scripts.${name} 包含 POSIX 专用的 true（Windows cmd.exe 下会报错）：${cmd}`,
     )
   }
+
+  // 所有 tests/*.test.mjs 必须登记在 package.json scripts.test 中，防止新增测试漏跑
+  const testDir = path.join(root, 'tests')
+  const diskTests = fs.readdirSync(testDir)
+    .filter(name => name.endsWith('.test.mjs'))
+    .map(name => `tests/${name}`)
+    .sort()
+  const testScript = String(scripts.test ?? '')
+  const listedTests = [...new Set(testScript.match(/tests\/[A-Za-z0-9_.-]+\.test\.mjs/g) ?? [])].sort()
+  const missingFromScript = diskTests.filter(t => !listedTests.includes(t))
+  const missingFromDisk = listedTests.filter(t => !diskTests.includes(t))
+  assert.deepEqual(missingFromScript, [], `以下测试文件未加入 package.json scripts.test：${missingFromScript.join(', ')}`)
+  assert.deepEqual(missingFromDisk, [], `package.json scripts.test 引用了不存在的测试文件：${missingFromDisk.join(', ')}`)
 }
 
 console.log(`arch: 全部通过（${files.length} 个文件，${units.size} 个单元，core 纯净度与零依赖门禁通过，${entryFiles.length + 2} 条 entry 注入齐备，${tabComponents.length} 个页签与诊断表对齐，${WHITELIST_PAIRS.length} 组白名单与导入脚本一致，${PERSISTED_SWITCHES.length} 个隐私开关读写成对）`)

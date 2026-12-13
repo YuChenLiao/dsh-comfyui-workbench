@@ -179,7 +179,7 @@ export function ensureHttp(ctx: HostContext, rt: Runtime): void {
   }
   const { createDispatch, PREFIX } = httpModule
   try {
-    const dispose = server.register({ kind: 'prefix', path: PREFIX, handler: createDispatch(ctx) })
+    const dispose = server.register({ kind: 'prefix', path: PREFIX, handler: createDispatch(() => mergedRoutes(ctx)) })
     // 只有真的注册成功才置位 —— 先置位再注册会让热重载后永久跳过注册。
     shared.httpMounted = true
     if (typeof dispose === 'function' && typeof ctx.effect === 'function') {
