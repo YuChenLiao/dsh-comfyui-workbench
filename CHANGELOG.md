@@ -1,6 +1,8 @@
 # CHANGELOG
 
-## Unreleased (v0.11.0 阶段 B：MCP 跨宿主壳 + 托管云双层接入)
+## 0.11.0 — 2026-12-14
+
+阶段 B 双破圈正式发布：交付独立 MCP 跨宿主适配包 `comfyui-workbench-mcp` 与托管云双层接入（Comfy Cloud / RunningHub / 自定义反代），完成运行生命周期并发稳定性收口与开源门面升级。
 
 ### 双层云端算力接入（B0–B1）
 
@@ -16,6 +18,11 @@
 
 - **多档案存储与免重启热切换**：[cloud-store.ts](packages/core/src/foundation/cloud-store.ts) 将多云端档案落地 `~/.dsh-comfyui-workbench/cloud-profiles.json`（`0o600`，与 MCP 共用）；新增第 6 顶层页签 **「云端配置」**（[CloudPanel.tsx](packages/dsh/src/components/panel-cloud/client/CloudPanel.tsx) / [CloudProfileModal.tsx](packages/dsh/src/components/panel-cloud/client/CloudProfileModal.tsx) / [panel-cloud/server/routes.ts](packages/dsh/src/components/panel-cloud/server/routes.ts)），Cordis entry 扩至 13 条（14 个可独立开关组件），支持一键切回本机、`GET /config` 脱敏与热切换生效。
 - **全工作台能力自适应与修复**：修复 [OnboardingStrip.tsx](packages/dsh/src/components/panel-workflow/client/OnboardingStrip.tsx) Hooks 顺序隐患并打通「托管云 / 远程」入口跳转；`ServiceStrip` / `WorkflowAdmin` / `WorkflowRow` / `Terminal` / `ComposerStatusDot` 按 `driver.capabilities` 自动适配云端模式并支持 RunningHub 工作流 ID 映射。
+
+### 运行生命周期收口与文档重塑
+
+- **终态单调、多图清单与并发隔离**：[registry.ts](packages/core/src/run/registry.ts) 引入终态防回退与多实例不回灌内存的落盘合并，[artifacts.ts](packages/core/src/run/artifacts.ts) 与 [rerun.ts](packages/core/src/tools/generate/rerun.ts) 支持惰性读 sidecar 与多图副图定位重跑，[runninghub-tasks.ts](packages/core/src/driver/runninghub-tasks.ts) 与 [driver-bg.ts](packages/core/src/tools/generate/driver-bg.ts) 补齐超时收敛与孤儿缓存淘汰；[router.ts](packages/dsh/src/http/router.ts) 解除与 `runtime.ts` 的循环导入，[tests/arch.mjs](tests/arch.mjs) 加入测试文件全量登记门禁。
+- **双语文档重塑**：默认 [README.md](README.md) 切换为面向跨宿主 Agent / MCP 用户的英文入口（中文迁至 [README.zh-CN.md](README.zh-CN.md)），补齐 Mermaid 架构拓扑、Engineering Highlights 与新版头图 [hero-banner.webp](docs/screenshots/hero-banner.webp)。
 
 ## 0.10.2 — 2026-12-13
 

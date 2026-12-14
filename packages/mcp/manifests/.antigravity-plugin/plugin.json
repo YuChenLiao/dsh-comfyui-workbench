@@ -1,6 +1,6 @@
 {
   "name": "comfyui-workbench-mcp",
-  "version": "0.10.2",
+  "version": "0.11.0",
   "description": "ComfyUI Workbench MCP server for local ComfyUI and hosted cloud providers",
   "mcpServers": {
     "comfyui-workbench": {
