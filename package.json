@@ -35,7 +35,7 @@
     "scripts/sync-tag-groups.mjs",
     "scripts/import-poses.mjs",
     "CHANGELOG.md",
-    "README.en.md",
+    "README.zh-CN.md",
     "scripts/import-costumes.mjs",
     "scripts/import-costumes-anime.mjs",
     "scripts/import-characters.mjs",
