@@ -129,15 +129,26 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
   const terminalTtlMs = Math.max(1, options.terminalTtlMs ?? DEFAULT_TERMINAL_TTL_MS)
   const tasks = new Map<string, TaskEntry>()
 
+  /**
+   * 「名义活跃、实际已无人盯」：注册表已不再是 queued / running（后台 60 分钟超时被收敛成
+   * unknown，或记录已被裁剪），且超过终态 TTL 没被碰过。这类条目不淘汰会永久占位 ——
+   * 超时一多缓存就无界增长。淘汰后若再续查，`poll` 会用调用参数与注册表重建上下文。
+   */
+  const isAbandoned = (taskId: string, entry: TaskEntry, now: number): boolean => {
+    if (entry.status !== 'active' || entry.inFlightCollect !== undefined) return false
+    if (now - entry.lastTouchedAt < terminalTtlMs) return false
+    const state = runs.get(taskId)?.state
+    return state !== 'queued' && state !== 'running'
+  }
+
   const prune = (): void => {
     const now = Date.now()
     for (const [id, entry] of tasks) {
-      if (
-        entry.status !== 'active'
+      const expiredTerminal = entry.status !== 'active'
         && entry.inFlightCollect === undefined
         && entry.terminalAt !== undefined
         && now - entry.terminalAt >= terminalTtlMs
-      ) {
+      if (expiredTerminal || isAbandoned(id, entry, now)) {
         tasks.delete(id)
       }
     }

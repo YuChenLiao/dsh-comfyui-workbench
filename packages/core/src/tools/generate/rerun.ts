@@ -60,21 +60,29 @@ function locateSidecar(input: string): { sidecarPath: string; imagePath?: string
       .filter(name => name.startsWith(base) && name.toLowerCase().endsWith('.json'))
     // 排序取第一个：readdirSync 的顺序依文件系统而定，不排序会随机挑到别的 sidecar
     if (candidates.length > 0) return { sidecarPath: path.join(dir, candidates.sort()[0] as string), imagePath: resolved }
-    // 单次运行产出多图时，第 2..N 张图没有同名 .json，通过主图 sidecar 的 artifacts 清单反查
+    // 单次运行产出多图时，第 2..N 张图没有同名 .json，通过主图 sidecar 的 artifacts 清单反查。
+    // 两轮：先找「完整路径一致」的清单，全部找不到才按文件名兜底（目录搬过家时绝对路径会失效）——
+    // 否则旧图删掉后又出了同名新图，按字母序可能先命中旧那次运行的清单，用错参数重跑。
+    const present = new Set(entries)
+    let byBasename: string | undefined
     for (const jsonName of entries.filter(n => n.toLowerCase().endsWith('.json')).sort()) {
+      // 只看「某个现存文件的 sidecar」：跳过 runs.json、*.workflow.json 等
+      if (!present.has(jsonName.slice(0, -'.json'.length))) continue
       const fullJson = path.join(dir, jsonName)
       try {
         const parsed = JSON.parse(fs.readFileSync(fullJson, 'utf8')) as { artifacts?: unknown } | null
         const items = Array.isArray(parsed?.artifacts) ? parsed.artifacts : []
-        const hit = items.some(item => {
+        for (const item of items) {
           const itemPath = item !== null && typeof item === 'object' ? (item as { path?: unknown }).path : undefined
-          return typeof itemPath === 'string' && (path.resolve(itemPath) === resolved || path.basename(itemPath) === base)
-        })
-        if (hit) return { sidecarPath: fullJson, imagePath: resolved }
+          if (typeof itemPath !== 'string' || itemPath === '') continue
+          if (path.resolve(itemPath) === resolved) return { sidecarPath: fullJson, imagePath: resolved }
+          if (byBasename === undefined && path.basename(itemPath) === base) byBasename = fullJson
+        }
       } catch {
         continue
       }
     }
+    if (byBasename !== undefined) return { sidecarPath: byBasename, imagePath: resolved }
   }
   return { sidecarPath: guess, imagePath: resolved }
 }

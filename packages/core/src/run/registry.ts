@@ -92,6 +92,18 @@ const FILE_NAME = 'runs.json'
 /** 已收敛终态集合：一旦进入这些状态，禁止被迟到的活跃态（queued / running / unknown）或纯进度补丁覆写回退。 */
 const TERMINAL_STATES = new Set<RunState>(['done', 'failed', 'cancelled'])
 
+/**
+ * 落盘合并：盘上记录为底，本实例改过（dirty）的记录覆盖上去。
+ *
+ * 规则：
+ * - 本实例没改过的记录一律以盘为准（别的写入者可能已经推进了它）；
+ * - 盘上已是终态而内存仍是活跃 / unknown，保留盘上终态（禁止回退）；
+ * - 盘上是 `done` 而内存是其它终态，保留 `done`：产物已落盘是最强事实，
+ *   不能被另一个实例迟到的「全部中断」改成 cancelled / failed。
+ *
+ * **只合并到写出的文件，不回灌内存**：外来记录进了内存会被当成本实例的活跃任务
+ * （面板常驻 running、「全部中断」去取消别人的任务）。
+ */
 function mergeRecordsForFlush(
   diskRecords: readonly RunRecord[],
   memRecords: ReadonlyMap<string, RunRecord>,
@@ -111,7 +123,10 @@ function mergeRecordsForFlush(
       merged.set(id, diskRec)
       continue
     }
-    if (TERMINAL_STATES.has(diskRec.state) && !TERMINAL_STATES.has(memRec.state)) {
+    const diskTerminal = TERMINAL_STATES.has(diskRec.state)
+    if (diskTerminal && !TERMINAL_STATES.has(memRec.state)) {
+      merged.set(id, diskRec)
+    } else if (diskRec.state === 'done' && memRec.state !== 'done') {
       merged.set(id, diskRec)
     } else {
       merged.set(id, memRec)
@@ -223,6 +238,7 @@ export class RunRegistry {
   /** 立即落盘（插件卸载时用）。合并同目录其他写入者已落盘的记录，且写入失败时保留 dirty 以便后续重试。 */
   flush(): void {
     if (this.filePath === undefined || !this.dirty) return
+    let tmp: string | undefined
     try {
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true })
       let diskRecords: RunRecord[] = []
@@ -238,20 +254,27 @@ export class RunRegistry {
         diskRecords = []
       }
       const all = mergeRecordsForFlush(diskRecords, this.records, this.dirtyIds)
-      for (const rec of all) {
-        if (!this.records.has(rec.promptId)) {
-          this.records.set(rec.promptId, rec)
-          if (typeof rec.seq === 'number' && rec.seq >= this.nextSeq) this.nextSeq = rec.seq + 1
-        }
+      // 外来记录不回灌内存，但序号要跟上：减少两个实例从同一基数递增撞号
+      for (const rec of diskRecords) {
+        if (typeof rec.seq === 'number' && rec.seq >= this.nextSeq) this.nextSeq = rec.seq + 1
       }
       // 先写进程+时间戳唯一临时文件再 rename：避免多写入者踩同一个 .tmp 文件
-      const tmp = `${this.filePath}.${process.pid}.${Date.now()}.tmp`
+      tmp = `${this.filePath}.${process.pid}.${Date.now()}.tmp`
       fs.writeFileSync(tmp, `${JSON.stringify(all, null, 1)}\n`, 'utf8')
       fs.renameSync(tmp, this.filePath)
+      tmp = undefined
       this.dirty = false
       this.dirtyIds.clear()
     } catch {
-      // 保留 dirty=true 以便后续写入重试；内存查询仍可用
+      // 保留 dirty=true 以便后续写入重试；内存查询仍可用。
+      // rename 失败（Windows 上目标被占用常见 EPERM/EBUSY）时清掉本次临时文件，不留垃圾。
+      if (tmp !== undefined) {
+        try {
+          fs.unlinkSync(tmp)
+        } catch {
+          // 已不存在
+        }
+      }
     }
   }
 
@@ -281,7 +304,8 @@ export class RunRegistry {
   /**
    * 更新状态。只合并传入的字段。
    *
-   * 终态（done / failed / cancelled）不允许被迟到的队列快照或进度心跳改回活跃态。
+   * 终态（done / failed / cancelled）不允许被迟到的队列快照或进度心跳改回活跃态；
+   * cancelled 也不允许被迟到的 failed 覆盖。
    *
    * @param promptId - 运行 id。
    * @param patch - 要改的字段。
@@ -292,6 +316,9 @@ export class RunRegistry {
     const nextState = (patch as { state?: unknown }).state as RunState | undefined
     if (TERMINAL_STATES.has(current.state)) {
       if (nextState === 'queued' || nextState === 'running' || nextState === 'unknown') return
+      // 用户中断后远端补报的 FAILED（RunningHub 取消后轮询常见）不应把 cancelled 改成 failed；
+      // 只允许 cancelled → done（中断没赶上、图其实已出）。
+      if (current.state === 'cancelled' && nextState === 'failed') return
       if (nextState === undefined) {
         const keys = Object.keys(patch)
         if (keys.length === 0 || keys.every(k => k === 'progress' || k === 'queuePosition' || k === 'startedAt')) return

@@ -221,10 +221,18 @@ interface ParsedSidecarSummary {
   }>
 }
 
+/**
+ * 读输出目录里的主产物 sidecar 清单。
+ *
+ * 只解析「确实是某个现存文件的 sidecar」的 `<文件>.json`：`runs.json`、`*.workflow.json`
+ * 与孤儿 json 直接跳过 —— 输出目录动辄几千个文件，没必要每个都读。
+ */
 function loadOutputSidecars(outputDir: string, dirNames: readonly string[]): ParsedSidecarSummary[] {
   const out: ParsedSidecarSummary[] = []
+  const present = new Set(dirNames)
   for (const name of dirNames) {
     if (!name.toLowerCase().endsWith('.json')) continue
+    if (!present.has(name.slice(0, -'.json'.length))) continue
     const file = path.join(outputDir, name)
     try {
       const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -278,14 +286,19 @@ function sourceMatches(
   return true
 }
 
-/** 检查这份产物是否已经为本 promptId 收过（支持同名 sidecar 与主产物 manifest 反查）。 */
+/**
+ * 检查这份产物是否已经为本 promptId 收过（支持同名 sidecar 与主产物 manifest 反查）。
+ *
+ * 目录里没有同名文件就不可能复用 —— 直接返回，不碰任何 sidecar；这是首次收图的常见路径。
+ * manifest 通过 `getSidecars` 惰性加载，只有「有同名文件但没有自己的 sidecar」时才读。
+ */
 function collectedBefore(
   outputDir: string,
   filename: string,
   promptId: string,
   ref?: { nodeId: string; subfolder: string; type: string; filename: string },
   cachedDirNames?: readonly string[],
-  cachedSidecars?: readonly ParsedSidecarSummary[],
+  getSidecars?: () => readonly ParsedSidecarSummary[],
 ): Artifact | undefined {
   const safe = path.basename(filename)
   let names: readonly string[]
@@ -298,15 +311,17 @@ function collectedBefore(
       return undefined
     }
   }
-  const candidates = names
-    .filter(name => name === safe || name.endsWith(`-${safe}`))
-    .map(name => path.join(outputDir, name))
+  const candidateNames = names.filter(name => name === safe || name.endsWith(`-${safe}`))
+  if (candidateNames.length === 0) return undefined
+  const candidates = candidateNames.map(name => path.join(outputDir, name))
 
+  const orphanNames = new Set<string>()
   for (const target of candidates) {
     let meta: unknown
     try {
       meta = JSON.parse(fs.readFileSync(`${target}.json`, 'utf8'))
     } catch {
+      orphanNames.add(path.basename(target))
       continue
     }
     if (meta === null || typeof meta !== 'object') continue
@@ -320,16 +335,19 @@ function collectedBefore(
     if (artifact !== undefined) return artifact
   }
 
-  // 主产物 sidecar 内的 artifacts 清单反查（多图运行时第 2..N 张图共享主图的 .json 凭据）
-  const sidecars = cachedSidecars ?? loadOutputSidecars(outputDir, names)
+  // 主产物 sidecar 内的 artifacts 清单反查（多图运行时第 2..N 张图共享主图的 .json 凭据）。
+  // 只有「同名文件存在却没有自己的 sidecar」才可能是副图，否则不必加载清单。
+  if (orphanNames.size === 0) return undefined
+  const sidecars = getSidecars?.() ?? loadOutputSidecars(outputDir, names)
   for (const sc of sidecars) {
     if (sc.promptId !== promptId) continue
     for (const entry of sc.artifacts) {
       if (!sourceMatches(entry.source, ref)) continue
       const base = path.basename(entry.path)
-      if (base !== safe && !base.endsWith(`-${safe}`)) continue
-      const resolvedTarget = path.isAbsolute(entry.path) ? entry.path : path.join(outputDir, base)
-      const artifact = readExistingArtifact(resolvedTarget)
+      // 清单条目必须指向本目录里那个没有自己 sidecar 的同名文件：
+      // 不信任清单里的绝对路径（目录搬过家就会指到别处）
+      if (!orphanNames.has(base)) continue
+      const artifact = readExistingArtifact(path.join(outputDir, base))
       if (artifact !== undefined) return artifact
     }
   }
@@ -636,7 +654,12 @@ async function collectArtifactsOnce(
   } catch {
     dirNames = []
   }
-  const cachedSidecars = loadOutputSidecars(context.outputDir, dirNames)
+  // 惰性 + 单次收集内缓存：首次收图（目录里没有同名文件）完全不读任何 sidecar
+  let cachedSidecars: ParsedSidecarSummary[] | undefined
+  const getSidecars = (): ParsedSidecarSummary[] => {
+    cachedSidecars ??= loadOutputSidecars(context.outputDir, dirNames)
+    return cachedSidecars
+  }
   const artifacts: Artifact[] = []
   const unreadable: string[] = []
   const fresh = new Set<string>()
@@ -648,7 +671,7 @@ async function collectArtifactsOnce(
 
   for (const ref of refs) {
     if (isCancelled()) throw new RunError('cancelled', '已取消。')
-    const reused = collectedBefore(context.outputDir, ref.filename, promptId, ref, dirNames, cachedSidecars)
+    const reused = collectedBefore(context.outputDir, ref.filename, promptId, ref, dirNames, getSidecars)
     if (reused !== undefined) {
       artifacts.push(reused)
       continue

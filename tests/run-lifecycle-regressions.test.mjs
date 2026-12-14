@@ -6,6 +6,7 @@ import path from 'node:path'
 import { after, describe, it } from 'node:test'
 
 import { ComfyClient } from '@cwb/core/comfy'
+import { createRunningHubTaskManager } from '@cwb/core/driver'
 import { createMaterialRegistry } from '@cwb/core/materials'
 import {
   clearInterrupted,
@@ -107,7 +108,7 @@ describe('基线审查 A/B/C 与后台超时收口回归验证', () => {
     clearInterrupted('pid-late-q')
   })
 
-  it('B: 单次运行输出多图（含不同子目录同名图）均获独立 sidecar、二次收集零重复下载且第二张可直接重跑', async () => {
+  it('B: 单次运行输出多图（含不同子目录同名图）经主 sidecar 清单可追溯、二次收集零重复下载且第二张可直接重跑', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cwb-reg-b-'))
     dirs.push(tmp)
     const wfDir = path.join(tmp, 'workflows')
@@ -321,5 +322,308 @@ describe('基线审查 A/B/C 与后台超时收口回归验证', () => {
     assert.equal(rec?.error?.code, 'wait_timeout')
     assert.equal(runs.activeCount(), 0)
     assert.equal(notices.length, 1)
+  })
+})
+
+describe('二轮审查回归：多写入者不串台、收图惰性读 sidecar、rerun 精确定位、超时收口去重', () => {
+  const dirs = []
+  const servers = []
+
+  after(async () => {
+    for (const s of servers) await new Promise(r => s.close(r))
+    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true })
+  })
+
+  const mkTmp = prefix => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+    dirs.push(dir)
+    return dir
+  }
+
+  it('A: /queue 在途时仅 markInterrupted（不手写 cancelled），watcher 也绝不写回 running', async () => {
+    const tmp = mkTmp('cwb-r2-a-')
+    const runs = new RunRegistry(tmp)
+    let releaseQueue
+    const queueGate = new Promise(resolve => { releaseQueue = resolve })
+    let queueHit = false
+    const server = http.createServer(async (req, res) => {
+      if (req.url === '/queue') {
+        queueHit = true
+        await queueGate
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ queue_running: [[0, 'pid-r2-a']], queue_pending: [] }))
+        return
+      }
+      if (req.url?.startsWith('/history/')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end('{}')
+        return
+      }
+      res.writeHead(404).end()
+    })
+    const port = await listenSafe(server)
+    servers.push(server)
+
+    const writes = []
+    let interruptedAt = Infinity
+    const spy = {
+      submit: (...a) => runs.submit(...a),
+      update: (id, patch) => {
+        writes.push({ at: Date.now(), patch })
+        runs.update(id, patch)
+      },
+      get: id => runs.get(id),
+      list: f => runs.list(f),
+      activeCount: () => runs.activeCount(),
+      flush: () => runs.flush(),
+    }
+    const notices = []
+    runs.submit('pid-r2-a', 'wf')
+    watchRun({
+      client: new ComfyClient({ baseUrl: `http://127.0.0.1:${port}` }),
+      deliverNotice: text => notices.push(text),
+      promptId: 'pid-r2-a',
+      outputDir: tmp,
+      intervalMs: 20,
+      notifyMode: 'all',
+      registry: spy,
+    })
+
+    const t0 = Date.now()
+    while (!queueHit && Date.now() - t0 < 2_000) await new Promise(r => setTimeout(r, 5))
+    assert.equal(queueHit, true, '应已进入挂起的 /queue')
+    interruptedAt = Date.now()
+    markInterrupted('pid-r2-a')
+    releaseQueue()
+    await new Promise(r => setTimeout(r, 120))
+
+    const lateRunning = writes.filter(w => w.at >= interruptedAt && (w.patch.state === 'running' || w.patch.state === 'queued'))
+    assert.deepEqual(lateRunning, [], '中断后迟到的 /queue 不得再写 running / queued')
+    assert.equal(runs.get('pid-r2-a')?.state, 'cancelled')
+    assert.equal(notices.length, 0)
+    assert.equal(hasWatcher('pid-r2-a'), false)
+    clearInterrupted('pid-r2-a')
+  })
+
+  it('C: 外来活跃记录不回灌内存、不被当成本实例活跃任务；盘上 done 不被别的实例的 cancelled 覆盖', () => {
+    const tmp = mkTmp('cwb-r2-c-')
+    const A = new RunRegistry(tmp)
+    const B = new RunRegistry(tmp)
+    A.submit('a1', 'wf')
+    A.update('a1', { state: 'running' })
+    A.flush()
+    B.submit('b1', 'wf')
+    B.flush()
+    assert.equal(B.get('a1'), undefined, 'B 不应把 A 的活跃记录读进内存')
+    assert.equal(B.activeCount(), 1, 'B 只算自己的 b1')
+    assert.deepEqual(B.list({ limit: 200 }).map(r => r.promptId), ['b1'])
+
+    // 盘上两条都在
+    const onDisk = new RunRegistry(tmp)
+    assert.ok(onDisk.get('a1') && onDisk.get('b1'))
+
+    // C 启动时读到 a1（stale unknown），A 随后完成 a1；C 对 a1 迟到写 cancelled 不能盖掉盘上 done
+    const C = new RunRegistry(tmp)
+    assert.equal(C.get('a1')?.state, 'unknown')
+    assert.equal(C.activeCount(), 0)
+    A.update('a1', { state: 'done', finishedAt: Date.now() })
+    A.flush()
+    C.update('a1', { state: 'cancelled', finishedAt: Date.now() })
+    C.flush()
+    assert.equal(new RunRegistry(tmp).get('a1')?.state, 'done', '产物已落盘的 done 是最强事实')
+    assert.equal(new RunRegistry(tmp).get('b1') !== undefined, true)
+
+    // 序号跟上盘上最大值：新提交不与别的实例撞号
+    const seqs = JSON.parse(fs.readFileSync(path.join(tmp, 'runs.json'), 'utf8')).map(r => r.seq)
+    B.submit('b2', 'wf')
+    assert.ok(B.get('b2').seq > Math.max(...seqs), `b2.seq=${B.get('b2').seq} 应大于盘上最大 ${Math.max(...seqs)}`)
+  })
+
+  it('C: rename 失败时清掉临时文件并保留 dirty，下次 flush 仍能写成功', () => {
+    const tmp = mkTmp('cwb-r2-tmp-')
+    const target = path.join(tmp, 'runs.json')
+    fs.mkdirSync(target) // runs.json 被占成目录：rename 必然失败
+    const reg = new RunRegistry(tmp)
+    reg.submit('x1', 'wf')
+    reg.flush()
+    assert.deepEqual(fs.readdirSync(tmp).filter(n => n.endsWith('.tmp')), [], '失败后不得残留 .tmp')
+    fs.rmSync(target, { recursive: true, force: true })
+    reg.flush()
+    assert.ok(fs.existsSync(target), 'dirty 应保留，第二次 flush 成功落盘')
+    assert.equal(new RunRegistry(tmp).get('x1')?.promptId, 'x1')
+  })
+
+  it('cancelled 不被迟到的 failed 覆盖，但允许 cancelled → done', () => {
+    const runs = new RunRegistry()
+    runs.submit('c1', 'wf')
+    runs.update('c1', { state: 'cancelled' })
+    runs.update('c1', { state: 'failed', error: { code: 'execution_failed', message: 'late' } })
+    assert.equal(runs.get('c1')?.state, 'cancelled')
+    runs.update('c1', { state: 'done' })
+    assert.equal(runs.get('c1')?.state, 'done')
+  })
+
+  it('首次收图（目录里没有同名文件）不读任何既有 sidecar', async () => {
+    const out = mkTmp('cwb-r2-lazy-')
+    for (let i = 0; i < 30; i += 1) {
+      fs.writeFileSync(path.join(out, `old_${i}.png`), TINY_PNG)
+      fs.writeFileSync(path.join(out, `old_${i}.png.json`), JSON.stringify({ comfy: { promptId: `old-${i}` }, artifacts: [] }))
+    }
+    fs.writeFileSync(path.join(out, 'runs.json'), '[]')
+    const server = http.createServer((req, res) => {
+      if (req.url?.startsWith('/view')) {
+        res.writeHead(200, { 'Content-Type': 'image/png' })
+        res.end(TINY_PNG)
+        return
+      }
+      res.writeHead(404).end()
+    })
+    const port = await listenSafe(server)
+    servers.push(server)
+
+    const jsonReads = []
+    const original = fs.readFileSync
+    fs.readFileSync = function patched(file, ...rest) {
+      if (typeof file === 'string' && file.toLowerCase().endsWith('.json') && path.dirname(file) === out) jsonReads.push(file)
+      return original.call(this, file, ...rest)
+    }
+    try {
+      const outcome = await collectArtifacts(new ComfyClient({ baseUrl: `http://127.0.0.1:${port}` }), 'pid-lazy', {
+        status: { status_str: 'success', completed: true },
+        outputs: { '9': { images: [{ filename: 'fresh.png', subfolder: '', type: 'output' }, { filename: 'fresh2.png', subfolder: '', type: 'output' }] } },
+      }, { workflowId: 'wf', workflowHash: 'h', outputDir: out, effective: {}, writeMetadata: true, submittedAt: Date.now() })
+      assert.equal(outcome.artifacts.length, 2)
+    } finally {
+      fs.readFileSync = original
+    }
+    assert.deepEqual(jsonReads, [], `首次收图不应读既有 sidecar，实际读了 ${jsonReads.length} 个`)
+  })
+
+  it('rerun 副图定位：完整路径一致的清单优先于按文件名兜底', async () => {
+    const tmp = mkTmp('cwb-r2-rerun-')
+    const out = path.join(tmp, 'out')
+    const wfDir = path.join(tmp, 'wf')
+    fs.mkdirSync(out)
+    fs.mkdirSync(wfDir)
+    const target = path.join(out, 'b.png')
+    fs.writeFileSync(target, TINY_PNG)
+    // 字母序靠前的旧清单：只按文件名能对上（路径指向别处）
+    fs.writeFileSync(path.join(out, 'a_old.png'), TINY_PNG)
+    fs.writeFileSync(path.join(out, 'a_old.png.json'), JSON.stringify({
+      workflowId: 'old_wf', vars: {}, artifacts: [{ path: path.join(tmp, 'elsewhere', 'b.png') }],
+    }))
+    // 字母序靠后的新清单：完整路径一致
+    fs.writeFileSync(path.join(out, 'z_new.png'), TINY_PNG)
+    fs.writeFileSync(path.join(out, 'z_new.png.json'), JSON.stringify({
+      workflowId: 'new_wf', vars: {}, artifacts: [{ path: target }],
+    }))
+    const rerun = rerunTool({
+      client: new ComfyClient({ baseUrl: 'http://127.0.0.1:9' }),
+      workflowsDir: wfDir,
+      outputDir: out,
+      timeoutMs: 1_000,
+      pollIntervalMs: 25,
+      runWait: () => 'sync',
+      workflowSkillGate: () => 'off',
+      runs: new RunRegistry(),
+      overrides: new Map(),
+      assertWritable: () => {},
+      getMaterialRegistry: () => createMaterialRegistry(),
+    })
+    const res = await rerun.execute({ from: target, count: 1, wait: true })
+    const text = JSON.stringify(res)
+    assert.equal(res.ok, false)
+    assert.ok(text.includes('new_wf'), `应按完整路径命中 z_new 的清单：${text}`)
+    assert.equal(text.includes('old_wf'), false, `不应命中按文件名兜底的旧清单：${text}`)
+  })
+
+  it('后台超时分支：记录已被别的路径收敛为 done 时不再收敛 unknown、不重复通知', async () => {
+    const tmp = mkTmp('cwb-r2-bg-')
+    const runs = new RunRegistry(tmp)
+    runs.submit('bg-done-1', 'wf')
+    const notices = []
+    let releasePoll
+    const pollGate = new Promise(r => { releasePoll = r })
+    attachDriverBackground({
+      driver: {
+        mode: 'cloud',
+        capabilities: { graphEdit: false, localService: false, wsPreview: false, workflowBundle: false, objectInfo: false },
+        runs: {
+          list: () => runs.list(),
+          get: id => runs.get(id),
+          activeCount: () => runs.activeCount(),
+          preview: () => undefined,
+          submit: async () => ({ ok: true, pending: true, promptId: 'bg-done-1', waitedMs: 0, hint: '' }),
+          poll: async promptId => {
+            await pollGate
+            return { ok: true, pending: true, reason: 'timeout', promptId, waitedMs: 10, hint: 'timeout' }
+          },
+          recordSubmit: (id, wf) => runs.submit(id, wf),
+          recordUpdate: (id, p) => runs.update(id, p),
+          interrupt: async () => false,
+          free: async () => {},
+          assertWritable: () => {},
+          resolveOutputDir: () => tmp,
+        },
+      },
+      workflowsDir: tmp,
+      outputDir: tmp,
+      timeoutMs: 5_000,
+      pollIntervalMs: 25,
+      runs: {
+        submit: (id, wf, b, c) => runs.submit(id, wf, b, c),
+        update: (id, p) => runs.update(id, p),
+        get: id => runs.get(id),
+        list: f => runs.list(f),
+        activeCount: () => runs.activeCount(),
+        flush: () => runs.flush(),
+      },
+      overrides: new Map(),
+      assertWritable: () => {},
+      getSettings: () => resolveSettings({}, {}),
+    }, {
+      promptId: 'bg-done-1',
+      outputDir: tmp,
+      workflowId: 'wf',
+      workflowHash: 'h',
+      notifyMode: 'all',
+      deliverNotice: text => notices.push(text),
+    })
+
+    // 前台续查先把它收掉了
+    runs.update('bg-done-1', { state: 'done', finishedAt: Date.now() })
+    releasePoll()
+    await new Promise(r => setTimeout(r, 60))
+    assert.equal(runs.get('bg-done-1')?.state, 'done')
+    assert.equal(runs.get('bg-done-1')?.error, undefined)
+    assert.equal(notices.length, 0, '已收敛的任务不得再发「仍在跑」通知')
+  })
+
+  it('RunningHub 缓存：后台超时收敛为 unknown 且超过 TTL 未触碰的「名义活跃」条目会被释放', async () => {
+    const tmp = mkTmp('cwb-r2-rh-')
+    const runs = new RunRegistry(tmp)
+    const manager = createRunningHubTaskManager({
+      runs,
+      defaultOutputDir: tmp,
+      defaultTimeoutMs: 5_000,
+      defaultPollMs: 25,
+      viewTimeoutMs: 5_000,
+      apiKey: 'k',
+      maxEntries: 50,
+      terminalTtlMs: 40,
+      postJson: async () => ({ code: 0, data: 'RUNNING' }),
+      downloadOutputs: async taskId => ({ ok: true, promptId: taskId, workflowId: 'wf', artifacts: [], durationMs: 0, effective: {}, notes: [] }),
+    })
+    const ctx = { outputDir: tmp, workflowId: 'wf', workflowHash: 'h', effective: {}, submittedAt: Date.now() }
+    runs.submit('rh-stuck', 'wf')
+    manager.register('rh-stuck', ctx)
+    runs.submit('rh-live', 'wf')
+    manager.register('rh-live', ctx)
+    // rh-stuck 被后台 60 分钟超时收敛为 unknown；rh-live 仍在跑
+    runs.update('rh-stuck', { state: 'unknown', error: { code: 'wait_timeout', message: 't' } })
+    await new Promise(r => setTimeout(r, 60))
+    runs.submit('rh-new', 'wf')
+    manager.register('rh-new', ctx) // register 触发 prune
+    assert.equal(manager.cacheSize(), 2, '只应剩 rh-live 与 rh-new，超时的 rh-stuck 应被释放')
   })
 })

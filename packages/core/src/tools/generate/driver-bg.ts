@@ -185,6 +185,9 @@ export function attachDriverBackground(
       })
       if (ac.signal.aborted || cancelledByPanel) return
       if ('pending' in outcome) {
+        // 前台续查或别的路径已经把它收掉了：注册表会挡住回退，但通知不能再发一次
+        const settledState = deps.runs.get(opts.promptId)?.state
+        if (isDriverRunSettled(opts.promptId) || settledState === 'done' || settledState === 'failed' || settledState === 'cancelled') return
         const timeoutMinutes = Math.round(BG_WATCH_MAX_MS / 60_000)
         deps.runs.update(opts.promptId, {
           state: 'unknown',
