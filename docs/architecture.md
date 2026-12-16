@@ -1,12 +1,12 @@
-# v0.10 轻量化 Monorepo 架构全景
+# 轻量化 Monorepo 架构全景（v0.11）
 
-> 本文为 `dsh-comfyui-workbench` 的架构单一事实来源（SSOT），涵盖包划分、模块依赖 DAG、DSH 双向防腐层与 `HostContractError`、`WorkbenchDriver` 双模式边界、零依赖打包流水线以及裸 Node 独立复用 `@cwb/core`。
+> 本文为 `dsh-comfyui-workbench` 的架构单一事实来源（SSOT），涵盖四包划分、模块依赖 DAG、DSH 双向防腐层与 `HostContractError`、`WorkbenchDriver` 本地/双云端驱动边界、零依赖打包流水线以及独立 MCP 适配壳 `comfyui-workbench-mcp`。
 
 ---
 
 ## 一、轻量化 Monorepo 包划分与设计原则
 
-自 `v0.10.0`（Phase 5）起，仓库从单仓 `src/` 演进为三层分工明确的轻量化 Monorepo，**运行时零重型外部依赖**：
+自 `v0.10` 切分轻量化 Monorepo 并在 `v0.11` 交付独立 MCP 适配壳以来，仓库采用四包分工架构，根发布壳、`@cwb/core` 与 `@cwb/dsh` 保持**运行时零外部依赖**：
 
 | 层级 / 包 | 目录 | `private` | `dependencies` | 职责与消费方 |
 | --- | --- | --- | --- | --- |
@@ -15,8 +15,8 @@
 | **DSH 宿主适配壳**（`@cwb/dsh` / `dsh-plugin-comfyui-workbench`） | [packages/dsh](../packages/dsh) | `true`（staging 发布） | `{}`（仅 `devDependencies` 引用 `"@cwb/core": "workspace:*"`） | 承载 DSH 双向防腐层（`host/` 与 `client/host/`）、13 条 Cordis entry、HTTP 路由器、6 页签 React 工作台（含独立「云端配置」面板）与对话流槽位组件；构建期由 esbuild 通过 `coreInlinePlugin` 将 `@cwb/core` 全量内联至 `lib/**` |
 | **MCP 多宿主适配壳**（`comfyui-workbench-mcp`） | [packages/mcp](../packages/mcp) | `true`（staging 发布） | `{"@modelcontextprotocol/sdk": "^1.32.2"}` | 通过 `createStandaloneRuntime` 复用 `@cwb/core` + 根 `data/`，提供 `stdio`（stderr-safe）与 `Streamable HTTP`（回环 + Bearer + Origin 防护）传输、15 个标准工具（含 `comfyui_doctor`）、Progress 转发与 `cwb://skill/*` Resources，开箱对接 Antigravity / Claude Code / Cursor / Codex / VS Code |
 
-**未来生态扩展位（不进本仓重依赖）**：
-- **多 Harness 适配壳**：未来在 `packages/mcp`（及按需扩展的薄壳）直接复用 `@cwb/core` 与根 `data/`，一次对接 AGY / Claude Code / Codex / Cursor 等宿主；
+**生态扩展边界（不进本仓重依赖）**：
+- **多 Harness 适配壳**：`packages/mcp`（`comfyui-workbench-mcp`）已基于 `createStandaloneRuntime` 复用 `@cwb/core` 与根 `data/`，一次对接 Antigravity / Claude Code / Codex / Cursor / VS Code 等 MCP 宿主；
 - **独立重型后端**：可选的 `comfyui-workbench-server`（NestJS + PostgreSQL + Redis/BullMQ + MinIO）作为完全独立的外部仓库演进，通过 REST/SSE 契约对接 `RemoteDriver`，绝不污染轻量插件安装。
 
 ---
@@ -27,7 +27,7 @@
 flowchart LR
     subgraph Host["DSH 宿主环境"]
         HostWeb["Web 宿主服务\n(slots / betterSidebar / layout / locale)"]
-        Loader["Cordis Loader\n(12 entries / webServer / tools / skills / sessionProjections)"]
+        Loader["Cordis Loader\n(13 entries / webServer / tools / skills / sessionProjections)"]
         Agent["对话模型 / Agent\n(tool calls / followup / deliverables)"]
     end
 
@@ -48,14 +48,18 @@ flowchart LR
     end
 
     subgraph CorePkg["@cwb/core 纯 Node 核心 (packages/core/src)"]
-        Driver["driver/\n(WorkbenchDriver: LocalDriver / RemoteDriver 预留)"]
+        Driver["driver/\n(LocalDriver / CloudComfyDriver / RunningHubDriver / RemoteDriver 预留)"]
         CoreDomains["12 域引擎\n(workflow / comfy / run / assets / materials / tools ...)"]
         Data["data/\n(Danbooru / Atlas / Costumes / Poses / Characters 元数据)"]
     end
 
+    subgraph McpShell["独立 MCP 壳 (packages/mcp)"]
+        McpSrv["comfyui-workbench-mcp\n(stdio / Streamable HTTP · 15 工具 + cwb:// 资源)"]
+    end
+
     subgraph Ext["外部服务与本地存储"]
-        Comfy["ComfyUI 实例\n(HTTP / /ws / comfyui.log)"]
-        Disk["本地磁盘\n(outputDir / workflows / uploads / personal / .trash)"]
+        Comfy["ComfyUI / 云端算力\n(Local / Comfy Cloud / RunningHub)"]
+        Disk["本地磁盘\n(outputDir / workflows / uploads / personal / .trash / cloud-profiles.json)"]
         Remote["comfyui-workbench-server\n(未来 RemoteDriver 后端)"]
     end
 
@@ -68,6 +72,7 @@ flowchart LR
     Router --> CoreEntry
     Entries --> CoreEntry
     CoreEntry --> Driver --> CoreDomains
+    McpSrv --> Driver
     CoreDomains --> Data
     CoreDomains <--> Comfy & Disk
     Driver -. "mode=remote (M2)" .-> Remote
@@ -92,8 +97,8 @@ flowchart TD
     assets["assets\n(scan / collect / dedupe / thumbs / trash / zip / store)"]
     comfy["comfy\n(client / supervisor / progress / doctor / audit / catalog / errors)"]
     run["run\n(runner / notify / batch-notify / policy / overrides / registry)"]
-    driver["driver\n(WorkbenchDriver / LocalDriver / createWorkbenchDriver)"]
-    tools["tools\n(createCoreTools / TOOL_GROUPS / 14 个模型工具)"]
+    driver["driver\n(WorkbenchDriver / Local / CloudComfy / RunningHub)"]
+    tools["tools\n(createCoreTools / TOOL_GROUPS / 15 个核心工具)"]
 
     authz --> foundation
     workflow --> foundation
@@ -119,8 +124,8 @@ flowchart TD
 | `assets` | `scan/` / `assets/` / `store/` | 媒体目录扫描、两段式与 SHA-256 去重、回收站、ZIP 导出、JSONL 资产索引 |
 | `comfy` | `client.ts` / `supervisor.ts` / `progress.ts` / `doctor.ts` / `audit.ts` / `errors.ts` | ComfyUI HTTP/WS 客户端、端口顺延换绑托管、5+1 项 `Doctor` 自检、全库体检 |
 | `run` | `runner.ts` / `notify.ts` / `batch-notify.ts` / `policy.ts` / `overrides.ts` / `registry.ts` | 提交/轮询/取消/预算收窄收集、二维容错策略、`BatchCollector` 与运行状态注册表 |
-| `driver` | `types.ts` / `local-driver.ts` / `index.ts` | `WorkbenchDriver` 五域统一抽象、`LocalDriver` 实现与 `mode` 路由 |
-| `tools` | `index.ts` / `types.ts` / `generate/` / `danbooru/` / `material-tool.ts` / `workflow-edit.ts` | `createCoreTools` 宿主无关工具集工厂与 `TOOL_GROUPS` 注册分组 |
+| `driver` | `types.ts` / `local-driver.ts` / `cloud-comfy.ts` / `cloud-runninghub.ts` / `runninghub-tasks.ts` / `shared-ops.ts` / `index.ts` | `WorkbenchDriver` 五域统一抽象、能力矩阵、`LocalDriver` / `CloudComfyDriver` / `RunningHubDriver` 实现与 `mode` 路由 |
+| `tools` | `index.ts` / `types.ts` / `doctor-tool.ts` / `generate/` / `danbooru/` / `material-tool.ts` / `workflow-edit.ts` | `createCoreTools` 宿主无关 15 工具工厂（DSH 侧经 `TOOL_GROUPS` 注册 14 工具） |
 
 ---
 
@@ -184,7 +189,7 @@ flowchart TD
 1. **`@cwb/core` 独立包产物**（`packages/core/dist/**`，已 `.gitignore`）：
    - 根入口 `dist/index.js` + 12 个子域入口 `dist/<domain>/index.js`（Node ESM，`.md` 按 `text` 内联，`external: ['node:*', 'sharp']`）
    - 2 个浏览器安全独立子路径：`dist/foundation/prefs.js`、`dist/foundation/contract-error.js`（`platform: 'neutral'`，零 `node:*`）
-2. **DSH 服务端 12 条 Entry**（入仓的 `lib/index.js` + `lib/entries/*.js`）：
+2. **DSH 服务端 13 条 Entry**（入仓的 `lib/index.js` + `lib/entries/*.js`）：
    - 通过 `coreInlinePlugin` 将 `@cwb/core` 与 `@cwb/core/*` 在编译期全量内联，仅保留 `node:*` 与可选 `sharp` 为 external。
 3. **DSH 浏览器端包**（入仓的 `lib/client.js`）：
    - `platform: 'browser'`、CJS 包装为 `window.__ModuleLoader__.load({ id: "dsh-comfyui-workbench", factory: (require) => ... })`，`react` / `react-dom` / `react/jsx-runtime` 由宿主 `require` 注入，`.css` 与 `.md` 按文本内联。

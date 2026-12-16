@@ -76,5 +76,5 @@ npm run check       # lint + typecheck + test（提交/发版前必过）
 - **新增配置项**：`config.ts`（`Settings` & `resolveSettings`）→ `cordis.patch.yml`（`&cwf`）→（如需前端可见）`config-api.ts` → `docs/configuration.md`。
 - **新增写路由**：在组件 `routes.ts` 用 `post()` / `postOrDelete()` / `route([...], handle)` 自描述声明 → `tests/api.test.mjs` 补真入口用例。
 - **新增/修改组件或页签**：仅改 [components-manifest.ts](packages/dsh/src/components-manifest.ts)（`runtime.ts` 与 `Workbench.tsx` 共用）。
-- **修改内嵌 Skill**：`workbench.skill.md` / `skill.ts` → 核对 `tests/components.test.mjs` 关键字与数字断言 → `npm run build`。
+- **修改内嵌 Skill / 工具用法**：`workbench.skill.md` + `packages/mcp/SKILL.md` + `skill.ts` + 对应工具 `description` → 核对 `tests/components.test.mjs` 关键字与防漂移断言 → `npm run build`。
 - **提交规范**：遵循现有中文 commit 风格（`feat:` / `fix:` / `docs:` / `refactor:`），提交前保持 `.githooks/pre-commit`（lint + typecheck + arch）全绿。

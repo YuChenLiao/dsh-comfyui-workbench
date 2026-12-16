@@ -27,7 +27,7 @@
 
 ---
 
-## 二、完整 39 项 `Settings` 配置参考
+## 二、完整 41 项 `Settings` 配置参考
 
 ### 2.1 资产库与多根治理（8 项）
 
@@ -53,7 +53,7 @@
 | `uploadsDir` | `null` | `string \| null` | 上传参考图目录（默认 `~/.dsh-comfyui-workbench/uploads`） |
 | `indexFile` | `null` | `string \| null` | 资产索引 JSONL 路径（默认 `~/.dsh-comfyui-workbench/assets.jsonl`） |
 | `assetRoots` | `[]` | `string[]` | 除 `outputDir` 外纳入索引与写入授权集合的目录 |
-| `disabledComponents` | `[]` | `string[]` | 单独关闭的组件 ID（共 13 个，见[第四节](#四12-条-cordis-entry-与-13-组件对照)） |
+| `disabledComponents` | `[]` | `string[]` | 单独关闭的组件 ID（共 14 个，见[第四节](#四13-条-cordis-entry-与-14-组件对照)） |
 
 ### 2.3 服务托管（5 项）
 

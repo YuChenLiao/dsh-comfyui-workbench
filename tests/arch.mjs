@@ -337,18 +337,15 @@ for (const [rel, key] of PERSISTED_SWITCHES) {
     )
   }
 
-  // 所有 tests/*.test.mjs 必须登记在 package.json scripts.test 中，防止新增测试漏跑
+  // 测试入口必须经由 scripts/run-tests.mjs 自动扫描全部 tests/*.test.mjs，杜绝手写清单漏跑
   const testDir = path.join(root, 'tests')
   const diskTests = fs.readdirSync(testDir)
     .filter(name => name.endsWith('.test.mjs'))
-    .map(name => `tests/${name}`)
     .sort()
+  assert.ok(diskTests.length > 0, 'tests/ 目录下未发现任何 *.test.mjs 测试文件')
   const testScript = String(scripts.test ?? '')
-  const listedTests = [...new Set(testScript.match(/tests\/[A-Za-z0-9_.-]+\.test\.mjs/g) ?? [])].sort()
-  const missingFromScript = diskTests.filter(t => !listedTests.includes(t))
-  const missingFromDisk = listedTests.filter(t => !diskTests.includes(t))
-  assert.deepEqual(missingFromScript, [], `以下测试文件未加入 package.json scripts.test：${missingFromScript.join(', ')}`)
-  assert.deepEqual(missingFromDisk, [], `package.json scripts.test 引用了不存在的测试文件：${missingFromDisk.join(', ')}`)
+  assert.match(testScript, /\bnode\s+scripts\/run-tests\.mjs\b/, 'package.json scripts.test 必须通过 node scripts/run-tests.mjs 自动扫描运行全量 *.test.mjs')
+  assert.equal(fs.existsSync(path.join(root, 'scripts', 'run-tests.mjs')), true, '缺少 scripts/run-tests.mjs 测试自动扫描入口')
 }
 
 console.log(`arch: 全部通过（${files.length} 个文件，${units.size} 个单元，core 纯净度与零依赖门禁通过，${entryFiles.length + 2} 条 entry 注入齐备，${tabComponents.length} 个页签与诊断表对齐，${WHITELIST_PAIRS.length} 组白名单与导入脚本一致，${PERSISTED_SWITCHES.length} 个隐私开关读写成对）`)

@@ -154,4 +154,17 @@ flowchart LR
 | `output_unreadable` | `/view` HTTP 错误或文件为空 | `true`（上限 `6`） | `failed` | 重试 6 次后抛出 |
 | `comfy_unreachable` / 5xx | 网络抖动 / ComfyUI 重启窗口 | `true`（上限 `6`） | `unknown` | 6 次内转 `unknown` 并返 `pending` 供续查 |
 
-> 后台 `watchRun` / `sweepRun` / `BatchCollector` 默认最长盯守预算与 `sweepBudgetOf(timeoutMs)` 下限均统一为 `BG_WATCH_MAX_MS = SWEEP_MIN_BUDGET_MS = 60 分钟`（`Math.max(60 * 60_000, timeoutMs)`），防止长耗时高清/视频任务或连续多张排队被提前截断为 `unknown`。后台主动提醒由 `notifyMode` 控制（默认 `off` 静默后台收图，绝不主动唤醒对话）。
+### 2.6 双层云端驱动、终态单调性与并发运行收敛
+
+1. **双层云端驱动路由（`driver/cloud-comfy.ts` / `cloud-runninghub.ts` / `tools/generate/driver-bg.ts`）**：
+   - **标准协议云（`CloudComfyDriver`）**：对接 Comfy Cloud 官方云（`comfy-cloud`，默认 `X-API-Key` + `/api` 前缀）与仙宫云 / AutoDL / RunPod 等反代镜像（`custom-comfy`），复用 `ComfyClient` + `fetchViewWithSafeRedirects`（跨域 302 下载自动剥离鉴权头防密钥泄漏），具备 `objectInfo / graphEdit / wsPreview / workflowBundle` 全能力（`localService: false`）。
+   - **节点覆写云（`RunningHubDriver`）**：五项本机/图能力均为 `false`；按模板 `<id>.meta.json` 中的 `cloud.webappId` > `cloud.workflowId` > 档案 `defaultAppId` 路由，通过 `buildNodeInfoList()` 把 `vars` 按 `IOSlot.bind`（含 1:N 数组）展开为 `nodeInfoList`，图片/蒙版槽自动经授权校验后预上传至 `/task/openapi/upload`，产物下载后经 `saveExternalArtifacts()` 落盘并写标准 sidecar。
+   - **后台接管统一收口**：非本机或无 `/object_info` 驱动经 `submitViaDriver` / `pollViaDriver` / `attachDriverBackground`（`driver-bg.ts`）统一接管后台轮询、取消中断、索引登记与批次汇总。
+2. **终态单调性与多写入者 `RunRegistry` 合并隔离（`run/registry.ts`）**：
+   - `RunRegistry` 对状态转移施加单调收敛门禁：已进入终态（`done` / `failed` / `cancelled`）的记录绝不被晚到的 `running` / `queued` / `unknown` 事件回退或覆盖；
+   - 落盘 `runs.json` 使用按进程隔离的临时文件 + 原子 `rename`，并在 `flush()` 前与磁盘现存记录按 `promptId` 合并，防止 DSH 与 MCP 并发写入互相抹掉记录。
+3. **多图去重重跑与副图反查（`run/artifacts.ts` / `tools/generate/rerun.ts`）**：
+   - 单次运行产出多图时，`collectArtifacts` 仅对主图写 `<主图>.json` sidecar 并在 `artifacts[]` 记录全部产物；再次收图惰性按需读 sidecar 避免全目录扫盘；
+   - `comfyui_rerun` 传入第 2..N 张副图路径时，按「完整路径精确匹配优先 → 文件名兜底」从主图 sidecar 反查运行参数，保证换图重跑不串参数。
+
+> 后台 `watchRun` / `sweepRun` / `BatchCollector` / `attachDriverBackground` 默认最长盯守预算与 `sweepBudgetOf(timeoutMs)` 下限均统一为 `BG_WATCH_MAX_MS = SWEEP_MIN_BUDGET_MS = 60 分钟`（`Math.max(60 * 60_000, timeoutMs)`），防止长耗时高清/视频任务或连续多张排队被提前截断为 `unknown`。后台主动提醒由 `notifyMode` 控制（默认 `off` 静默后台收图，绝不主动唤醒对话）。

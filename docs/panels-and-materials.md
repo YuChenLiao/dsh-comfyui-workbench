@@ -1,6 +1,6 @@
 # 面板与素材 / 标签库专题详述
 
-本文承接 [首页速查](../README.md)（完整目录见 [文档中心](README.md)），汇总五大顶层面板、Danbooru 标签库、统一素材中心开放契约与各子库及终端/产物机制；配置字段总表见 [配置参考](configuration.md)，底层执行状态机见 [工作流 IO 引擎 v2 与执行链路](execution-and-workflows.md)。
+本文承接 [首页速查](../README.md)（完整目录见 [文档中心](README.md)），汇总六大顶层面板（含「云端配置」）、Danbooru 标签库、统一素材中心开放契约与各子库及终端/产物机制；配置字段总表见 [配置参考](configuration.md)，底层执行状态机见 [工作流 IO 引擎 v2 与执行链路](execution-and-workflows.md)。
 
 ---
 
@@ -15,7 +15,7 @@
   - 默认按 `looseKey`（`seed + 尺寸 + 完整提示词`）与 `promptId` 两段式合并同一次运行的多份副本；可选开启 `?contentDedupe=1`（或 `dedupe=content`）按文件大小分桶后计算 **SHA-256** 进行精确内容去重（保留 sidecar 优先的主条目并记录 `duplicateCount`）。
 - **回收站（软删除）**：默认把媒体文件连同同名 `.json` sidecar 移入 `<root>/.trash/`，回收站弹层提供缩略图预览与恢复/清空（内置确认条，无原生弹窗）；显式传 `soft=0` 才物理删除。
 - **双图对比**：多选模式勾选两张图即可打开并排 / 拉杆对比弹层，仅高亮有差异的运行参数。
-- **涂蒙版与吃图闭环**：灯箱内支持涂绘重绘区域导出遮罩 PNG（支持 `Esc`、`Ctrl/Cmd+Z` 撤销、`[`/`]` 调笔刷），连同原图绝对路径送入对话草稿交由 `comfyui_compose`；也可直接点「送入吃图工作流」。
+- **绘图与吃图闭环（`MaskEditor` 三模式）**：支持**圈选改图**（矢量圈选/方框/箭头 + 自动编号，导出原图标注预览 WebP + 二值蒙版 PNG 双产物与 `#1` 归一化 `bbox` 批注）、**传统涂蒙版**（红笔涂抹 + 橡皮擦 + `Esc` / `Ctrl/Cmd+Z` / `[` `]` 调笔刷导出黑白遮罩 PNG）及**空白草图板**（`1:1` / `3:4` / `4:3` / `16:9` 比例 + 四色画笔导出白底构图草图），直接送入对话草稿交由 `comfyui_compose` 或 `comfyui_run`；灯箱也支持一键「送入吃图工作流」。
 
 ### 隐藏 NSFW 过滤规则
 
@@ -31,7 +31,7 @@
 - **按底模分组折叠**：只有 `checkpoint` / `diffusion` 底模各自成组（`\` 与 `/` 归一）；放大、VAE 与无模型工具工作流归入末尾「后处理 / 通用工具」组。组头显示启用计数与告警红点（**同时覆盖缺模型与缺节点**）；默认全部收起并记忆展开状态。
 - **顶部单行状态条、运行设置与契约告警**：展示服务状态灯（在线 / 启动中 / 外部实例 / 失败）、显存与活跃队列抽屉；离线/失败时可直接点「启动 ComfyUI」（独立 `POST /service/start`）；中断、释放显存、停服内联确认、环境自检（`GET /doctor`，覆盖服务 / 模型 / 工作流库 / 产物目录 / 显存 + 宿主契约异常 `host` 检项）与全库体检（`GET /workflows/audit`）均在此行；`progressStream` 与 `runWait` 收进「运行设置」折叠区。一旦宿主接口契约发生破坏，[Workbench.tsx](../packages/dsh/src/client/components/Workbench.tsx) 顶部同步显示 `.cwb-contract-banner` 契约告警条。
 - **卡片详情、IO v2 与快捷动作**：点开才拉取 `GET /workflows/{id}`，由 IO 反推引擎 v2 + `/object_info` 渐进增强展示 `basic`/`advanced` 槽位（含 `enum` 候选项、`min`/`max`/`step`、`hint` 与 `schemaStale` 提示，详情见 [execution-and-workflows.md](execution-and-workflows.md)），支持受控标题/备注编辑（`Ctrl/Cmd+S` 保存）、替代模型建议（`modelHint`）、预设查看/删除（`presets`）、一键「送进对话」及卡片内二次确认删除；模型侧亦可通过 `comfyui_workflow_edit` 受控固化 `<id>.schema.json`。
-- **整面拖放与多文件导入**：将 `.json`（API 或 UI 格式，自动保留原文件名）、或带工作流元数据的 `.png` 原图直接拖入面板即可批量导入；空库时可通过「一键生成基础模板」生成 `quick-txt2img` / `quick-img2img` / `quick-inpaint`。
+- **整面拖放与多文件导入**：将 `.json`（API 或 UI 格式，自动保留原文件名）、带工作流元数据的 `.png` 原图或 `.cwb.zip` 整包（支持缺失节点/模型两阶段预检与 `modelMap` 替身映射）直接拖入面板即可批量导入；空库时可通过「一键生成基础模板」生成 `quick-txt2img` / `quick-img2img` / `quick-inpaint`。
 
 ---
 
@@ -72,9 +72,10 @@
 
 ---
 
-## 五、ComfyUI 终端面板（`panel.terminal`）与产物机制
+## 五、云端配置面板（`panel.cloud`）、终端面板（`panel.terminal`）与产物机制
 
-- **终端面板**：受管子进程直读 stdout/stderr（强制 `PYTHONIOENCODING=utf-8` 并剥除 ANSI 转义）；外部实例自动增量跟踪 `<安装目录>/user/comfyui.log`；支持关键字过滤、暂停、清屏、一键「复制日志」、内联停服确认及后台切页签暂停轮询。
+- **云端配置面板（`panel.cloud`）**：管理 `~/.dsh-comfyui-workbench/cloud-profiles.json`（权限 `0o600`，API 密钥脱敏视图展示）中的多套算力档案，支持一键新建/编辑/连通测试/免重启热切换 `local`、Comfy Cloud（`comfy-cloud`）、反代镜像（`custom-comfy`）与 RunningHub（`runninghub`）；与独立 `comfyui-workbench-mcp` 共用同一份云端档案。切到非本机或无 `/object_info` 驱动时，工作台各面板按 `driver.capabilities` 自动隐藏/降级本机专属控制项。
+- **终端面板（`panel.terminal`）**：受管子进程直读 stdout/stderr（强制 `PYTHONIOENCODING=utf-8` 并剥除 ANSI 转义）；外部实例自动增量跟踪 `<安装目录>/user/comfyui.log`；支持关键字过滤、暂停、清屏、一键「复制日志」、内联停服确认及后台切页签暂停轮询。
 - **端口冲突自动换端口**：若目标地址为本机回环（`127.0.0.1` / `localhost` / `::1`）且目标端口被非 ComfyUI 进程占用（`probe()` 校验 `/system_stats` 含 `system` / `devices`），托管器自动顺延扫描空闲端口（`port + 1 .. port + 20`，兜底系统临时端口）并改写 `--port` 拉起纳管，`ComfyClient`、`/ws`、`Doctor` 与状态点实时跟随切换；目标端口已是 ComfyUI 实例时维持 `external` 接入。
-- **产物与交付物**：默认写入 `<会话工作区>/comfyui-output`；`outputPath` 传相对路径时强制按当前会话项目根（`sessionDir`）解析，无会话根时直接拒绝。主产物旁写 `<文件>.json` sidecar；回合仍开放时通过 `deliverables/presented` 登记交付物，异步完成后通过 `Agent.followup` 主动推回对话。
+- **产物与交付物**：默认写入 `<会话工作区>/comfyui-output`；`outputPath` 传相对路径时强制按当前会话项目根（`sessionDir`）解析，无会话根时直接拒绝。主产物旁写 `<文件>.json` sidecar（单次多图产物的第 2..N 张副图也可直接经 `comfyui_rerun` 反查主图 sidecar）；回合仍开放时通过 `deliverables/presented` 登记交付物，异步完成后默认静默落盘并刷新卡片（由 `notifyMode` 控制是否经 `Agent.followup` 唤醒对话，默认 `off`）。
 - **对话流原生组件与中断接管**：`comfyui_run`、`comfyui_run_batch` 与 `comfyui_rerun` 统一经 `output.render` 输出结构化 JSON，供 [ToolRunCard.tsx](../packages/dsh/src/client/components/ToolRunCard.tsx) 提取 `promptId` 并轮询 `/run-status` 与 `/run-preview`（配合 [ComposerStatusDot.tsx](../packages/dsh/src/client/components/ComposerStatusDot.tsx) 迷你状态点）；当同步等待遇到宿主取消（`AbortSignal`）或下载超时（`output_timeout`）时自动保持活跃态并转后台继续收图，详细状态机见 [execution-and-workflows.md](execution-and-workflows.md)。
