@@ -20,7 +20,7 @@ export function isAuthorized(target: string, roots: readonly RootEntry[]): boole
   if (target.includes('\0')) return false
   const abs = foldPathCase(canonical(target))
   return roots.some(root => {
-    const base = foldPathCase(root.path)
+    const base = foldPathCase(canonical(root.path))
     return abs === base || abs.startsWith(base.endsWith(path.sep) ? base : base + path.sep)
   })
 }

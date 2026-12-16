@@ -339,7 +339,7 @@ test('assertWritable 的会话边界：只放 <会话>/comfyui-output 一棵', a
     const rt = acquire(ctx, {})
     const agent = { session: { id: "s" } }
     const out = rt.resolveOutputDirFor(agent)
-    assert.equal(out, path.join(ws, "comfyui-output"), "产物目录应当是 <会话>/comfyui-output")
+    assert.equal(out, fs.realpathSync.native(path.join(ws, "comfyui-output")), "产物目录应当是 <会话>/comfyui-output")
 
     // 产物目录本身与其中的文件都放行
     rt.assertWritable(out, agent)
