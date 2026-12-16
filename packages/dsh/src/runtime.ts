@@ -276,8 +276,9 @@ function create(ctx: HostContext, config: unknown): Runtime {
     if (sessionDir === undefined || sessionDir === '') return outputDir
     const dir = path.join(sessionDir, 'comfyui-output')
     ensureDir(dir)
-    sessionOutputDirs.add(canonical(dir))
-    return dir
+    const normalized = canonical(dir)
+    sessionOutputDirs.add(normalized)
+    return normalized
   }
 
   const resolveOutputDirFor = (sessionOrAgent: unknown): string =>

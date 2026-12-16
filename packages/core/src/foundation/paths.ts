@@ -29,14 +29,30 @@ export function runsDir(): string {
 /**
  * 规范化路径：绝对、去尾分隔符、尽量解析 realpath。
  *
- * realpath 失败（路径还不存在）时退回绝对路径 —— 授权判断要在"文件尚未创建"
- * 的场景下也能给出结论。
+ * 目标路径还不存在时，向上回溯到最近存在的祖先目录做 `realpathSync.native` 再拼回尾段 ——
+ * 这样在 Windows 8.3 短路径（如 `RUNNER~1` → `runneradmin`）、NTFS junction 或 macOS
+ * `/var` → `/private/var` 下，对尚未创建的文件/子目录做授权校验与回收站恢复也不会失配。
  */
 export function canonical(target: string): string {
   const abs = path.resolve(target)
   try {
     return fs.realpathSync.native(abs)
   } catch {
+    const tail: string[] = []
+    let cur = abs
+    for (let depth = 0; depth < 64; depth += 1) {
+      const parent = path.dirname(cur)
+      if (parent === cur) return abs
+      tail.push(path.basename(cur))
+      cur = parent
+      try {
+        const realAncestor = fs.realpathSync.native(cur)
+        tail.reverse()
+        return path.join(realAncestor, ...tail)
+      } catch {
+        // 继续向上找最近存在的祖先目录
+      }
+    }
     return abs
   }
 }
