@@ -113,10 +113,10 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
   return {
     name: 'comfyui_rerun',
     description:
-      '用某个产物当时的参数再跑一次（或做几张变体）。参数从产物旁的 sidecar 读取，'
-      + '不必手工抄 seed / prompt。'
-      + '服务没在跑时会自动拉起，不用先手动启动，也不要 kill / 重启 ComfyUI 进程。'
-      + '只覆盖你想改的：给 vars 或 seed 即可，其余沿用原值。'
+      '用某个产物当时的参数再跑一次（或做几张变体）。参数从产物旁的 sidecar 读取（单次多图产物的第 2..N 张副图也可直接传 `from`，自动反查主图 sidecar），'
+      + '不必手工抄 seed / prompt；对工作流 Skill 门禁显式豁免（未读时改 `vars` 会附带轻量提示）。'
+      + '本机模式下服务没在跑会自动拉起，不用手动启动，也不要 kill / 重启 ComfyUI 进程。'
+      + '只覆盖你想改的：给 `vars` 或 `seed` 即可，其余沿用原值；'
       + `count > 1 时按 seed 生成变体（上限 ${MAX_COUNT}）。`,
     parameters: {
       type: 'object',
@@ -579,8 +579,8 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
       const hasPending = !wait || submitted.some(item => item.pending === true)
       const bgHint = hasPending
         ? (canNotify
-          ? '任务已提交并在后台正常运行，请不要重复调用 comfyui_rerun 提交新任务。完成后会在对话里提醒一次。'
-          : '任务已提交并在后台正常运行，请不要重复调用 comfyui_rerun 提交新任务。后台会自动收图落盘并更新对话卡片（当前未开启主动对话提醒）；稍后可用 comfyui_runs 查看状态或传 promptId 续查。')
+          ? '任务已提交并在后台正常运行，请不要重复调用 comfyui_rerun 提交新任务，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）。完成后会在新回合提醒一次。'
+          : '任务已提交并在后台正常运行，请不要重复调用 comfyui_rerun 提交新任务，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）。后台会自动收图落盘并更新对话卡片（当前未开启主动对话提醒）；新回合可用 comfyui_runs 查看状态或传 promptId 续查。')
         : undefined
 
       return {

@@ -58,6 +58,7 @@ export function Lightbox(props: LightboxProps): React.ReactElement {
   const [fullMeta, setFullMeta] = useState<{ path: string; prompt?: string; negativePrompt?: string } | null>(null)
   /** 老列表项没有 `kind`，按图片处理。 */
   const isImage = (item.kind ?? 'image') === 'image'
+  const isAudio = item.kind === 'audio'
   const stageRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
 
@@ -276,7 +277,7 @@ export function Lightbox(props: LightboxProps): React.ReactElement {
           <button type="button" className="cfa-btn" onClick={act('copyPrompt')}><Icon name="text" size={14} />{t('copyPrompt')}</button>
           {isImage ? <button type="button" className="cfa-btn" onClick={act('annotate')} title={t('annotateHint')}><Icon name="chat" size={14} />{t('annotateBtn')}</button> : null}
           {isImage ? <button type="button" className="cfa-btn" onClick={act('mask')} title={t('maskHint')}><Icon name="image" size={14} />{t('maskEditor')}</button> : null}
-          {isImage ? <button type="button" className="cfa-btn" onClick={act('sendToWorkflow')} title={t('sendHint')}><Icon name="workflow" size={14} />{t('sendToWorkflow')}</button> : null}
+          {(isImage || isAudio) ? <button type="button" className="cfa-btn" onClick={act('sendToWorkflow')} title={t('sendHint')}><Icon name="workflow" size={14} />{t('sendToWorkflow')}</button> : null}
           {isImage ? <button type="button" className="cfa-btn" onClick={act('saveAsMaterial')}><Icon name="album" size={14} />{t('saveAsMaterial')}</button> : null}
           <button type="button" className="cfa-btn" onClick={act('exportWorkflow')}><Icon name="download" size={14} />{t('exportWorkflow')}</button>
           {/* 只有 PNG 里才可能有工作流文本块：jpg/webp 上点一下会白下载整张再吃 400 */}

@@ -63,7 +63,7 @@ export function nodeSearchTool(deps: NodeSearchDeps): ToolSpec {
   return {
     name: 'comfyui_node_search',
     description:
-      '按节点的各项信息搜索本机 ComfyUI 已安装的节点。用于：想知道"有哪些节点能做放大/去背景/换脸"；'
+      '按节点的各项信息搜索 ComfyUI 已安装的节点（仅支持 `/object_info` 的本机或标准协议云模式，RunningHub 节点覆写模式不可用）。用于：想知道"有哪些节点能做放大/去背景/换脸"；'
       + '遇到不认识的自定义节点时查它的用途；某个模型文件能被哪些节点加载。'
       + '返回精简列表（类名、显示名、分类、所属包、一句话说明与命中原因）；detail=true 才给输入输出。'
       + '至少要给一个条件 —— 不加筛选地列出全部节点没有意义，也不会被接受。'

@@ -100,21 +100,22 @@ export interface MaterialItem {
  */
 export interface ToolDeps {
   // ── 驱动与后端连接 ──
-  /** 统一工作台驱动：装配层注入，未传时各工具回退到本地直连依赖以保持单测兼容。 */
+  /** 统一工作台驱动：生产装配统一通过 `createToolDepsFromDriver()` 注入。 */
   driver?: WorkbenchDriver | undefined
+  /** @deprecated 兼容直连单测与旧调用方，新集成请通过 `driver` 注入，计划在下一大版本移除。 */
   client?: ComfyClient | undefined
 
   // ── 目录与会话边界 ──
   workflowsDir: string
   outputDir: string
-  /** 按会话解析产物目录（多工作区）；拿不到会话信息就回退 outputDir。 */
-  resolveOutputDirFor?: (agent: unknown) => string
-  /** 按会话解析项目根目录（相对 outputPath 必须基于它解析，缺失则拒绝）。 */
-  resolveSessionDirFor?: (agent: unknown) => string | undefined
+  /** 按会话上下文解析产物目录（多工作区）；拿不到会话信息就回退 outputDir。 */
+  resolveOutputDirFor?: (sessionContext: unknown) => string
+  /** 按会话上下文解析项目根目录（相对 outputPath 必须基于它解析，缺失则拒绝）。 */
+  resolveSessionDirFor?: (sessionContext: unknown) => string | undefined
   /** 供 `comfyui_compose` 将注册表素材落盘到 uploads 目录。 */
   uploadsDir?: () => string
   /** 输出目录授权校验（注入，避免 tools 直接依赖 assets/authz）。 */
-  assertWritable: (dir: string, agent?: unknown) => void
+  assertWritable: (dir: string, sessionContext?: unknown) => void
 
   // ── 执行与等待策略 ──
   timeoutMs: number
@@ -128,7 +129,7 @@ export interface ToolDeps {
   /** 是否订阅 `/ws` 进度与潜空间预览（面板开关 > 配置 `progressStream`）；省略按关闭。 */
   progressStream?: () => boolean
   /** 把产物登记成本轮交付物（`deliverables/presented`）；宿主缺席时静默跳过。 */
-  presentDeliverables?: (agent: unknown, files: ReadonlyArray<{ path: string; description?: string }>, callId?: string) => void
+  presentDeliverables?: (sessionContext: unknown, files: ReadonlyArray<{ path: string; description?: string }>, callId?: string) => void
   /** 工作流级 Skill 阅读门禁策略（默认 `'with-skill'`）。 */
   workflowSkillGate?: () => WorkflowSkillGateMode
   /** 工作流级 Skill 阅读门禁实例（默认共享进程级 `getSharedSkillReadGate()`；单测可传独立实例）。 */

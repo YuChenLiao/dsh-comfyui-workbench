@@ -140,14 +140,11 @@ export function runTool(deps: ToolDeps): ToolSpec {
   return {
     name: 'comfyui_run',
     description:
-      '执行一个 ComfyUI 工作流。'
-      + '**服务没在跑时会自动拉起**：提交会等到服务就绪再发出去（默认最多等 3 分钟），'
-      + '所以不用先手动启动 ComfyUI；也**不要**去 kill 或重启它 —— 它可能正在下载/加载模型，'
-      + '打断会让它卡在自己的下载状态里。'
-      + '参数用 vars 传（键必须是该工作流声明过的输入名，可用 comfyui_workflow（不带参数是列表，带 workflowId 是详情） 查）。'
-      + '**改参数一律用 vars，不要为了改参数去复制或改写工作流 JSON** —— 模板 + 变量就是为此存在的，'
-      + '改文件会让这次运行无法追溯，也让工作流目录越堆越乱；只有要改**结构**（增删节点、换连线）时才碰文件。'
-      + '返回值包含产物路径与原始像素尺寸；宿主不回传图片本身，需要看图时按返回的路径读取原图。',
+      '执行一个 ComfyUI 工作流（兼容本机 ComfyUI 与云端驱动 Comfy Cloud / 反代镜像 / RunningHub），或传 `promptId` 续查已提交但未完成的任务。'
+      + '**本机模式下服务没在跑会自动拉起**（默认最多等 3 分钟），不用先手动启动，也**不要**去 kill 或重启它；云端模式直连远端并自动下载产物落盘。'
+      + '参数用 `vars` 传（可用 `preset` 铺底，首次使用含 Skill 模板可传 `workflow.skillAck` 过门禁；键名用 `comfyui_workflow` 查）。'
+      + '**改参数一律用 vars，不要为了改参数去复制或改写工作流 JSON** —— 只有要改结构（增删节点、换连线）时才碰文件。'
+      + '默认按配置 `runWait`（内置 async）提交后立刻返回 `promptId`，后台静默收图落盘并更新卡片（可用 `comfyui_runs` 查状态，提醒策略由 `notifyMode` 控制）；返回值包含产物路径与原始像素尺寸，需要看图时按路径读取原图。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -260,7 +257,13 @@ export function runTool(deps: ToolDeps): ToolSpec {
                   onDeliverables,
                 })
               }
-              return { ...formatOutcome(outcome, deps), detached: true, ...(canNotify ? {} : {}) }
+              return {
+                ...formatOutcome(outcome, deps),
+                detached: true,
+                hint: canNotify
+                  ? '任务已在后台正常运行，请不要重复调用 comfyui_run 并直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）。出图完成后会在新回合提醒一次；也可在新回合用 comfyui_runs 查看或传 promptId 续查。'
+                  : '任务已在后台正常运行，请不要重复调用 comfyui_run 并直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）。后台会自动收图落盘并更新卡片；新回合可用 comfyui_runs 查看或传 promptId 续查。',
+              }
             }
             stopWatcher(resumeId)
             onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
@@ -334,8 +337,8 @@ export function runTool(deps: ToolDeps): ToolSpec {
               ...formatted,
               detached: true,
               hint: canNotify
-                ? '任务已在后台正常运行，请不要重复调用 comfyui_run 启动新任务。出图完成后会自动收进相册并在对话里提醒一次；也可以稍后传此 promptId 续查。'
-                : '任务已在后台正常运行，请不要重复调用 comfyui_run 启动新任务。后台会自动收图落盘并更新卡片（当前未开启主动对话提醒）；稍后可用 comfyui_runs 查看状态或传此 promptId 续查。',
+                ? '任务已在后台正常运行，请不要重复调用 comfyui_run 启动新任务，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）。出图完成后会自动收进相册并在新回合提醒一次；也可在新回合传此 promptId 续查。'
+                : '任务已在后台正常运行，请不要重复调用 comfyui_run 启动新任务，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）。后台会自动收图落盘并更新卡片（当前未开启主动对话提醒）；新回合可用 comfyui_runs 查看状态或传此 promptId 续查。',
             }
           }
 
@@ -583,8 +586,8 @@ export function runTool(deps: ToolDeps): ToolSpec {
             waitedMs: 0,
             message: `已提交（promptId ${submitted.promptId}），ComfyUI 正在后台出图。`,
             hint: canNotify
-              ? '任务已提交并在后台正常运行，请不要重复调用 comfyui_run 启动新任务。出图完成后会在对话里提醒一次（含产物路径）；也可以随时用 comfyui_runs 查看进度或传 promptId 续查。'
-              : '任务已提交并在后台正常运行，请不要重复调用 comfyui_run 启动新任务。后台会自动收图落盘、登记相册并更新对话卡片（当前未开启主动对话提醒）；需要看结果时可用 comfyui_runs 查看或用 comfyui_run 传 promptId 续查。',
+              ? '任务已提交并在后台正常运行，请不要重复调用 comfyui_run 启动新任务，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）。出图完成后会在新回合提醒一次（含产物路径）；也可在新回合用 comfyui_runs 查看进度或传 promptId 续查。'
+              : '任务已提交并在后台正常运行，请不要重复调用 comfyui_run 启动新任务，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）。后台会自动收图落盘、登记相册并更新对话卡片（当前未开启主动对话提醒）；新回合可用 comfyui_runs 查看或用 comfyui_run 传 promptId 续查。',
             notes: [...preNotes, ...submitted.notes],
           }
         }
@@ -662,7 +665,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
               promptId: submitted.promptId,
               waitedMs: outcome.waitedMs,
               message: '这次调用被取消，但任务仍在 ComfyUI 侧执行，已静默转入后台收图。',
-              hint: '任务已在后台正常运行，请不要重复调用 comfyui_run 启动新任务。出图后会自动收进相册并更新卡片；也可以随时用 comfyui_run 传 promptId 续查。',
+              hint: '任务已在后台正常运行，请不要重复调用 comfyui_run 启动新任务，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）。出图后会自动收进相册并更新卡片；新回合可用 comfyui_run 传 promptId 续查。',
               notes: [...preNotes, ...submitted.notes],
             }
           }
@@ -674,7 +677,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
               ...formatOutcome(outcome, deps),
               detached: true,
               message: `图已经生成，等了 ${Math.round(outcome.waitedMs / 1000)} 秒未完成下载，已转入后台继续取回。`,
-              hint: '图已生成并正在后台取回，请不要重复提交新任务；稍后可用 comfyui_run 传 promptId 续查。',
+              hint: '图已生成并正在后台取回，请不要重复提交新任务，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询等待）；新回合可用 comfyui_run 传 promptId 续查。',
               ...((preNotes.length + submitted.notes.length) > 0 ? { notes: [...preNotes, ...submitted.notes] } : {}),
             }
           }
@@ -688,8 +691,8 @@ export function runTool(deps: ToolDeps): ToolSpec {
             ...formatted,
             detached: true,
             hint: canNotify
-              ? '同步等待预算已到，任务已在后台正常运行，请不要重复提交新任务。出图后会自动收进相册并在对话里提醒一次；也可以随时用 comfyui_run 传 promptId 续查。'
-              : '同步等待预算已到，任务已在后台正常运行，请不要重复提交新任务。后台会自动收图落盘并更新卡片（当前未开启主动对话提醒）；稍后可用 comfyui_runs 查看状态或传 promptId 续查。',
+              ? '同步等待预算已到，任务已在后台正常运行，请不要重复提交新任务，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）。出图后会自动收进相册并在新回合提醒一次；也可在新回合用 comfyui_run 传 promptId 续查。'
+              : '同步等待预算已到，任务已在后台正常运行，请不要重复提交新任务，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）。后台会自动收图落盘并更新卡片（当前未开启主动对话提醒）；新回合可用 comfyui_runs 查看状态或传 promptId 续查。',
             ...((preNotes.length + submitted.notes.length) > 0 ? { notes: [...preNotes, ...submitted.notes] } : {}),
           }
         }

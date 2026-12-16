@@ -48,9 +48,9 @@ function coerceSlotValue(slot: IOSlot, value: unknown): string | number | boolea
     }
     return text
   }
-  if (slot.type === 'image' || slot.type === 'mask') {
+  if (slot.type === 'image' || slot.type === 'mask' || slot.type === 'audio') {
     if (typeof value !== 'string' || value.trim() === '') {
-      throw new VariableError('variable_type', `参数 ${slot.name} 需要图片路径或文件名。`, { slot: slot.name })
+      throw new VariableError('variable_type', `参数 ${slot.name} 需要${slot.type === 'audio' ? '音频' : '图片'}路径或文件名。`, { slot: slot.name })
     }
     return value
   }
@@ -160,7 +160,7 @@ export function createRunningHubDriver(deps: CloudDriverDeps): WorkbenchDriver {
     return parsed as Record<string, unknown>
   }
 
-  const uploadLocalImage = async (filePath: string, signal?: AbortSignal): Promise<string> => {
+  const uploadLocalMedia = async (filePath: string, fileType: 'image' | 'audio' = 'image', signal?: AbortSignal): Promise<string> => {
     const resolved = path.resolve(filePath)
     const inUploads = resolved.startsWith(path.resolve(uploadsDir))
     if (!inUploads && !assetsOps.isAuthorizedPath(resolved)) {
@@ -169,7 +169,7 @@ export function createRunningHubDriver(deps: CloudDriverDeps): WorkbenchDriver {
     const bytes = fs.readFileSync(resolved)
     const form = new FormData()
     form.append('apiKey', apiKey)
-    form.append('fileType', 'image')
+    form.append('fileType', fileType)
     form.append('file', new Blob([bytes]), path.basename(resolved))
 
     const timeoutSignal = AbortSignal.timeout(settings.timeoutMs)
@@ -180,11 +180,11 @@ export function createRunningHubDriver(deps: CloudDriverDeps): WorkbenchDriver {
       body: form,
       signal: combined,
     }))
-    if (!res.ok) throw new RunError('output_unreadable', `RunningHub 上传图片失败：HTTP ${res.status}`)
+    if (!res.ok) throw new RunError('output_unreadable', `RunningHub 上传文件失败：HTTP ${res.status}`)
     const body = (await res.json()) as { code?: unknown; msg?: unknown; data?: { fileName?: unknown } }
     const fileName = typeof body.data?.fileName === 'string' ? body.data.fileName : ''
     if (body.code !== 0 || fileName === '') {
-      throw new RunError('submit_rejected', `RunningHub 上传图片失败：${String(body.msg ?? '未知错误')}`)
+      throw new RunError('submit_rejected', `RunningHub 上传文件失败：${String(body.msg ?? '未知错误')}`)
     }
     return fileName
   }
@@ -292,10 +292,10 @@ export function createRunningHubDriver(deps: CloudDriverDeps): WorkbenchDriver {
 
         const resolvedVars: Record<string, unknown> = { ...input.vars }
         for (const slot of input.slots) {
-          if (slot.type !== 'image' && slot.type !== 'mask') continue
+          if (slot.type !== 'image' && slot.type !== 'mask' && slot.type !== 'audio') continue
           const val = resolvedVars[slot.name]
           if (typeof val === 'string' && val.trim() !== '' && fs.existsSync(val)) {
-            resolvedVars[slot.name] = await uploadLocalImage(val, input.signal)
+            resolvedVars[slot.name] = await uploadLocalMedia(val, slot.type === 'audio' ? 'audio' : 'image', input.signal)
           }
         }
 
@@ -340,7 +340,7 @@ export function createRunningHubDriver(deps: CloudDriverDeps): WorkbenchDriver {
             pending: true,
             promptId: taskId,
             waitedMs: 0,
-            hint: '已提交到 RunningHub，正在云端排队执行。',
+            hint: '任务已提交到 RunningHub 并在云端后台执行，请不要重复调用 comfyui_run，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）；新回合可用 comfyui_runs 查看进度或传 promptId 续查。',
           }
         }
         return await taskManager.poll(taskId, {

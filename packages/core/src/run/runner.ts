@@ -198,9 +198,11 @@ export async function submitWorkflow(
     notes.push('/object_info 为空，跳过节点预检（可能是刚启动的 ComfyUI）。')
   }
 
-  const imageSlots = slots.filter(slot => slot.type === 'image' || slot.type === 'mask').map(slot => slot.name)
-  if (imageSlots.length > 0) {
-    const moved = await materializeImages(client, applied.effective, imageSlots)
+  const mediaSlots = slots
+    .filter(slot => slot.type === 'image' || slot.type === 'mask' || slot.type === 'audio')
+    .map(slot => slot.name)
+  if (mediaSlots.length > 0) {
+    const moved = await materializeImages(client, applied.effective, mediaSlots)
     notes.push(...moved.notes)
     if (moved.notes.length > 0) {
       applied = applyVariables(options.workflow, slots, { ...moved.vars })

@@ -56,6 +56,7 @@ export function toPanelItem(
     // 注意：工具侧那份 toListItem **不产出** imageSlots，它只在 `inputs=image`
     // 的过滤分支里临时挂上去；面板走的是这里，必须自带 —— 漏了就让面板永远列不出候选。
     imageSlots: surface.inputs.filter(slot => slot.type === 'image').map(slot => slot.name),
+    audioSlots: surface.inputs.filter(slot => slot.type === 'audio').map(slot => slot.name),
     basicCount: surface.inputs.filter(slot => slot.group === 'basic').length,
     outputs: surface.outputs.map(slot => ({ kind: slot.kind, count: slot.count })),
     nodes: surface.meta.nodeCount,

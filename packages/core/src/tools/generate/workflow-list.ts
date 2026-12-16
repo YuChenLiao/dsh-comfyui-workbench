@@ -113,14 +113,20 @@ export async function listWorkflows(deps: ToolDeps, args: Record<string, unknown
       }
     })
     .filter(item => {
-      // 按输入类型筛：找"能吃图的工作流"时用这个，比让模型自己翻 inputKinds 强
+      // 按输入类型筛：找"能吃图 / 吃音频的工作流"时用这个，比让模型自己翻 inputKinds 强
       if (wantInput !== '') {
         const slots = Array.isArray(item.inputs) ? (item.inputs as Array<{ name?: unknown; type?: unknown }>) : []
         const matched = slots.filter(slot => String(slot.type ?? '').toLowerCase() === wantInput)
         if (matched.length === 0) return false
-        // 把"该往哪个键里传图"直接告诉模型，省掉一次 inspect
-        item.imageSlots = matched.map(slot => String(slot.name ?? ''))
-        item.needsImage = wantInput === 'image'
+        const names = matched.map(slot => String(slot.name ?? ''))
+        if (wantInput === 'audio') {
+          item.audioSlots = names
+          item.needsAudio = true
+        } else {
+          // 把"该往哪个键里传图"直接告诉模型，省掉一次 inspect
+          item.imageSlots = names
+          item.needsImage = wantInput === 'image'
+        }
       }
       if (query === '') return true
       const haystack = `${String(item.title)} ${String(item.description)} ${String((item.models as { primary?: unknown }).primary)}`.toLowerCase()

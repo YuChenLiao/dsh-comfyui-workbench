@@ -67,6 +67,8 @@ export interface WorkflowListItem {
    * 于是"用这张图去出图"那类动作只能靠 inputKinds 猜。
    */
   imageSlots?: string[]
+  /** 吃音频的工作流：这些槽名可以塞音频路径（自动上传至 ComfyUI input 目录）。 */
+  audioSlots?: string[]
   outputs: Array<{ kind: string; count: number | string }>
   nodes: number
   workflowHash: string

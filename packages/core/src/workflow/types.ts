@@ -1,5 +1,5 @@
 /** 变量类型。enum 只能由 schema 手写 —— API 格式里 combo 值就是字符串，无从推断。 */
-export type VarType = 'string' | 'number' | 'boolean' | 'enum' | 'image' | 'mask'
+export type VarType = 'string' | 'number' | 'boolean' | 'enum' | 'image' | 'mask' | 'audio'
 
 /** 一个输入槽位（用户/模型能改的东西）。 */
 export interface IOSlot {

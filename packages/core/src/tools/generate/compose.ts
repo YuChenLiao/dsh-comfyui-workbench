@@ -225,10 +225,9 @@ export function composeTool(deps: ToolDeps): ToolSpec {
   return {
     name: 'comfyui_compose',
     description:
-      '把素材（角色设定板 / 衣装 / 姿势 / 标签 / 自由描述）整理成**一次可以直接交给 comfyui_run 的调用**：'
+      '把统一素材（materials[]：外观图鉴 atlas:* / 个人素材库 personal:* / style 槽）、专库素材（角色设定板 / 衣装 / 姿势）、局部重绘底图与蒙版（baseImage / maskImage）、标签与自由描述整理成**一次可以直接交给 comfyui_run 的调用**：'
       + '选好工作流、把素材图落进 uploads、按槽位语义填好 vars、拼好提示词。'
-      + '它**不出图**，只产出参数 —— 拿到返回里的 call 原样喂 comfyui_run 就行。'
-      + '典型场景：「用这套衣服 + 这个姿势出一张」「拿这个角色的三视图当参考」。'
+      + '它**不出图**，只产出参数 —— 拿到返回里的 call 原样喂 comfyui_run 就行（若选中的模板有未读 Skill，会返回 skillUnread=true 与 recommendedInspect，先读完再跑）。'
       + '返回里的 assumptions 是槽位映射的推断依据，**请读一遍**：不对就用 extraVars 覆盖。',
     parameters: {
       type: 'object',

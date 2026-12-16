@@ -460,7 +460,7 @@ export function createComfyClientRunsOps(options: {
           pending: true,
           promptId: submitted.promptId,
           waitedMs: 0,
-          hint: '已提交，正在后台执行。',
+          hint: '任务已提交并在后台执行，请不要重复调用 comfyui_run，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）；新回合可用 comfyui_runs 查看进度或传 promptId 续查。',
           ...(submitted.notes.length === 0 ? {} : { notes: submitted.notes }),
         }
       }

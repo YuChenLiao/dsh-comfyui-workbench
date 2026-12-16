@@ -102,6 +102,12 @@ function coerce(slot: IOSlot, value: unknown): string | number | boolean {
     }
     return value
   }
+  if (slot.type === 'audio') {
+    if (typeof value !== 'string' || value.trim() === '') {
+      throw new VariableError('variable_type', `参数 ${slot.name} 需要音频路径或文件名。`, { slot: slot.name })
+    }
+    return value
+  }
   if (typeof value === 'string') return value
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
   throw new VariableError('variable_type', `参数 ${slot.name} 需要字符串，收到 ${JSON.stringify(value)}。`, { slot: slot.name })

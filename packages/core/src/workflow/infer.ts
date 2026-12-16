@@ -121,8 +121,18 @@ function imageKindOf(key: string, value: unknown): 'image' | 'mask' | undefined 
   return /mask/i.test(key) ? 'mask' : 'image'
 }
 
+/** 输入名看起来是音频文件，或值本身就是音频路径（仅字符串，避免误伤 audio_scale 等数值旋钮）。 */
+function isAudioInput(key: string, value: unknown, classType = ''): boolean {
+  if (typeof value !== 'string') return false
+  if (/\.(mp3|wav|flac|ogg|m4a|aac|opus)$/i.test(value.trim())) return true
+  if (/^(audio|audio_?file|audio_?path|input_?audio|ref_?audio|reference_?audio)$/i.test(key)) return true
+  if (/loadaudio/i.test(classType) && /^(file|path)$/i.test(key)) return true
+  return false
+}
+
 /** 值 → 类型。数组与对象（非连线）不是可编辑的字面量，直接跳过。 */
-function typeOf(key: string, value: unknown): VarType | undefined {
+function typeOf(key: string, value: unknown, classType = ''): VarType | undefined {
+  if (isAudioInput(key, value, classType)) return 'audio'
   const image = imageKindOf(key, value)
   if (image !== undefined) return image
   if (typeof value === 'string') return 'string'
@@ -385,11 +395,12 @@ export function inferSurface(workflow: ApiWorkflow, extraInternal: readonly stri
 
   for (const [id, node] of nodes) {
     const customTitle = hasCustomTitle(node)
+    const classType = typeof node.class_type === 'string' ? node.class_type : ''
     for (const [key, value] of Object.entries(node.inputs)) {
       if (isLink(value)) continue
       if (INTERNAL_INPUT.some(pattern => pattern.test(key))) continue
       if (extraInternal.includes(key)) continue
-      const type = typeOf(key, value)
+      const type = typeOf(key, value, classType)
       if (type === undefined) continue
 
       const bindPath = `${id}.inputs.${key}`
@@ -414,7 +425,7 @@ export function inferSurface(workflow: ApiWorkflow, extraInternal: readonly stri
       }
 
       const empty = value === '' || value === null || value === undefined
-      const required = empty && (type === 'image' || type === 'mask')
+      const required = empty && (type === 'image' || type === 'mask' || type === 'audio')
       const downstream = inferDownstreamRole(id, type, consumersOf)
       const label = !customTitle && downstream !== undefined ? downstream.label : titleOf(node)
       const slot: IOSlot = {
@@ -475,6 +486,7 @@ const PRIORITY: RegExp[] = [
 /** 一个槽位的排序权重（越小越靠前）。 */
 function rankOf(slot: IOSlot): number {
   if (slot.group === 'basic') return 0
+  if (slot.type === 'audio' || slot.type === 'image' || slot.type === 'mask') return 1
   for (let index = 0; index < PRIORITY.length; index += 1) {
     if ((PRIORITY[index] as RegExp).test(slot.name)) return index + 1
   }
@@ -507,8 +519,9 @@ function limitSlots(slots: IOSlot[], notes: string[]): IOSlot[] {
  * 归进 basic 只会把用户的注意力从"填提示词"上带走。
  */
 function classify(slot: { name: string; type: VarType; required: boolean }): IOSlot['group'] {
-  if (slot.required && (slot.type === 'image' || slot.type === 'mask')) return 'basic'
+  if (slot.required && (slot.type === 'image' || slot.type === 'mask' || slot.type === 'audio')) return 'basic'
   if (slot.type === 'image' && /^(input_image|image|init_image|reference|image_path)$/i.test(slot.name)) return 'basic'
+  if (slot.type === 'audio' && /^(audio|audio_?file|audio_?path|input_?audio)$/i.test(slot.name)) return 'basic'
   if (slot.type === 'string' && /^(prompt|negative_prompt|text)$/i.test(slot.name)) return 'basic'
   return 'advanced'
 }

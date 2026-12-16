@@ -6,7 +6,7 @@
  */
 export { ComfyClient } from './client.js'
 export type { ComfyClientOptions } from './client.js'
-export { fetchViewWithSafeRedirects, stripAuthHeaders } from './http-cloud.js'
+export { fetchViewWithSafeRedirects, isPrivateOrLoopbackHost, stripAuthHeaders } from './http-cloud.js'
 export { describeNodeErrors } from './errors.js'
 export {
   asRunError,

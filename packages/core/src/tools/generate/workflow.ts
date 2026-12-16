@@ -44,13 +44,11 @@ export function workflowTool(deps: ToolDeps): ToolSpec {
   return {
     name: 'comfyui_workflow',
     description:
-      '工作流的**一个入口，五档视角**：不给 `workflowId` 列清单（含 id、标题、作用备注、底模、输入种类、输出形状、可套的预设）；'
-      + '给 `workflowId` 看那套的输入输出面与节点清单（`inputs` 里就是 `vars` 能用的键名）；'
-      + '再加 `nodeId` 看单个节点的完整配置；给 `audit: true` 体检全库 —— 哪些模板缺节点（必然跑不起来）、'
-      + '哪些缺模型（能提交但会跑偏）；给 `models: true` 盘点**本机可用模型**（按 checkpoint / lora / vae / '
-      + 'controlnet / upscaler 分类，带 LoRA 触发词备注）—— 填 `vars` 前不确定本机有什么，就先用这一档。'
-      + '**服务没在跑时它会先自动拉起**（最多 3 分钟），第一次调用慢是正常的，'
-      + '不要因为慢就以为卡住了、更不要手动去启动或 kill ComfyUI。',
+      '工作流的**一个入口，五档视角**：不给 `workflowId` 列清单（含 id、标题、作用备注、底模、输入种类、输出形状、可套的预设与 Skill 摘要）；'
+      + '给 `workflowId` 看那套的 IO 反推 v2 槽位、专属 Skill（带 `skillAck` 解锁运行门禁）与节点清单（支持 `section: "skill" | "surface" | "nodes" | "all"` 按需局部读取与 `includeAllOptions` 展开全量枚举）；'
+      + '再加 `nodeId` 看单个节点的完整配置；给 `audit: true` 体检全库（缺节点与缺模型）；'
+      + '给 `models: true` 盘点可用模型（按 checkpoint / lora / vae / controlnet / upscaler 分类，带 LoRA 触发词备注；新放入模型可传 `refresh: true` 强刷缓存；节点覆写型云端如 RunningHub 无 `/object_info`）。'
+      + '**本机模式下服务没在跑时会自动拉起**（最多 3 分钟），不要因为首次慢就手动去启动或 kill ComfyUI。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -74,8 +72,8 @@ export function workflowTool(deps: ToolDeps): ToolSpec {
         q: { type: 'string', description: '列表时按标题 / 备注 / 模型名过滤（不区分大小写）。' },
         inputs: {
           type: 'string',
-          enum: ['image', 'mask'],
-          description: "列表时只看需要这类输入的工作流（找'能吃图的工作流'就用 image）。结果里会标 imageSlots 与 needsImage。",
+          enum: ['image', 'mask', 'audio'],
+          description: "列表时只看需要这类输入的工作流（找'能吃图的工作流'用 image，找'能吃音频的视频/对口型工作流'用 audio）。结果会标出对应槽名（imageSlots / audioSlots）。",
         },
         includeDisabled: { type: 'boolean', description: '列表时连被管理员停用的工作流一起列出（默认只看可用的）。' },
         models: {

@@ -34,6 +34,8 @@ export function SendToWorkflow({ item, t, onCancel, onStarted }: SendToWorkflowP
   const [error, setError] = useState('')
   const [busyId, setBusyId] = useState('')
 
+  const isAudio = item.kind === 'audio'
+
   useEffect(() => {
     let alive = true
     void fetchWorkflowList()
@@ -41,6 +43,10 @@ export function SendToWorkflow({ item, t, onCancel, onStarted }: SendToWorkflowP
         if (!alive) return
         setItems(data.workflows.filter(row => {
           if (row.enabled === false) return false
+          if (isAudio) {
+            // 音频条目只匹配恰好一个音频槽的模板
+            return (row.audioSlots?.length ?? 0) === 1
+          }
           // 只留**恰好一个**图槽、且没有蒙版槽的：多图槽的模板会静默用错参考图（见文件头）
           if ((row.imageSlots?.length ?? 0) !== 1) return false
           return row.inputKinds.includes('mask') === false
@@ -56,7 +62,7 @@ export function SendToWorkflow({ item, t, onCancel, onStarted }: SendToWorkflowP
           : message)
       })
     return () => { alive = false }
-  }, [t])
+  }, [t, isAudio])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -70,7 +76,7 @@ export function SendToWorkflow({ item, t, onCancel, onStarted }: SendToWorkflowP
   }, [busyId, onCancel])
 
   const start = async (row: WorkflowListItem): Promise<void> => {
-    const slot = row.imageSlots?.[0]
+    const slot = isAudio ? row.audioSlots?.[0] : row.imageSlots?.[0]
     if (slot === undefined) return
     setBusyId(row.workflowId)
     setError('')

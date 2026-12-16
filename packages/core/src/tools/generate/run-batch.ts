@@ -154,10 +154,10 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
   return {
     name: 'comfyui_run_batch',
     description:
-      '一次提交多个 ComfyUI 任务（同一工作流跑多组参数，或不同工作流各跑一次）。'
-      + '服务没在跑时会自动拉起，不用先手动启动，也不要 kill / 重启 ComfyUI 进程。'
+      '一次提交多个 ComfyUI 任务（同一工作流用顶层 `vars` 铺底 + `grid` 笛卡尔展开，或 `runs` 逐条覆盖；按工作流分组连跑减少换模）。'
+      + '本机模式下服务没在跑会自动拉起，不用先手动启动，也不要 kill / 重启 ComfyUI 进程。'
       + '返回每条的 promptId 或错误；**部分失败不影响其它条目**。'
-      + '默认按配置 `runWait`（内置 async）：提交完立刻返回，出图后各自推回对话。'
+      + '默认按配置 `runWait`（内置 async）：提交完立刻返回，后台静默收图落盘并更新卡片（可用 `comfyui_runs` 按 `batchId` 查进度，提醒策略由 `notifyMode` 控制）。'
       + `一次最多 ${MAX_RUNS} 条。`
       + '注意：一次性参数覆盖（comfyui_workflow_edit persist=false）用完即清，'
       + '所以通常只有**第一条**会带上它（若第一条提交失败，会顺延给下一条）；'
@@ -639,8 +639,8 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
         results: items,
         ...(tags.length > 0 ? { tags } : {}),
         hint: canNotify
-          ? '本批任务已提交并在后台正常运行，请不要重复调用 comfyui_run_batch 提交新任务。全部完成后会汇总提醒一次。'
-          : '本批任务已提交并在后台正常运行，请不要重复调用 comfyui_run_batch 提交新任务。后台会自动收图落盘并更新对话卡片（当前未开启主动对话提醒）；稍后可用 comfyui_runs 查看进度或用 comfyui_run 传 promptId 续查。',
+          ? '本批任务已提交并在后台正常运行，请不要重复调用 comfyui_run_batch 提交新任务，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）。全部完成后会在新回合汇总提醒一次。'
+          : '本批任务已提交并在后台正常运行，请不要重复调用 comfyui_run_batch 提交新任务，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）。后台会自动收图落盘并更新对话卡片（当前未开启主动对话提醒）；新回合可用 comfyui_runs 查看进度或用 comfyui_run 传 promptId 续查。',
       }
     },
   }

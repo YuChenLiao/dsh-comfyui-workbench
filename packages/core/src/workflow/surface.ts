@@ -164,14 +164,14 @@ function enrichSlot(slot: IOSlot, spec: unknown): IOSlot {
     next.hint = meta.tooltip.trim()
   }
 
-  // 2. COMBO → enum/options（跳过 image/mask 槽位，避免破坏传图语义；超长列表截断）
+  // 2. COMBO → enum/options（跳过 image/mask/audio 槽位，避免破坏传文件自动上传语义；超长列表截断）
   const rawOptions = Array.isArray(first)
     ? first.filter((item): item is string => typeof item === 'string')
     : first === 'COMBO' && Array.isArray(meta?.options)
       ? meta.options.filter((item): item is string => typeof item === 'string')
       : undefined
 
-  if (rawOptions !== undefined && rawOptions.length > 0 && next.type !== 'image' && next.type !== 'mask') {
+  if (rawOptions !== undefined && rawOptions.length > 0 && next.type !== 'image' && next.type !== 'mask' && next.type !== 'audio') {
     next.type = 'enum'
     if (next.options === undefined) {
       if (rawOptions.length > MAX_ENUM_OPTIONS) {

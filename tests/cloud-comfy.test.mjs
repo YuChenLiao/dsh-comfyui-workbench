@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { after, describe, it } from 'node:test'
 
-import { ComfyClient, watchProgress } from '@cwb/core/comfy'
+import { ComfyClient, fetchViewWithSafeRedirects, isPrivateOrLoopbackHost, watchProgress } from '@cwb/core/comfy'
 import { redactSettingsForView, resolveSettings } from '@cwb/core/foundation'
 
 function startServer(handler) {
@@ -119,6 +119,80 @@ describe('B0: Settings.cloud & ComfyClient 云端原生协议增强', () => {
     assert.equal(blobReq.headers['x-api-key'], 'cloud-secret-key')
     assert.equal(blobReq.headers.authorization, 'Bearer cloud-bearer')
     assert.equal(blobReq.headers['x-custom-token'], 'custom-secret')
+  })
+
+  it('SSRF 防护：识别全部回环/内网/云元数据主机，拦截公网起点跳往内网与 302 跳转', async () => {
+    for (const host of [
+      'localhost',
+      'sub.localhost',
+      'printer.local',
+      'metadata.google.internal',
+      '127.0.0.1',
+      '127.255.0.1',
+      '0.0.0.0',
+      '10.0.0.1',
+      '172.16.0.1',
+      '172.31.255.254',
+      '192.168.1.10',
+      '169.254.169.254',
+      '100.64.0.1',
+      '[::1]',
+      '[::]',
+      '[fc00::1]',
+      '[fd12:3456::1]',
+      '[fe80::1]',
+      '[::ffff:127.0.0.1]',
+      '[::ffff:7f00:1]',
+      '[::ffff:a9fe:a9fe]',
+      new URL('http://0x7f000001/').hostname,
+      new URL('http://2130706433/').hostname,
+    ]) {
+      assert.equal(isPrivateOrLoopbackHost(host), true, `应当拦截内网/回环地址：${host}`)
+    }
+    for (const host of ['cloud.comfy.org', 'www.runninghub.cn', '8.8.8.8', '172.32.0.1', '100.128.0.1', '[2606:4700:4700::1111]']) {
+      assert.equal(isPrivateOrLoopbackHost(host), false, `不应误杀公网地址：${host}`)
+    }
+
+    // 1) 公网 baseUrl 下，initialUrl 直接指向本机/云元数据 IP 时在发出请求前即拦截
+    await assert.rejects(
+      () => fetchViewWithSafeRedirects({
+        initialUrl: 'http://169.254.169.254/latest/meta-data/',
+        baseUrl: 'https://www.runninghub.cn',
+        headers: {},
+        extraAuthHeaders: [],
+        ref: { filename: 'evil.png' },
+        timeoutMs: 3_000,
+      }),
+      err => err?.code === 'output_unreadable' && /SSRF/.test(String(err?.message)),
+    )
+
+    // 2) 公网起点收到 302 Location 指向本机 127.0.0.1 时拦截，绝不实际请求内网目标
+    let hitInternal = false
+    const origFetch = globalThis.fetch
+    globalThis.fetch = async url => {
+      const target = String(url)
+      if (target.startsWith('https://cloud.comfy.org/api/view')) {
+        return new Response(null, { status: 302, headers: { Location: 'http://127.0.0.1:8188/system_stats' } })
+      }
+      hitInternal = true
+      return new Response('should-not-reach', { status: 200 })
+    }
+    try {
+      await assert.rejects(
+        () => fetchViewWithSafeRedirects({
+          initialUrl: 'https://cloud.comfy.org/api/view?filename=a.png',
+          baseUrl: 'https://cloud.comfy.org',
+          headers: { 'X-API-Key': 'sk-test' },
+          extraAuthHeaders: ['X-API-Key'],
+          ref: { filename: 'a.png' },
+          timeoutMs: 3_000,
+        }),
+        err => err?.code === 'output_unreadable' && /SSRF/.test(String(err?.message)),
+      )
+      assert.equal(hitInternal, false, '被 SSRF 守卫拦截后绝不可实际发起内网请求')
+    } finally {
+      globalThis.fetch = origFetch
+    }
   })
 
   it('history() 在云端模式下支持 /history_v2 与 /api/jobs 兜底；本地模式零额外请求', async () => {
