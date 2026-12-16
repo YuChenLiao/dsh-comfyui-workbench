@@ -61,7 +61,9 @@ function buildPng(textGraph, width = 1, height = 1) {
   ])
 }
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cfa-smoke-'))
+// 规范化临时目录：Windows CI runner 上 os.tmpdir() 常返回 8.3 短路径（RUNNER~1），
+// 而服务端 canonical() 返回长路径（runneradmin），直接比较会失配。
+const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cfa-smoke-')))
 // 插件的数据目录由 USERPROFILE 决定；不隔离的话 roots 会扫到本机真实产物
 process.env.USERPROFILE = root
 process.env.HOME = root
@@ -97,7 +99,7 @@ fs.writeFileSync(`${imagePath}.json`, JSON.stringify({
 // 同目录下没有 sidecar 的图片：默认不出现，all=1 时出现
 fs.writeFileSync(path.join(root, 'bare.png'), png)
 // 越权目录
-const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'cfa-outside-'))
+const outside = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cfa-outside-')))
 const outsideImage = path.join(outside, 'secret.png')
 fs.writeFileSync(outsideImage, png)
 
