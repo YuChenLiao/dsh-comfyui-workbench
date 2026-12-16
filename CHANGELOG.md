@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## 0.11.1 — 2026-12-16
+
+知识层与文档全面对齐 `v0.11`、补齐音频一等输入与自动上传、封死异步提交后 `wait_agent` 卡死隐患，并完成公网→内网 SSRF 守卫、Windows 8.3 短路径授权根因修复与双平台 CI 建设。
+
+### 音频一等输入（档位 A）
+
+- **IO 反推与自动上传**：[workflow/types.ts](packages/core/src/workflow/types.ts) 新增 `VarType: 'audio'`，[infer.ts](packages/core/src/workflow/infer.ts) 识别 `LoadAudio` / `VHS_LoadAudio*` 及常见音频键名与 `.mp3/.wav/.flac/.ogg/.m4a/.aac/.opus` 路径（严格限定字符串，不误伤 `audio_scale` 等数值旋钮），[surface.ts](packages/core/src/workflow/surface.ts) 保护音频槽不被 `/object_info` 的 `COMBO` 覆写成 `enum`；[upload.ts](packages/core/src/comfy/upload.ts) 与 [runner.ts](packages/core/src/run/runner.ts) 按真实音频 MIME 自动将本机音频上传进 ComfyUI `input/`，[cloud-runninghub.ts](packages/core/src/driver/cloud-runninghub.ts) 同步支持 `fileType: 'audio'` 预上传。
+- **工具筛选与相册闭环**：`comfyui_workflow({ inputs: "audio" })` 筛吃音频工作流并返回 `audioSlots` / `needsAudio`，`comfyui_workflow_edit({ schema })` 支持固化 `type: "audio"`；相册音频灯箱（[Lightbox.tsx](packages/dsh/src/components/panel-gallery/client/Lightbox.tsx) / [SendToWorkflow.tsx](packages/dsh/src/components/panel-gallery/client/SendToWorkflow.tsx)）开放一键「送入工作流」。
+
+### 知识层对齐与异步防卡死红线
+
+- **运行时 Skill 与工具描述全量同步**：同步 [workbench.skill.md](packages/core/src/foundation/workbench.skill.md)、[packages/mcp/SKILL.md](packages/mcp/SKILL.md)、[skill.ts](packages/dsh/src/host/skill.ts) 与 7 个核心工具顶层 `description`，补齐 `comfyui_doctor`、`comfyui_runs`、托管云能力矩阵、`.cwb.zip`、`MaskEditor` 三模式、副图反查 sidecar 与音频输入说明，并在 [tests/components.test.mjs](tests/components.test.mjs) 建立双源防漂移断言；全套 `docs/` SSOT 文档同步更新至 `v0.11`。
+- **封死异步 `wait_agent` / `sleep` 死等**：在主/MCP Skill 与 `run.ts` / `run-batch.ts` / `rerun.ts` / `shared-ops.ts` / `cloud-runninghub.ts` 全部 `pending` 返回 `hint` 中明确要求提交后直接结束本回合，严禁调用 `wait_agent` / `sleep` 或循环轮询挂死当前回合。
+
+### 安全纵深、跨平台根因修复与 CI 工程化
+
+- **SSRF 跳转与云端下载守卫**：[http-cloud.ts](packages/core/src/comfy/http-cloud.ts) 新增 `isPrivateOrLoopbackHost()`，公网起点下拦截初始下载 URL 与任意 3xx `Location` 指向回环、RFC1918 内网、CGNAT、IPv6 ULA/Link-Local/IPv4-mapped 与云元数据段（`169.254.169.254`）。
+- **Windows 8.3 短路径授权与回收站根因修复**：[paths.ts](packages/core/src/foundation/paths.ts) `canonical()` 在目标尚未存在时向上回溯最近存在祖先做 `realpathSync.native`，[authorize.ts](packages/core/src/authz/authorize.ts) 同步规范化 `root.path`，[runtime.ts](packages/dsh/src/runtime.ts) 统一返回规范化会话输出目录，彻底修复 `RUNNER~1` vs `runneradmin` 等短路径场景下的 `assertWritable` 与回收站恢复 403 失配。
+- **双平台 CI 与测试自动发现**：新增 [.github/workflows/ci.yml](.github/workflows/ci.yml)（`ubuntu-latest` + `windows-latest` · Node 22）与 [scripts/run-tests.mjs](scripts/run-tests.mjs) 自动扫描全量 `tests/*.test.mjs`；清洗 [tools/types.ts](packages/core/src/tools/types.ts) `ToolDeps` 中的 DSH 参数命名残留并标注 `client?` 为 `@deprecated`。
+
 ## 0.11.0 — 2026-12-14
 
 阶段 B 双破圈正式发布：交付独立 MCP 跨宿主适配包 `comfyui-workbench-mcp` 与托管云双层接入（Comfy Cloud / RunningHub / 自定义反代），完成运行生命周期并发稳定性收口与开源门面升级。
