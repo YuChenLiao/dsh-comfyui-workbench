@@ -198,7 +198,7 @@ export function importWorkflowValue(
   dir: string,
   raw: unknown,
   nameHint: string,
-  options: { overwrite?: boolean; objectInfo?: Record<string, unknown> } = {},
+  options: { overwrite?: boolean; objectInfo?: Record<string, unknown>; allowBrokenLinks?: boolean } = {},
 ): { id: string; surface: WorkflowIOSurface; replaced: boolean; conversionNotes: string[] } {
   let value: unknown = raw
   let conversionNotes: string[] = []
@@ -225,6 +225,41 @@ export function importWorkflowValue(
     // 转换是尽力而为：转完再验一次格式，失败就不写盘（宁可报错，不塞半成品）
     if (detectFormat(value) !== 'api') {
       throw new WorkflowFormatError('UI 格式转换后仍不是合法的 API 工作流，可能是节点定义缺失。请在 ComfyUI 里用「Export (API)」导出后再导入。')
+    }
+    // 断链守卫：从末端输出反向可达的活跃链路上若存在悬空连线，默认拒绝写入残损模板
+    if (options.allowBrokenLinks !== true && conversion.danglingLinks !== undefined && conversion.danglingLinks.length > 0) {
+      const apiWf = value as ApiWorkflow
+      const referenced = new Set<string>()
+      for (const node of Object.values(apiWf)) {
+        for (const v of Object.values(node.inputs)) {
+          if (Array.isArray(v) && v.length === 2 && typeof v[1] === 'number') referenced.add(String(v[0]))
+        }
+      }
+      const queue = Object.keys(apiWf).filter(id => !referenced.has(id))
+      const reachable = new Set<string>()
+      while (queue.length > 0) {
+        const cur = queue.shift()!
+        if (reachable.has(cur)) continue
+        const node = apiWf[cur]
+        if (node === undefined) continue
+        reachable.add(cur)
+        for (const v of Object.values(node.inputs)) {
+          if (Array.isArray(v) && v.length === 2 && typeof v[1] === 'number') {
+            const srcId = String(v[0])
+            if (srcId in apiWf && !reachable.has(srcId)) queue.push(srcId)
+          }
+        }
+      }
+      const activeDangling = conversion.danglingLinks.filter(link => reachable.has(link.nodeId))
+      if (activeDangling.length > 0) {
+        const missingHint = conversion.skippedTypes !== undefined && conversion.skippedTypes.length > 0
+          ? `缺失节点类型：${conversion.skippedTypes.join('、')}。`
+          : `悬空连线涉及节点：${activeDangling.slice(0, 5).map(l => `${l.nodeId}.${l.input}→${l.targetNodeId}`).join('、')}。`
+        throw new WorkflowFormatError(
+          `UI 格式转换后存在 ${activeDangling.length} 条断链（输出可达链路不完整），已拒绝写入残损模板。${missingHint}`
+            + '请先安装缺失的自定义节点，或在 ComfyUI 里使用「Export (API)」导出后再导入。',
+        )
+      }
     }
   } else if (format !== 'api') {
     throw new WorkflowFormatError(formatHint(format))

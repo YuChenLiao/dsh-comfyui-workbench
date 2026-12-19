@@ -12,18 +12,42 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js'
 import type { StandaloneRuntime } from '@cwb/core'
-import { WORKBENCH_SKILL_BODY } from '@cwb/core/foundation'
+import { WORKBENCH_LITE_SKILL_BODY, WORKBENCH_SKILL_BODY } from '@cwb/core/foundation'
 import { mimeOfPath } from '@cwb/core/media'
 import type { ToolSpec } from '@cwb/core/tools'
 
 const MAX_PREVIEW_IMAGES = 2
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024
 
+export type McpToolset = 'full' | 'core' | 'lite'
+
+const TOOLSET_NAMES: Record<Exclude<McpToolset, 'full'>, ReadonlySet<string>> = {
+  core: new Set([
+    'comfyui_doctor',
+    'comfyui_workflow',
+    'comfyui_run',
+    'comfyui_runs',
+    'comfyui_run_batch',
+    'comfyui_rerun',
+    'comfyui_workflow_edit',
+    'comfyui_node_search',
+  ]),
+  lite: new Set([
+    'comfyui_doctor',
+    'comfyui_workflow',
+    'comfyui_run',
+    'comfyui_runs',
+    'comfyui_rerun',
+  ]),
+}
+
 export interface CreateWorkbenchMcpServerOptions {
   /** 服务器名称（默认 `comfyui-workbench-mcp`）。 */
   name?: string
   /** 服务器版本（默认取包版本）。 */
   version?: string
+  /** 工具集档位：full（默认 15 工具）/ core（8 核心工具）/ lite（5 轻量工具 + 精简 instructions）。 */
+  toolset?: McpToolset
   /** 是否在出图结果后附带轻量图片预览 content 块（默认 false）。 */
   imagePreview?: boolean
   /** 当前会话隔离键（供 SkillReadGate 区分不同连接会话）。 */
@@ -79,10 +103,16 @@ export function createWorkbenchMcpServer(
 ): Server {
   const serverName = options.name ?? 'comfyui-workbench-mcp'
   const serverVersion = options.version ?? resolvePackageVersion()
+  const toolset: McpToolset = options.toolset ?? 'full'
   const imagePreview = options.imagePreview === true
   const defaultSessionId = options.sessionId ?? 'mcp-default'
 
-  const toolMap = new Map<string, ToolSpec>(runtime.tools.map(tool => [tool.name, tool]))
+  const allowedSet = toolset === 'full' ? undefined : TOOLSET_NAMES[toolset]
+  const exposedTools = allowedSet === undefined
+    ? runtime.tools
+    : runtime.tools.filter(tool => allowedSet.has(tool.name))
+  const toolMap = new Map<string, ToolSpec>(exposedTools.map(tool => [tool.name, tool]))
+  const instructions = toolset === 'lite' ? WORKBENCH_LITE_SKILL_BODY : WORKBENCH_SKILL_BODY
 
   const server = new Server(
     { name: serverName, version: serverVersion },
@@ -91,12 +121,12 @@ export function createWorkbenchMcpServer(
         tools: {},
         resources: {},
       },
-      instructions: WORKBENCH_SKILL_BODY,
+      instructions,
     },
   )
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: runtime.tools.map(tool => ({
+    tools: exposedTools.map(tool => ({
       name: tool.name,
       description: tool.description,
       inputSchema: tool.parameters as {

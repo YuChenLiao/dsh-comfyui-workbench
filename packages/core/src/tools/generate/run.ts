@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { getSharedSkillReadGate, hasPreset, normalizedPresets } from '../../workflow/index.js'
+import { getSharedSkillReadGate, hasPreset, normalizedPresets, reconcileHistoricalVars } from '../../workflow/index.js'
 import { resolveOutputDir } from '../../foundation/paths.js'
 import { applyOverrides, BG_WATCH_MAX_MS, codeOrDefault, finalStateOf, hasWatcher, overrideNotes, recallRun, recordArtifacts, resumeRun, stopWatcher, submitWorkflow, sweepRun, waitForRun, watchRun } from '../../run/index.js'
 import type { PendingRun, RunOutcome } from '../../run/index.js'
@@ -467,7 +467,8 @@ export function runTool(deps: ToolDeps): ToolSpec {
               : `没有叫「${presetName}」的预设。可用：${names.join(' / ')}。`,
           }
         }
-        mergedVars = { ...preset, ...explicitVars }
+        const reconciled = reconcileHistoricalVars(loaded.surface.inputs, preset)
+        mergedVars = { ...reconciled.vars, ...explicitVars }
       }
       const applied = applyOverrides(
         loaded.workflow as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>,

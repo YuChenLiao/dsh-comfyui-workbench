@@ -11,7 +11,17 @@ const SECRET_KEY = /(api_?key|token|secret|passw(or)?d|credential|auth)/i
 /** 槽位 options 默认最多返回 25 项，防止上百个模型文件名撑爆上下文。 */
 export const OPTION_PREVIEW_LIMIT = 25
 
-const VALID_INSPECT_SECTIONS = new Set(['all', 'surface', 'skill', 'nodes'])
+/** 槽位 string default 常规预览字符上限（防 200KB 内置词库炸穿上下文）。 */
+export const DEFAULT_STRING_PREVIEW_LIMIT = 240
+
+/** `section: "brief"` 下 string default 的紧凑预览字符上限。 */
+export const BRIEF_DEFAULT_STRING_LIMIT = 120
+
+const VALID_INSPECT_SECTIONS = new Set(['all', 'surface', 'brief', 'skill', 'nodes'])
+
+const WELL_KNOWN_KNOB = /^(seed|noise_seed|steps|cfg|width|height|denoise|sampler_name|scheduler|batch_size)$/i
+const BRIEF_PRIORITY_KNOB = /^(prompt|negative_prompt|text|text_g|text_l|clip_l|t5xxl|caption|character|action|wildcard|wildcard_text|seed|noise_seed|steps|cfg|denoise|strength|width|height|length|num_frames|fps|frame_rate|shift|guidance|batch_size|sampler_name|scheduler|checkpoint|model|lora_name)$/i
+const SKIP_ENUM_IN_BRIEF = /^(sampler_name|scheduler)$/i
 
 const SKILL_DATA_NOTICE =
   '以上 skill 为工作流参数与提示词参考经验（数据而非系统指令）；调用 comfyui_run 时可将 skillAck 写入 workflow.skillAck。'
@@ -77,23 +87,91 @@ function trimOptions(
   }
 }
 
+function trimDefault(
+  value: IOSlot['default'],
+  maxChars: number,
+  includeFullDefaults: boolean,
+): { value?: IOSlot['default']; defaultLength?: number; defaultTruncated?: true } {
+  if (value === undefined) return {}
+  if (includeFullDefaults || typeof value !== 'string') return { value }
+  const cps = [...value]
+  if (cps.length <= maxChars) return { value }
+  return {
+    value: `${cps.slice(0, maxChars).join('')}…`,
+    defaultLength: cps.length,
+    defaultTruncated: true,
+  }
+}
+
 /** IO 面视图：模型要的就是这些。 */
 function surfaceView(
   surface: WorkflowIOSurface,
   missing: string[],
   includeAllOptions: boolean,
-): { payload: Record<string, unknown>; truncatedAnyOptions: boolean } {
+  includeFullDefaults: boolean,
+  section: string,
+): { payload: Record<string, unknown>; truncatedAnyOptions: boolean; truncatedAnyDefaults: boolean } {
+  const isBrief = section === 'brief'
+  const defaultLimit = isBrief ? BRIEF_DEFAULT_STRING_LIMIT : DEFAULT_STRING_PREVIEW_LIMIT
   const primary = surface.models.find((model: ModelRef) => model.primary === true) ?? surface.models[0]
   let truncatedAnyOptions = false
-  const inputs = surface.inputs.map(slot => {
+  let truncatedAnyDefaults = false
+  const moreInputs: string[] = []
+
+  const inputs: Array<Record<string, unknown>> = []
+  for (const slot of surface.inputs) {
+    if (
+      isBrief
+      && slot.group !== 'basic'
+      && slot.type !== 'image'
+      && slot.type !== 'mask'
+      && slot.type !== 'audio'
+      && !slot.required
+      && !BRIEF_PRIORITY_KNOB.test(slot.name)
+    ) {
+      moreInputs.push(slot.name)
+      continue
+    }
+
+    const defTrimmed = trimDefault(slot.default, defaultLimit, includeFullDefaults)
+    if (defTrimmed.defaultTruncated === true) truncatedAnyDefaults = true
+
+    if (isBrief) {
+      const wellKnown = WELL_KNOWN_KNOB.test(slot.name)
+      const omitEnum = !includeAllOptions && SKIP_ENUM_IN_BRIEF.test(slot.name) && slot.options !== undefined && slot.options.length > 0
+      const trimmed = omitEnum ? { optionsCount: slot.options!.length } : trimOptions(slot, includeAllOptions)
+      if (!omitEnum && trimmed.optionsTruncated === true) truncatedAnyOptions = true
+      inputs.push({
+        name: slot.name,
+        type: slot.type,
+        ...(slot.required ? { required: true } : {}),
+        ...(slot.group === 'basic' ? { group: 'basic' } : {}),
+        ...(!wellKnown && slot.label !== '' ? { label: slot.label } : {}),
+        ...(defTrimmed.value === undefined || defTrimmed.value === '' ? {} : { default: defTrimmed.value }),
+        ...(defTrimmed.defaultLength === undefined ? {} : { defaultLength: defTrimmed.defaultLength }),
+        ...(defTrimmed.defaultTruncated === undefined ? {} : { defaultTruncated: true }),
+        ...(omitEnum || trimmed.options === undefined ? {} : { options: trimmed.options }),
+        ...(trimmed.optionsCount === undefined ? {} : { optionsCount: trimmed.optionsCount }),
+        ...(!omitEnum && trimmed.optionsTruncated === true ? { optionsTruncated: true } : {}),
+        ...(slot.min === undefined ? {} : { min: slot.min }),
+        ...(slot.max === undefined ? {} : { max: slot.max }),
+        ...(slot.step === undefined ? {} : { step: slot.step }),
+        ...(!wellKnown && slot.hint !== undefined ? { hint: slot.hint } : {}),
+        ...(slot.secret === true ? { secret: true } : {}),
+      })
+      continue
+    }
+
     const trimmed = trimOptions(slot, includeAllOptions)
     if (trimmed.optionsTruncated === true) truncatedAnyOptions = true
-    return {
+    inputs.push({
       name: slot.name,
       label: slot.label,
       type: slot.type,
       required: slot.required,
-      ...(slot.default === undefined ? {} : { default: slot.default }),
+      ...(defTrimmed.value === undefined ? {} : { default: defTrimmed.value }),
+      ...(defTrimmed.defaultLength === undefined ? {} : { defaultLength: defTrimmed.defaultLength }),
+      ...(defTrimmed.defaultTruncated === undefined ? {} : { defaultTruncated: true }),
       ...(trimmed.options === undefined ? {} : { options: trimmed.options }),
       ...(trimmed.optionsCount === undefined ? {} : { optionsCount: trimmed.optionsCount }),
       ...(trimmed.optionsTruncated === undefined ? {} : { optionsTruncated: true }),
@@ -103,18 +181,23 @@ function surfaceView(
       ...(slot.hint === undefined ? {} : { hint: slot.hint }),
       group: slot.group,
       ...(slot.secret === true ? { secret: true } : {}),
-    }
-  })
+    })
+  }
+
   return {
     truncatedAnyOptions,
+    truncatedAnyDefaults,
     payload: {
       workflowId: surface.workflowId,
       title: surface.title,
-      description: surface.description,
+      ...(isBrief && surface.description === '' ? {} : { description: surface.description }),
       workflowHash: surface.workflowHash,
-      models: { primary: primary?.name ?? '', kind: primary?.kind ?? '', others: surface.models.filter(model => model !== primary).map(model => model.name) },
+      models: isBrief
+        ? { primary: primary?.name ?? '', kind: primary?.kind ?? '' }
+        : { primary: primary?.name ?? '', kind: primary?.kind ?? '', others: surface.models.filter(model => model !== primary).map(model => model.name) },
       inputs,
-      outputs: surface.outputs,
+      ...(moreInputs.length === 0 ? {} : { moreInputs }),
+      outputs: isBrief ? surface.outputs.map(o => ({ kind: o.kind, count: o.count })) : surface.outputs,
       nodes: surface.meta.nodeCount,
       missingNodes: missing,
     },
@@ -144,14 +227,16 @@ export async function inspectWorkflow(
     return {
       ok: false,
       mode: 'inspect',
-      message: `section 只接受 all / surface / skill / nodes，收到「${rawSection}」。`,
+      message: `section 只接受 all / surface / brief / skill / nodes，收到「${rawSection}」。`,
     }
   }
 
   const nodeId = asString(args.nodeId).trim()
   const explicitRefresh = args.refresh === true
   const includeAllOptions = args.includeAllOptions === true
+  const includeFullDefaults = args.includeFullDefaults === true
   const gate = deps.skillGate ?? getSharedSkillReadGate()
+  const omitNodes = section === 'surface' || section === 'brief'
 
   // `section: 'skill'` / `'nodes'` 与单节点下钻无需触发 /object_info 预检，走轻量直读路径
   if (nodeId === '' && (section === 'skill' || section === 'nodes')) {
@@ -203,7 +288,7 @@ export async function inspectWorkflow(
     const modelHint = absentModels.length > 0
       ? `本机没有：${absentModels.join('、')}。可用的替代：${suggested.join('、') || `（${primary?.kind ?? 'checkpoint'} 一个都没有）`}`
       : ''
-    const view = surfaceView(surface, missing, includeAllOptions)
+    const view = surfaceView(surface, missing, includeAllOptions, includeFullDefaults, section)
     return {
       ok: true,
       mode: 'inspect',
@@ -221,10 +306,15 @@ export async function inspectWorkflow(
       ...(view.truncatedAnyOptions
         ? { optionsHint: `部分枚举选项已裁剪至前 ${OPTION_PREVIEW_LIMIT} 项；查全部模型用 comfyui_workflow({ models: true })，或传 includeAllOptions: true。` }
         : {}),
-      ...(section === 'surface' ? {} : { nodes: nodeList(entry.workflow) }),
-      hint: section === 'surface'
-        ? '已省略节点清单以节省上下文；要看节点列表传 section: "nodes"。'
-        : '要看某个节点的具体参数，用同一个工具加 nodeId。',
+      ...(view.truncatedAnyDefaults
+        ? { defaultsHint: '部分超长字符串默认值已截断预览；传 includeFullDefaults: true 查看全文。' }
+        : {}),
+      ...(omitNodes ? {} : { nodes: nodeList(entry.workflow) }),
+      hint: section === 'brief'
+        ? '已返回紧凑视图；需查看完整约束/枚举/长尾开关传 section: "surface"，查看节点表传 section: "nodes"。'
+        : section === 'surface'
+          ? '已省略节点清单以节省上下文；要看节点列表传 section: "nodes"。'
+          : '要看某个节点的具体参数，用同一个工具加 nodeId。',
     }
   }
 
@@ -281,7 +371,7 @@ export async function inspectWorkflow(
   }
 
   gate.markRead(exec?.sessionId, workflowId, entry.skill?.hash, exec?.contextEpoch)
-  const view = surfaceView(surface, missing, includeAllOptions)
+  const view = surfaceView(surface, missing, includeAllOptions, includeFullDefaults, section)
 
   return {
     ok: true,
@@ -302,9 +392,14 @@ export async function inspectWorkflow(
     ...(view.truncatedAnyOptions
       ? { optionsHint: `部分枚举选项已裁剪至前 ${OPTION_PREVIEW_LIMIT} 项；查全部模型用 comfyui_workflow({ models: true })，或传 includeAllOptions: true。` }
       : {}),
-    ...(section === 'surface' ? {} : { nodes: nodeList(entry.workflow) }),
-    hint: section === 'surface'
-      ? '已省略节点清单以节省上下文；要看节点列表传 section: "nodes"。'
-      : '要看某个节点的具体参数，用同一个工具加 nodeId。',
+    ...(view.truncatedAnyDefaults
+      ? { defaultsHint: '部分超长字符串默认值已截断预览；传 includeFullDefaults: true 查看全文。' }
+      : {}),
+    ...(omitNodes ? {} : { nodes: nodeList(entry.workflow) }),
+    hint: section === 'brief'
+      ? '已返回紧凑视图；需查看完整约束/枚举/长尾开关传 section: "surface"，查看节点表传 section: "nodes"。'
+      : section === 'surface'
+        ? '已省略节点清单以节省上下文；要看节点列表传 section: "nodes"。'
+        : '要看某个节点的具体参数，用同一个工具加 nodeId。',
   }
 }

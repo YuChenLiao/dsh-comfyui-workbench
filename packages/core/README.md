@@ -81,7 +81,7 @@ const tools = createCoreTools(driver, {
 | `./foundation` | Settings (`resolveSettings`), paths, toggles, `resolveDataDir`, `HostContractError`, `WORKBENCH_SKILL_BODY` |
 | `./foundation/prefs` | Browser-safe preference helpers (zero `node:*`) |
 | `./foundation/contract-error` | Browser-safe structured contract error helpers (zero `node:*`) |
-| `./workflow` | Workflow IO inference v2 (`infer.ts`), surface/schema merge, UI→API conversion, variable substitution |
+| `./workflow` | Workflow IO inference v2.1 (`infer.ts`), native `definitions.subgraphs` expansion, dangling-link import guard, `reconcileHistoricalVars`, surface/schema merge, variable substitution |
 | `./comfy` | `ComfyClient`, `ComfySupervisor`, `/ws` progress tracker, `runDoctor`, workflow audit |
 | `./run` | Runner execution state machine, `RunRegistry`, `BatchCollector`, failure policy |
 | `./materials` | `cwb-material-pack/v1` registry, personal materials store, atlas/poses/costumes/characters/Danbooru |
@@ -92,6 +92,14 @@ const tools = createCoreTools(driver, {
 | `./media` | PNG metadata chunk parser (`tEXt`/`zTXt`/`iTXt`), MIME helpers |
 | `./search` | Prefix-fallback keyword search helpers |
 | `./gallery` | NSFW verdict heuristics |
+
+## IO Inference v2.1 Benchmark (60 Real Workflows)
+
+- Outlier 235 KB embedded-lexicon workflow `inspect`: **67,731 tok → 2,232 tok (`surface`) / 913 tok (`brief`)** (**-96.7% ~ -98.7%**)
+- Auto `prompt` slot hit rate (60 real workflows): **44/60 (73.3%) → 50/60 (83.3%)**
+- Small workflows (≤15 nodes, 30 samples) avg `inspect`: **1,093 tok (`all`) → 489 tok (`brief`)** (**-55.3%**, below minified API JSON avg 526 tok)
+- Enabled small workflows ready for one-hop run (`readyToRun: true`): **13/14**
+- 28 enabled workflows `list` payload: **17,623 tok → 9,784 tok (`compact: true`, -44.5%)**
 
 ## Data Notices & License
 

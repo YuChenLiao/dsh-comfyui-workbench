@@ -36,7 +36,7 @@ Works standalone with zero DSH dependency via **[comfyui-workbench-mcp](packages
 
 - **Local ComfyUI**: auto-discovers and lazy-starts local ComfyUI out of the box (or pass `--comfy-url http://127.0.0.1:8188`).
 - **No-GPU Cloud**: pass `--mode cloud` with `CWB_CLOUD_PROVIDER` / `CWB_CLOUD_ENDPOINT` / `CWB_CLOUD_API_KEY` (supports **Comfy Cloud**, **RunningHub**, and custom proxies), or reuse profiles saved in `~/.dsh-comfyui-workbench/cloud-profiles.json`.
-- **Streamable HTTP & IDE Manifests**: run `npx -y comfyui-workbench-mcp --transport http --port 3188 --token <secret>`; ready-to-use configs for Claude Code, Cursor, Antigravity, Codex, and VS Code live in [packages/mcp/manifests/](packages/mcp/manifests/).
+- **Streamable HTTP, Toolset Profiles & IDE Manifests**: run `npx -y comfyui-workbench-mcp --transport http --port 3188 --token <secret>`; pass `--toolset core` (8 tools) or `--toolset lite` (5 tools + compact instructions) on non-lazy MCP clients to cut static schema overhead; ready-to-use configs for Claude Code, Cursor, Antigravity, Codex, and VS Code live in [packages/mcp/manifests/](packages/mcp/manifests/).
 
 ### Option 2 (Full Visual Workbench): Install as a DSH Plugin
 
@@ -115,6 +115,21 @@ flowchart LR
 - **Abort- and timeout-resilient state machine**: An `AbortSignal` or sync `output_timeout` never kills or drops an in-flight ComfyUI job — it preserves active tracking, hands off to background collection (`watcher-pool`), enforces terminal-state monotonicity in `RunRegistry`, and guarantees single-flight download + sidecar provenance.
 - **Unified multi-backend driver contract**: Local ComfyUI, native HTTP/WS clouds (with `apiPrefix`, `/history_v2` / `/api/jobs` fallbacks, and cross-origin `302` auth-header stripping on `/view`), and node-override clouds (`RunningHub` `nodeInfoList`) implement one `WorkbenchDriver` interface verified by shared `driver-contract` and `cloud-e2e-matrix` test suites.
 - **Strict Monorepo boundary gates**: 12 internal `@cwb/core` domains form an acyclic DAG enforced simultaneously by ESLint and `tests/arch.mjs` ([scripts/arch-boundaries.mjs](scripts/arch-boundaries.mjs)). Both `@cwb/core` and the DSH bundle keep zero external runtime dependencies (`@modelcontextprotocol/sdk` is strictly isolated in `packages/mcp`), and local ComfyUI is lazy-started without ever shutting down user-managed instances.
+
+### IO Inference v2.1 & Context Economics (60 Real Workflows)
+
+Measured locally against **60 real ComfyUI API workflows** (30 small ≤15 nodes, 22 medium 16–45 nodes, 8 large/huge 46–247 nodes):
+
+| Metric | Before | After (`v0.11.2`) | Change |
+| --- | --- | --- | --- |
+| Outlier 235 KB embedded-lexicon workflow `inspect` (`civitai-marduk191-animaginexl3-2`) | 67,731 tok | `surface` **2,232 tok** / `brief` **913 tok** | **-96.7% ~ -98.7%** |
+| Auto `prompt` slot hit rate across 60 workflows | 44/60 (73.3%) | **50/60 (83.3%)** | **+6 workflows** |
+| Small workflows (≤15 nodes) `inspect` avg | 1,093 tok (`all`) | **489 tok (`brief`)** | **-55.3%** (below minified API JSON avg 526 tok) |
+| Enabled small workflows eligible for one-hop run (`readyToRun: true`) | N/A (two-hop) | **13/14** | Skips the `inspect` round-trip entirely |
+| 28 enabled workflows `list` payload | 17,623 tok (full) | **9,784 tok (`compact: true`)** | **-44.5%** (+ `limit`/`offset` pagination) |
+| MCP static overhead (non-lazy clients) | 16,885 tok (`full`, 15 tools) | **11,217 tok (`core`, 8 tools)** / **3,764 tok (`lite`, 5 tools)** | **-33.6% / -77.7%** |
+
+> **Honest note**: On tiny ≤15-node templates run only once, the real savings come from skipping `inspect` via `readyToRun: true` and trimming MCP static schemas with `--toolset lite`, not from graph pruning. Across multi-turn runs on larger workflows, IO inference eliminates repeated `/object_info` lookups and cuts output tokens to ~40–120 tokens per `vars` call while keeping `1:N` linked edits and `nodeInfoList` mapping deterministic.
 
 ---
 

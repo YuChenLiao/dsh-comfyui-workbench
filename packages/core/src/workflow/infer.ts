@@ -14,10 +14,33 @@ const INTERNAL_INPUT: RegExp[] = [
   /^(ckpt_name|unet_name|model_name|lora_name|vae_name|control_net_name|clip_name|style_model_name)$/i,
   /^(vae|clip|batch_size|filename_prefix|sampler_state|widgets_values|noise_seed_offset)$/i,
   /^(save_prefix|save_to_comfyui|output_dir|control_after_generate|upload)$/i,
+  /^(Select to add (LoRA|Wildcard)|lora_syntax|wildcard_mode)$/i,
 ]
 
+const LOADER_ENV_INPUT = /^(weight_dtype|dtype|device|device_mode|load_device|offload_device|attention_mode|sage_attention)$/i
+
+/**
+ * 结合节点 `class_type` 判断某个输入是否为底层运行环境或架构常量。
+ * - `Loader` / `Provider` / `TorchCompile` / `PatchModel` 上的设备/精度开关默认隐藏；
+ * - `CLIPLoader` / `DualCLIPLoader` 上的 `type` 为模型架构常量，默认隐藏；
+ * - 若用户或模型在 `.schema.json` 中显式声明，仍会由 `mergeDeclaredVars` 保留。
+ */
+function isInternalNodeInput(classType: string, key: string, node: ApiNode): boolean {
+  if (/(Loader|Provider|TorchCompile|PatchModel)/i.test(classType) && LOADER_ENV_INPUT.test(key)) {
+    return true
+  }
+  if (/CLIPLoader/i.test(classType) && /^type$/i.test(key)) {
+    return true
+  }
+  // ImpactWildcardEncode 同时持有 wildcard_text 与 populated_text 时，后者是展开镜像，跳过以免重复暴露
+  if (key.toLowerCase() === 'populated_text' && typeof node.inputs.wildcard_text === 'string') {
+    return true
+  }
+  return false
+}
+
 const MAX_TRACE_DEPTH = 9
-const TEXT_INPUT_KEY = /^(text|prompt|text_g|text_l|positive|negative|caption|string|clip_l|t5xxl)$/i
+const TEXT_INPUT_KEY = /^(text|prompt|text_g|text_l|positive|negative|caption|string|clip_l|t5xxl|wildcard_text|populated_text)$/i
 const NON_TEXT_BRANCH_KEY = /^(model|clip|vae|latent|latent_image|sigmas|noise|guider|samples|images|pixels|mask)$/i
 
 /** ComfyUI 的连线：`[nodeId, outputIndex]`。 */
@@ -73,7 +96,13 @@ function traceText(
       direct.push({ nodeId, key })
     }
   }
-  if (direct.length > 0) return direct
+  if (direct.length > 0) {
+    // 同一节点同时存在 wildcard_text 与 populated_text 时优先绑定主编辑字段 wildcard_text
+    const hasWildcard = direct.some(item => item.key.toLowerCase() === 'wildcard_text')
+    return hasWildcard
+      ? direct.filter(item => item.key.toLowerCase() !== 'populated_text')
+      : direct
+  }
 
   for (const [key, value] of Object.entries(node.inputs)) {
     if (!isLink(value) || NON_TEXT_BRANCH_KEY.test(key)) continue
@@ -90,23 +119,54 @@ function collectPromptBindings(
   const positive = new Set<string>()
   const negative = new Set<string>()
 
+  const traceInto = (target: Set<string>, link: unknown, skip?: Set<string>): void => {
+    if (link === undefined) return
+    for (const hit of traceText(byId, link)) {
+      const bindKey = `${hit.nodeId}.inputs.${hit.key}`
+      if (skip === undefined || !skip.has(bindKey)) target.add(bindKey)
+    }
+  }
+
+  // 透传管道节点（ToBasicPipe / EditBasicPipe）：直接提取其 positive / negative 分支
+  const tracePipeOrDirect = (link: unknown, kind: 'positive' | 'negative'): void => {
+    if (!isLink(link)) return
+    const srcNode = byId.get(String(link[0]))
+    const srcClass = typeof srcNode?.class_type === 'string' ? srcNode.class_type : ''
+    if (/(ToBasicPipe|EditBasicPipe)/i.test(srcClass) && srcNode !== undefined) {
+      if (kind === 'positive') traceInto(positive, srcNode.inputs.positive)
+      else traceInto(negative, srcNode.inputs.negative, positive)
+      return
+    }
+    if (kind === 'positive') traceInto(positive, link)
+    else traceInto(negative, link, positive)
+  }
+
   for (const [, node] of nodes) {
     const classType = typeof node.class_type === 'string' ? node.class_type : ''
-    if (!/(sampler|guider|fluxguidance)/i.test(classType)) continue
+    const isSamplerOrGuider = /(sampler|guider|fluxguidance)/i.test(classType)
+    const isDetailer = /detailer/i.test(classType)
+    const isBasicPipe = /(ToBasicPipe|EditBasicPipe)/i.test(classType)
+    if (!isSamplerOrGuider && !isDetailer && !isBasicPipe) continue
+
+    if (/dualcfgguider/i.test(classType)) {
+      traceInto(positive, node.inputs.cond1)
+      traceInto(positive, node.inputs.cond2)
+      traceInto(negative, node.inputs.negative, positive)
+      continue
+    }
 
     const posLink = node.inputs.positive ?? (
       /(basicguider|fluxguidance)/i.test(classType) ? node.inputs.conditioning : undefined
     )
     if (posLink !== undefined) {
-      for (const hit of traceText(byId, posLink)) {
-        positive.add(`${hit.nodeId}.inputs.${hit.key}`)
-      }
+      tracePipeOrDirect(posLink, 'positive')
+    } else if (node.inputs.basic_pipe !== undefined) {
+      tracePipeOrDirect(node.inputs.basic_pipe, 'positive')
     }
     if (node.inputs.negative !== undefined) {
-      for (const hit of traceText(byId, node.inputs.negative)) {
-        const key = `${hit.nodeId}.inputs.${hit.key}`
-        if (!positive.has(key)) negative.add(key)
-      }
+      tracePipeOrDirect(node.inputs.negative, 'negative')
+    } else if (node.inputs.basic_pipe !== undefined) {
+      tracePipeOrDirect(node.inputs.basic_pipe, 'negative')
     }
   }
 
@@ -249,6 +309,7 @@ function activeNodesFromOutputs(
 ): Array<[string, ApiNode]> {
   if (outputs.length === 0) return nodes
   const visited = new Set<string>()
+  const missingLinkTargets = new Set<string>()
   const queue = outputs.map(out => out.nodeId)
   while (queue.length > 0) {
     const id = queue.shift()!
@@ -259,9 +320,18 @@ function activeNodesFromOutputs(
     for (const value of Object.values(node.inputs)) {
       if (isLink(value)) {
         const srcId = String(value[0])
+        if (!byId.has(srcId)) {
+          missingLinkTargets.add(srcId)
+          continue
+        }
         if (!visited.has(srcId)) queue.push(srcId)
       }
     }
+  }
+  // 若反向遍历遇到断链（历史残损模板缺中间节点），放弃裁剪以免把上游底模与提示词误判成僵尸节点
+  if (missingLinkTargets.size > 0) {
+    notes.push(`检测到断链（引用了不存在的节点 ${[...missingLinkTargets].slice(0, 5).join('、')}），已跳过孤立节点裁剪以保留上游参数。`)
+    return nodes
   }
   const active = nodes.filter(([id]) => visited.has(id))
   const dropped = nodes.length - active.length
@@ -399,6 +469,7 @@ export function inferSurface(workflow: ApiWorkflow, extraInternal: readonly stri
     for (const [key, value] of Object.entries(node.inputs)) {
       if (isLink(value)) continue
       if (INTERNAL_INPUT.some(pattern => pattern.test(key))) continue
+      if (isInternalNodeInput(classType, key, node)) continue
       if (extraInternal.includes(key)) continue
       const type = typeOf(key, value, classType)
       if (type === undefined) continue

@@ -9,6 +9,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createStandaloneRuntime } from '@cwb/core'
 import type { StandaloneRuntime } from '@cwb/core'
 import { createWorkbenchMcpServer } from './server.js'
+import type { McpToolset } from './server.js'
 
 export interface CliOptions {
   transport: 'stdio' | 'http'
@@ -18,10 +19,18 @@ export interface CliOptions {
   comfyUrl?: string
   mode?: 'local' | 'cloud'
   cloudProfile?: string
+  toolset: McpToolset
   imagePreview: boolean
   configPath?: string
   showVersion: boolean
   showHelp: boolean
+}
+
+function parseToolset(raw: string | undefined): McpToolset {
+  if (raw === undefined || raw.trim() === '') return 'full'
+  const val = raw.trim().toLowerCase()
+  if (val === 'full' || val === 'core' || val === 'lite') return val
+  throw new Error(`不支持的 toolset: ${raw}（仅支持 full | core | lite）`)
 }
 
 export function parseCliArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): CliOptions {
@@ -29,6 +38,7 @@ export function parseCliArgs(argv: readonly string[], env: NodeJS.ProcessEnv = p
     transport: 'stdio',
     host: '127.0.0.1',
     port: 3188,
+    toolset: parseToolset(env.CWB_MCP_TOOLSET),
     imagePreview: false,
     showVersion: false,
     showHelp: false,
@@ -64,6 +74,8 @@ export function parseCliArgs(argv: readonly string[], env: NodeJS.ProcessEnv = p
       opts.mode = val
     } else if (arg === '--cloud-profile') {
       opts.cloudProfile = argv[++i] ?? ''
+    } else if (arg === '--toolset') {
+      opts.toolset = parseToolset(argv[++i])
     } else if (arg === '--config') {
       opts.configPath = argv[++i] ?? ''
     } else if (arg !== undefined && arg.startsWith('-')) {
@@ -98,6 +110,7 @@ function printHelp(): void {
       '  --comfy-url <url>         覆盖本机 ComfyUI 地址',
       '  --mode <local|cloud>      强制运行模式（默认读取配置/激活的云档案）',
       '  --cloud-profile <id>      指定云端档案 ID（来自 ~/.dsh-comfyui-workbench/cloud-profiles.json）',
+      '  --toolset <full|core|lite> 暴露的工具集档位（默认 full=15 工具；core=8；lite=5，亦可用 CWB_MCP_TOOLSET）',
       '  --image-preview           在出图结果附带轻量图片预览块',
       '  --config <path>           指定 config.json 路径',
       '  -v, --version             输出版本号',
@@ -143,7 +156,7 @@ function verifyBearerToken(authHeader: string | undefined, expected: string): bo
 
 export async function startHttpMcpServer(
   runtime: StandaloneRuntime,
-  options: { host: string; port: number; token?: string; imagePreview?: boolean },
+  options: { host: string; port: number; token?: string; imagePreview?: boolean; toolset?: McpToolset },
 ): Promise<{ url: string; port: number; close: () => Promise<void> }> {
   const sessions = new Map<string, { server: ReturnType<typeof createWorkbenchMcpServer>; transport: StreamableHTTPServerTransport }>()
 
@@ -192,6 +205,7 @@ export async function startHttpMcpServer(
     const newId = crypto.randomUUID()
     const mcpServer = createWorkbenchMcpServer(runtime, {
       ...(options.imagePreview === undefined ? {} : { imagePreview: options.imagePreview }),
+      ...(options.toolset === undefined ? {} : { toolset: options.toolset }),
       sessionId: newId,
     })
     transport = new StreamableHTTPServerTransport({
@@ -284,7 +298,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
   process.once('SIGTERM', () => { void shutdown().finally(() => process.exit(0)) })
 
   if (opts.transport === 'stdio') {
-    const server = createWorkbenchMcpServer(runtime, { imagePreview: opts.imagePreview })
+    const server = createWorkbenchMcpServer(runtime, { imagePreview: opts.imagePreview, toolset: opts.toolset })
     const transport = new StdioServerTransport()
     cleanupTransport = async () => {
       await transport.close().catch(() => {})
@@ -299,6 +313,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
     port: opts.port,
     ...(opts.token === undefined ? {} : { token: opts.token }),
     imagePreview: opts.imagePreview,
+    toolset: opts.toolset,
   })
   cleanupTransport = started.close
   console.error(`[comfyui-workbench-mcp] Streamable HTTP listening at ${started.url}`)

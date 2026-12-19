@@ -57,9 +57,10 @@ export function workflowTool(deps: ToolDeps): ToolSpec {
         nodeId: { type: 'string', description: '只看这一个节点（**必须同时给 workflowId**）。' },
         section: {
           type: 'string',
-          enum: ['all', 'surface', 'skill', 'nodes'],
+          enum: ['all', 'surface', 'brief', 'skill', 'nodes'],
           description:
             '配合 workflowId 局部读取以节省上下文：'
+            + '"brief" 紧凑差分视图（省略默认约束、常识旋钮枚举与长尾开关，并解锁门禁）；'
             + '"skill" 只读专属经验与 skillAck（重读或门禁复核首选）；'
             + '"surface" 读输入输出面与经验（省略 nodes 清单）；'
             + '"nodes" 只看节点清单；默认 "all"。',
@@ -67,6 +68,22 @@ export function workflowTool(deps: ToolDeps): ToolSpec {
         includeAllOptions: {
           type: 'boolean',
           description: '槽位枚举（如模型列表）默认裁剪至前 25 项；传 true 返回全量 options。',
+        },
+        includeFullDefaults: {
+          type: 'boolean',
+          description: '超长字符串默认值（如提示词示例或内置词库）默认截断预览；传 true 返回全文。',
+        },
+        compact: {
+          type: 'boolean',
+          description: '列表时设为 true 可省略冗余 inputs 对象数组，仅保留紧凑 varsSummary 与 readyToRun。',
+        },
+        limit: {
+          type: 'integer',
+          description: '列表分页：最多返回多少条（不传则返回全量）。',
+        },
+        offset: {
+          type: 'integer',
+          description: '列表分页：跳过前多少条（默认 0）。',
         },
         audit: { type: 'boolean', description: '体检全库：扫所有模板，报告缺节点与缺模型的情况。**给了它就忽略 workflowId。**' },
         q: { type: 'string', description: '列表时按标题 / 备注 / 模型名过滤（不区分大小写）。' },
@@ -120,7 +137,7 @@ export function workflowTool(deps: ToolDeps): ToolSpec {
         }
       }
 
-      return listWorkflows(deps, args)
+      return listWorkflows(deps, args, exec)
     },
   }
 }

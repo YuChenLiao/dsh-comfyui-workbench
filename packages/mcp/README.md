@@ -48,6 +48,10 @@ npx -y comfyui-workbench-mcp --transport http --host 127.0.0.1 --port 3188 --tok
 - `--comfy-url <url>`
 - `--mode <local|cloud>`
 - `--cloud-profile <id>`
+- `--toolset <full|core|lite>` (or `CWB_MCP_TOOLSET`, default `full`):
+  - `full`: 15 tools (~16.9k static tok on non-lazy clients)
+  - `core`: 8 workflow/run/edit/node-search tools (~11.2k static tok, -33.6%)
+  - `lite`: 5 essential tools + compact instructions (~3.8k static tok, -77.7%; full guide stays at `cwb://skill/workbench`)
 - `--image-preview`
 - `--config <path>`
 - `-v, --version`, `-h, --help`

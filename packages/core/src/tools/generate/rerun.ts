@@ -23,7 +23,7 @@ import type { ToolDeps, ToolSpec } from '../types.js'
 import { resolveOutputDir } from '../../foundation/paths.js'
 import type { RunOutcome } from '../../run/index.js'
 import { BatchCollector, BG_WATCH_MAX_MS, finalStateOf, promptIdOf, recordArtifacts, settleRunError, sweepRun, watchRun } from '../../run/index.js'
-import { getSharedSkillReadGate } from '../../workflow/index.js'
+import { getSharedSkillReadGate, reconcileHistoricalVars } from '../../workflow/index.js'
 import { attachDriverBackground, shouldUseDriverRuns, submitViaDriver } from './driver-bg.js'
 import { loadWorkflowForBatch } from './run.js'
 
@@ -183,7 +183,9 @@ export function rerunTool(deps: ToolDeps): ToolSpec {
         && sidecar.workflowHash !== ''
         && sidecar.workflowHash !== loaded.surface.workflowHash
 
-      const baseVars: Record<string, unknown> = { ...(sidecar.vars ?? {}) }
+      const rawBaseVars: Record<string, unknown> = { ...(sidecar.vars ?? {}) }
+      const reconciledBase = reconcileHistoricalVars(loaded.surface.inputs, rawBaseVars)
+      const baseVars = reconciledBase.vars
       const overrides = asRecord(args.vars)
       const merged: Record<string, unknown> = { ...baseVars, ...overrides }
 

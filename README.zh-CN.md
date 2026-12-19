@@ -36,7 +36,7 @@
 
 - **本机 ComfyUI**：开箱自动探测并按需懒拉起本机实例（也可用 `--comfy-url http://127.0.0.1:8188` 指定）。
 - **无显卡云端模式**：传 `--mode cloud` 并配置 `CWB_CLOUD_PROVIDER` / `CWB_CLOUD_ENDPOINT` / `CWB_CLOUD_API_KEY`（支持 **Comfy Cloud**、**RunningHub** 与自定义 GPU 反代），或自动复用 `~/.dsh-comfyui-workbench/cloud-profiles.json` 中的多档案配置。
-- **Streamable HTTP 与多平台清单**：支持 `npx -y comfyui-workbench-mcp --transport http --port 3188 --token <secret>`；Claude Code / Cursor / Antigravity / Codex / VS Code 现成配置模板见 [packages/mcp/manifests/](packages/mcp/manifests/)。
+- **Streamable HTTP、工具集分档与多平台清单**：支持 `npx -y comfyui-workbench-mcp --transport http --port 3188 --token <secret>`；在非懒加载 MCP 宿主中可传 `--toolset core`（8 工具）或 `--toolset lite`（5 工具 + 精简指令）降低静态起步税；Claude Code / Cursor / Antigravity / Codex / VS Code 现成配置模板见 [packages/mcp/manifests/](packages/mcp/manifests/)。
 
 ### 方式二（完整可视化工作台）：作为 DSH 插件安装
 
@@ -115,6 +115,21 @@ flowchart LR
 - **抗中断与超时的执行状态机**：客户端 `AbortSignal` 取消或下载阶段 `output_timeout` 绝不丢弃在途任务——保留活跃追踪并自动移交后台收图池（`watcher-pool`），配合 `RunRegistry` 终态单调防回退、单飞收集与 `<file>.json` sidecar 溯源，避免重复下载和状态回滚。
 - **统一多端驱动契约**：本机直连、原生云端协议（支持 `apiPrefix`、`/history_v2` + `/api/jobs` 兜底与 `/view` 302 跨域剥离鉴权头）以及节点覆写型云端（`RunningHub` `nodeInfoList`）共用同一套 `WorkbenchDriver` 抽象，并由 `driver-contract` 与 `cloud-e2e-matrix` 契约测试矩阵联合兜底。
 - **严格的 Monorepo 边界门禁**：`@cwb/core` 内部 12 域单向 DAG 约束由 ESLint 与 `tests/arch.mjs`（[scripts/arch-boundaries.mjs](scripts/arch-boundaries.mjs)）双重锁死；`@cwb/core` 与 DSH 根包保持零外部运行时依赖（`@modelcontextprotocol/sdk` 严格隔离在 `packages/mcp`），本机 ComfyUI 采用按需懒拉起且永不关闭用户手动启动的外部实例。
+
+### IO 反推 v2.1 与 Token 经济性实测（60 份真实工作流）
+
+基于本机 **60 份真实 ComfyUI API 工作流**实测（小型 ≤15 节点 30 份、中型 16–45 节点 22 份、大型/超大型 46–247 节点 8 份）：
+
+| 指标 | 优化前 | 优化后（`v0.11.2`） | 变化 |
+| --- | --- | --- | --- |
+| 235 KB 内置词库异常模板单次 `inspect`（`civitai-marduk191-animaginexl3-2`） | 67,731 tok | `surface` **2,232 tok** / `brief` **913 tok** | **-96.7% ~ -98.7%** |
+| 60 份样本 `prompt` 槽位自动命中率 | 44/60 (73.3%) | **50/60 (83.3%)** | **+6 份真实工作流** |
+| 30 份小型工作流（≤15 节点）`inspect` 均值 | 1,093 tok (`all`) | **489 tok (`brief`)** | **-55.3%**（已低于压缩 API JSON 均值 526 tok） |
+| 启用小工作流可一跳直跑（`readyToRun: true`） | 无标记（两跳） | **13/14** | 直接省去整轮 `inspect` 往返 |
+| 28 份启用模板 `list` 总体积 | 17,623 tok（全量） | **9,784 tok（`compact: true`）** | **-44.5%**（可叠加 `limit`/`offset` 分页） |
+| MCP 静态起步税（非懒加载宿主） | 16,885 tok（`full`, 15 工具） | **11,217 tok（`core`, 8 工具）** / **3,764 tok（`lite`, 5 工具）** | **-33.6% / -77.7%** |
+
+> **客观说明**：在 ≤15 节点小工作流单次出图场景下，主要收益来自 `readyToRun: true` 免 `inspect` 一跳直跑与 `--toolset lite` 削减静态工具税，而非图裁剪；在复杂工作流多轮调参/扫参场景下，IO 反推把 `/object_info` 消解留在内存，并让每次提交的 Output Tokens 稳定在 ~40–120 tokens（同时保证 `1:N` 联动绑定与 RunningHub `nodeInfoList` 映射不出错）。
 
 ---
 

@@ -113,6 +113,51 @@ function coerce(slot: IOSlot, value: unknown): string | number | boolean {
   throw new VariableError('variable_type', `参数 ${slot.name} 需要字符串，收到 ${JSON.stringify(value)}。`, { slot: slot.name })
 }
 
+/** 历史变量兼容映射结果（仅用于 sidecar / preset 铺底层）。 */
+export interface ReconciledVars {
+  vars: Record<string, unknown>
+  /** 从旧名自动迁移至新槽位名的提示列表。 */
+  migrated: string[]
+  /** 已从历史记录中安全剥离的过时/内部键名。 */
+  dropped: string[]
+}
+
+/**
+ * 兼容历史 `sidecar.vars` 与 `preset`：
+ * - 已存在于 `slots` 的键原样保留；
+ * - 未知键若能唯一匹配某个槽位 `bind` 结尾 `.inputs.<oldKey>` 且新槽位尚未赋值，自动迁移；
+ * - 其余因反推规则升级而被过滤的旧内部键安全剥离（绝不用于模型显式传入的 `args.vars`）。
+ */
+export function reconcileHistoricalVars(
+  slots: readonly IOSlot[],
+  historicalVars: Record<string, unknown>,
+): ReconciledVars {
+  const known = new Set(slots.map(slot => slot.name))
+  const vars: Record<string, unknown> = {}
+  const migrated: string[] = []
+  const dropped: string[] = []
+
+  for (const [key, value] of Object.entries(historicalVars)) {
+    if (known.has(key)) {
+      vars[key] = value
+      continue
+    }
+    const suffix = `.inputs.${key}`
+    const candidates = slots.filter(slot => bindTargetsOf(slot.bind).some(target => target.endsWith(suffix)))
+    if (candidates.length === 1) {
+      const targetName = candidates[0]!.name
+      if (!(targetName in historicalVars) && !(targetName in vars)) {
+        vars[targetName] = value
+        migrated.push(`${key}→${targetName}`)
+        continue
+      }
+    }
+    dropped.push(key)
+  }
+
+  return { vars, migrated, dropped }
+}
+
 /**
  * 把变量应用进工作流的一个副本。
  *

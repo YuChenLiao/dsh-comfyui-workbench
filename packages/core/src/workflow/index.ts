@@ -6,7 +6,7 @@
  */
 export { detectFormat, formatHint } from './detect.js'
 export { convertUiToApi } from './from-ui.js'
-export type { UiConversion } from './from-ui.js'
+export type { DanglingLink, UiConversion } from './from-ui.js'
 export type { WorkflowFormat } from './detect.js'
 export { inferSurface } from './infer.js'
 export type { Inferred } from './infer.js'
@@ -71,8 +71,8 @@ export {
   writeWorkflow,
 } from './store.js'
 export type { WorkflowEntry } from './store.js'
-export { applyVariables, bindTargetsOf, matchesBind, VariableError } from './variables.js'
-export type { AppliedVariables, VariableErrorCode } from './variables.js'
+export { applyVariables, bindTargetsOf, matchesBind, reconcileHistoricalVars, VariableError } from './variables.js'
+export type { AppliedVariables, ReconciledVars, VariableErrorCode } from './variables.js'
 export type {
   ApiNode,
   ApiWorkflow,
