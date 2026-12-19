@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## 0.11.2 — 2026-12-19
+
+完成 IO 反推引擎 v2.1 生态补强、紧凑模型视图与小工作流一跳直跑、历史兼容垫片，以及 MCP `--toolset` 分档减税。
+
+### IO 反推 v2.1 与历史兼容
+
+- **原生 Subgraph 展开与断链入库守卫**：[from-ui.ts](packages/core/src/workflow/from-ui.ts) 支持递归展开 ComfyUI `definitions.subgraphs`（上限 4 层）并返回诊断字段 `skippedTypes` 与 `danglingLinks`；[store.ts](packages/core/src/workflow/store.ts) `importWorkflowValue` 默认拒绝将活跃输出链路存在悬空连线的 UI 转换写入残损模板（保留可选 `allowBrokenLinks: true`）；[infer.ts](packages/core/src/workflow/infer.ts) 在历史断链模板上跳过孤立节点裁剪以保留上游底模与提示词。
+- **第三方节点回溯与噪声键过滤**：`infer.ts` 补强 `ImpactWildcardEncode`（`wildcard_text` 优先于 `populated_text`）、`DualCFGGuider`、`ToBasicPipe` / `EditBasicPipe` 提示词回溯，新增 `isInternalNodeInput` 过滤 Loader 底层环境键、`CLIPLoader.type` 及 `"Select to add (LoRA|Wildcard)"` 等 UI 伪控件（`.schema.json` 显式声明优先）。60 份真实工作流 `prompt` 识别率由 44/60 提升至 **50/60**。
+- **历史 Sidecar 与 Preset 兼容垫片**：[variables.ts](packages/core/src/workflow/variables.ts) 新增 `reconcileHistoricalVars`，接入 `comfyui_run`（`preset` 铺底）与 `comfyui_rerun`（`sidecar.vars` 铺底），自动迁移唯一 `bind` 匹配的旧键并剥离已过滤旧键；显式传入的 `args.vars` 仍保持严格 `variable_unknown` 校验。
+
+### 紧凑模型视图与 MCP 工具集分档
+
+- **超长 `default` 截断与 `section: "brief"`**：[workflow-inspect.ts](packages/core/src/tools/generate/workflow-inspect.ts) 对字符串 `default` 默认截断预览（常规 240 字符、`brief` 120 字符，传 `includeFullDefaults: true` 还原全文）；新增 `section: "brief"` 差分紧凑视图（省略默认约束与常识旋钮枚举数组，折叠长尾开关至 `moreInputs`，并正常解锁 `SkillReadGate`）。235 KB 内置词库异常模板单次 `inspect` 由 67,731 tok 降至 `surface` **2,232 tok** / `brief` **913 tok**；30 份小型工作流 `brief` 均值降至 **489 tok**。
+- **列表一跳直跑与分页**：[workflow-list.ts](packages/core/src/tools/generate/workflow-list.ts) 保持全部既有契约字段不变，增量新增 `varsSummary` 与 `readyToRun`（对齐 `SkillReadGate`），裁剪超出 5 项的 `models.others`，并支持 `compact: true` 与 `limit` / `offset` 分页。28 份启用模板 `list` 总体积由 17,623 tok 降至 **9,784 tok**（`compact: true`），启用小工作流 **13/14** 支持免 `inspect` 一跳直跑。
+- **MCP `--toolset <full|core|lite>`**：[packages/mcp/src/cli.ts](packages/mcp/src/cli.ts) 与 [server.ts](packages/mcp/src/server.ts) 新增工具集分档（及 `CWB_MCP_TOOLSET`），默认保持 `full`（15 工具，~16.9k static tok）；`core`（8 工具，~11.2k tok，-33.6%）；`lite`（5 工具 + 精简 `WORKBENCH_LITE_SKILL_BODY`，~3.8k tok，-77.7%，完整手册仍保留在 `cwb://skill/workbench`）。
+
 ## 0.11.1 — 2026-12-16
 
 知识层与文档全面对齐 `v0.11`、补齐音频一等输入与自动上传、封死异步提交后 `wait_agent` 卡死隐患，并完成公网→内网 SSRF 守卫、Windows 8.3 短路径授权根因修复与双平台 CI 建设。

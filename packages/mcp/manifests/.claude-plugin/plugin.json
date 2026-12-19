@@ -1,6 +1,6 @@
 {
   "name": "comfyui-workbench",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "description": "Drive local or cloud ComfyUI workflows, presets, assets, and material packs from Claude Code",
   "skills": "../../SKILL.md",
   "mcpServers": "./.mcp.json"

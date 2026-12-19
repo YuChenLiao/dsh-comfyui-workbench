@@ -62,9 +62,9 @@ function resolvePackageVersion(): string {
   try {
     const pkgPath = new URL('../package.json', import.meta.url)
     const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: unknown }
-    return typeof parsed.version === 'string' ? parsed.version : '0.11.1'
+    return typeof parsed.version === 'string' ? parsed.version : '0.11.2'
   } catch {
-    return '0.11.1'
+    return '0.11.2'
   }
 }
 
