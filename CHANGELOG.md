@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## 0.11.3 — 2026-12-20
+
+收敛 `RunRegistry` 的状态机、续查回填与同进程事件契约，补齐本机与两类云驱动在记录被清理后的状态一致性。
+
+### 注册表状态机与事件
+
+- **显式 6×6 状态转移表**：[record-schema.ts](packages/core/src/run/record-schema.ts) 集中定义进程内合法转移，堵住 `running → queued` 的迟到排队快照、`done → failed/cancelled` 与 `failed → cancelled` 的回退；`failed / cancelled → done` 保留凭新证据升级。`unknown → running/queued` 自动清理旧 `error`、`finishedAt`、`stale` 与无新值的排队/进度字段；[driver-bg.ts](packages/core/src/tools/generate/driver-bg.ts) 的晚到异常在记录已终态后不再写状态、发失败通知或二次结算收集器。
+- **保留 `unknown` 既有契约**：明确为“本次自动观察已结束、结果尚未证实为终态”，保留 `finishedAt` 供 `comfyui_runs` 冻结耗时与 `ToolRunCard` 停表，同时允许续查恢复。跨进程 `flush()` 合并仍独立沿用终态优先 / `done` 优先规则。
+- **新增 `RunRegistry.upsert()` 全驱动回填**：本机 `run.ts`、标准协议云 / 反代云 `shared-ops.ts` 与 RunningHub `runninghub-tasks.ts` 的续查（含 pending）在记录缺失时按白名单补建并还原提交时刻；`update()` 也执行运行时字段白名单，禁止覆写身份与 `submittedAt`。200 条全活跃时拒绝历史终态回填，不挤掉正在跑的任务。
+- **新增 `RunRegistry.subscribe()`**：[events.ts](packages/core/src/run/events.ts) 提供 `submit / update / preview / preview_dropped / evict / clear` 同步事件，记录与预览字节均为不可变快照，字段级去重、listener 错误隔离、退订幂等与重入安全；预览在终态 / `unknown` 自动清理时闭合发 `preview_dropped`。仅覆盖同进程；DSH 浏览器的 HTTP 轮询边界保持不变。
+
 ## 0.11.2 — 2026-12-19
 
 完成 IO 反推引擎 v2.1 生态补强、紧凑模型视图与小工作流一跳直跑、历史兼容垫片，以及 MCP `--toolset` 分档减税。

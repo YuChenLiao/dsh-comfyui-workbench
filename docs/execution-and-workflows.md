@@ -160,11 +160,42 @@ flowchart LR
    - **标准协议云（`CloudComfyDriver`）**：对接 Comfy Cloud 官方云（`comfy-cloud`，默认 `X-API-Key` + `/api` 前缀）与仙宫云 / AutoDL / RunPod 等反代镜像（`custom-comfy`），复用 `ComfyClient` + `fetchViewWithSafeRedirects`（跨域 302 下载自动剥离鉴权头防密钥泄漏），具备 `objectInfo / graphEdit / wsPreview / workflowBundle` 全能力（`localService: false`）。
    - **节点覆写云（`RunningHubDriver`）**：五项本机/图能力均为 `false`；按模板 `<id>.meta.json` 中的 `cloud.webappId` > `cloud.workflowId` > 档案 `defaultAppId` 路由，通过 `buildNodeInfoList()` 把 `vars` 按 `IOSlot.bind`（含 1:N 数组）展开为 `nodeInfoList`，图片/蒙版槽自动经授权校验后预上传至 `/task/openapi/upload`，产物下载后经 `saveExternalArtifacts()` 落盘并写标准 sidecar。
    - **后台接管统一收口**：非本机或无 `/object_info` 驱动经 `submitViaDriver` / `pollViaDriver` / `attachDriverBackground`（`driver-bg.ts`）统一接管后台轮询、取消中断、索引登记与批次汇总。
-2. **终态单调性与多写入者 `RunRegistry` 合并隔离（`run/registry.ts`）**：
-   - `RunRegistry` 对状态转移施加单调收敛门禁：已进入终态（`done` / `failed` / `cancelled`）的记录绝不被晚到的 `running` / `queued` / `unknown` 事件回退或覆盖；
+2. **状态机与多写入者 `RunRegistry` 合并隔离（`run/registry.ts`）**：
+   - 进程内状态转移由显式 6×6 表约束（见 2.7）：`done` 只允许保持 `done`；`failed` / `cancelled` 仅允许凭新产物升级为 `done`，不接受迟到的活跃态或降级终态；
    - 落盘 `runs.json` 使用按进程隔离的临时文件 + 原子 `rename`，并在 `flush()` 前与磁盘现存记录按 `promptId` 合并，防止 DSH 与 MCP 并发写入互相抹掉记录。
 3. **多图去重重跑与副图反查（`run/artifacts.ts` / `tools/generate/rerun.ts`）**：
    - 单次运行产出多图时，`collectArtifacts` 仅对主图写 `<主图>.json` sidecar 并在 `artifacts[]` 记录全部产物；再次收图惰性按需读 sidecar 避免全目录扫盘；
    - `comfyui_rerun` 传入第 2..N 张副图路径时，按「完整路径精确匹配优先 → 文件名兜底」从主图 sidecar 反查运行参数，保证换图重跑不串参数。
 
 > 后台 `watchRun` / `sweepRun` / `BatchCollector` / `attachDriverBackground` 默认最长盯守预算与 `sweepBudgetOf(timeoutMs)` 下限均统一为 `BG_WATCH_MAX_MS = SWEEP_MIN_BUDGET_MS = 60 分钟`（`Math.max(60 * 60_000, timeoutMs)`），防止长耗时高清/视频任务或连续多张排队被提前截断为 `unknown`。后台主动提醒由 `notifyMode` 控制（默认 `off` 静默后台收图，绝不主动唤醒对话）。
+
+### 2.7 `RunRegistry` 状态机、续查补建与事件订阅
+
+1. **进程内显式 6×6 状态转移表**（[record-schema.ts](../packages/core/src/run/record-schema.ts) `canTransitionRunState`）：
+
+   | 当前 → 目标 | queued | running | done | failed | cancelled | unknown |
+   | --- | --- | --- | --- | --- | --- | --- |
+   | queued | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+   | running | — | ✓ | ✓ | ✓ | ✓ | ✓ |
+   | unknown | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+   | done | — | — | ✓ | — | — | — |
+   | failed | — | — | ✓ | ✓ | — | — |
+   | cancelled | — | — | ✓ | — | ✓ | — |
+
+   - `running → queued` 被拒绝，防止 WS 进度已推进后被迟到的 `/queue` pending 快照拉回排队。`failed → done` 与 `cancelled → done` 是证据升级：重试耗尽的 `no_output` / `output_unreadable`、修复鉴权后的续查、或中断没赶上的已落盘产物都可凭新结果收敛为 `done`。`done` 不接受任何回退或另一终态。
+   - `update()` 在没有传入 `state` 时不做状态转移，但仍拦截终态上只含 `progress` / `queuePosition` / `startedAt` 的迟到心跳，允许补写 `artifacts` 等结果字段。
+   - `unknown` 的语义是**本次自动观察已结束，但结果尚未证实为终态**。超时写 `unknown` 时保留 `finishedAt`（最后一次停止观察的时刻），保证 `comfyui_runs` 的耗时冻结且 `ToolRunCard` 按既有契约停表；后续续查仍可按上表恢复为 `running` / `queued` 或升级为终态。`unknown → running/queued` 时由 `update()` 统一清掉旧 `error`、`finishedAt`、`stale`，无新值时也清掉旧 `queuePosition` / `progress`。
+   - 这套表只约束**进程内 `update()`**。`flush()` 的跨进程磁盘合并继续采用独立的「终态优先 / `done` 优先」规则，不回灌到内存；外部进程写入也不会触发内存事件。
+   - `driver-bg.ts` 的晚到异常收口先检查注册表是否已是 `done` / `failed` / `cancelled` 或 `isDriverRunSettled`；已收敛时同时跳过状态写入、失败通知与收集器第二次 `settle()`。
+
+2. **续查缺失记录的全驱动补建**（[registry.ts](../packages/core/src/run/registry.ts) `RunRegistry.upsert`）：
+   - 记录被 `MAX_RECORDS = 200` 淘汰或 `runs.json` 被清后，本机 `comfyui_run` 续查（done / failed / pending）以及标准协议云、反代云、RunningHub 的 `poll` 都通过 `upsert(promptId, workflowId, patch, options?)` 写回真实观测。记录存在时与 `update()` 同路径；不存在时先建最小骨架再应用同一状态机。
+   - `RunRecordPatch` 是窄字段类型，且 `update()` / `upsert()` 运行时只拷贝白名单字段（`state / batchId / callId / startedAt / finishedAt / queuePosition / progress / artifacts / error / stale`）；`promptId / workflowId / seq / submittedAt` 只能由注册表维护，JS 调用方伪造也不会覆盖。
+   - 补建时间优先用 `PendingContext.submittedAt`；没有时用 `finishedAt - outcome.durationMs` 还原，仍拿不到才用当前时间，避免把旧终态记成“刚提交、耗时 0”。
+   - 注册表已满 200 条且全部是 `queued/running` 时，历史终态 / `unknown` 回填直接返回 `false`，不挤掉活跃任务；新的活跃回填沿用 `trim()` 的既有兜底（优先淘汰非活跃，极端全活跃时以新活跃换最老活跃）。正常运行中的 `pending` 续查会先写入活跃记录，使后台 watcher 后续状态能落到同一条目。
+
+3. **同进程运行事件订阅**（[events.ts](../packages/core/src/run/events.ts) `RunRegistry.subscribe(listener)`）：
+   - 公开事件：`submit`、`update`、`preview`、`preview_dropped`、`evict`、`clear`。`subscribe()` 返回幂等退订函数；`update()` 按字段值比较，重复写相同内容或被状态机/终态守卫拒绝时不发事件、不置 dirty。`trim()` 淘汰记录发 `evict`；`dropPreview()` 或进入 `done/failed/cancelled/unknown` 自动清缓存时，原本存在预览帧才发 `preview_dropped`。
+   - `record` 是深拷贝快照（进度、产物、错误全部复制），`preview.bytes` 传拷贝；多个 listener 各拿独立事件副本，回调内修改不会污染注册表或影响其他 listener。
+   - 派发同步进行并对当前 listener 集合拍快照：回调内退订/新增只影响下一次派发；重入 `update()` 按自然同步调用顺序执行。单个 listener 抛错被 `try/catch` 吞掉，不影响其他 listener、落盘与内存状态。
+   - **边界**：事件只覆盖同进程内存变化；现有 DSH 浏览器 `ToolRunCard` 仍走 `/run-status` `/run-preview` HTTP 轮询，需宿主另行接 SSE/WS。跨进程共享 `runs.json` 的文件写入不承诺实时推送。
