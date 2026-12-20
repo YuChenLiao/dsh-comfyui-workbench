@@ -35,6 +35,7 @@ export type {
 } from './runner.js'
 export { canTransitionRunState, RunRegistry } from './registry.js'
 export type { RunRecord, RunRecordPatch, RunState } from './registry.js'
+export type { RunRegistryEvent, RunRegistryListener } from './events.js'
 export { applyOverrides, overrideNotes } from './overrides.js'
 export type { OverrideOutcome } from './overrides.js'
 export { attachPromptId, BG_WATCH_MAX_MS, codeOf, codeOrDefault, finalStateOf, giveUpMessage, isFatalRunError, isRetryable, promptIdOf, settleRunError, SWEEP_MIN_BUDGET_MS, sweepBudgetOf, TRANSIENT_FINAL_STATE, TRANSIENT_LIMIT } from './policy.js'

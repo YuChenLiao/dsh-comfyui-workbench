@@ -18,34 +18,15 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
-/** 一条运行的状态。 */
-export type RunState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'unknown'
+import { RunEventHub, snapshotRunRecord } from './events.js'
+import type { RunRegistryListener } from './events.js'
+import { canTransitionRunState, pickRunRecordPatch, RUN_STATES } from './record-schema.js'
+import type { RunRecordPatch, RunState } from './record-schema.js'
 
-const RUN_STATES: readonly RunState[] = ['queued', 'running', 'done', 'failed', 'cancelled', 'unknown']
-const ALL_STATES: ReadonlySet<RunState> = new Set(RUN_STATES)
-
-/**
- * 进程内状态转移表。
- *
- * 不是所有“终态”都必须吸收：`failed` 可能是重试耗尽或鉴权失败，后续拿到了
- * 真实产物仍应升级为 `done`；`unknown` 只是本次观察结束，新证据可以恢复活跃态。
- * 反过来，`running` 不能被迟到的 `/queue` pending 快照拉回 `queued`，已经确认的
- * `done` 也不能被另一条路径的失败回写覆盖。
- */
-const ALLOWED_RUN_TRANSITIONS: Record<RunState, ReadonlySet<RunState>> = {
-  queued: ALL_STATES,
-  running: new Set<RunState>(['running', 'done', 'failed', 'cancelled', 'unknown']),
-  unknown: ALL_STATES,
-  done: new Set<RunState>(['done']),
-  failed: new Set<RunState>(['failed', 'done']),
-  cancelled: new Set<RunState>(['cancelled', 'done']),
-}
-
-/** 判断一个状态转移是否符合 RunRegistry 的单调契约。 */
-export function canTransitionRunState(current: RunState, next: RunState): boolean {
-  return ALLOWED_RUN_TRANSITIONS[current]?.has(next) === true
-}
+export { canTransitionRunState } from './record-schema.js'
+export type { RunRecordPatch, RunState } from './record-schema.js'
 
 /** 缓存的一帧预览图（内存态，不落盘）。 */
 export interface CachedPreview {
@@ -103,33 +84,6 @@ export interface RunRecord {
   error?: { code: string; message: string; kind?: string }
   /** 进程重启后从盘上读回的、当时还在跑的那些 —— 状态已不可知。 */
   stale?: boolean
-}
-
-/** 调用方可写的运行字段；身份与登记时间只能由 RunRegistry 自己维护。 */
-export type RunRecordPatch = Omit<Partial<RunRecord>, 'promptId' | 'workflowId' | 'seq' | 'submittedAt'>
-
-const RUN_RECORD_PATCH_FIELDS: readonly (keyof RunRecordPatch)[] = [
-  'state',
-  'batchId',
-  'callId',
-  'startedAt',
-  'finishedAt',
-  'queuePosition',
-  'progress',
-  'artifacts',
-  'error',
-  'stale',
-]
-
-/** 运行时白名单：即使 JS 调用方强传身份字段，也不能污染内部记录。 */
-function pickRunRecordPatch(patch: object): RunRecordPatch {
-  const source = patch as Record<string, unknown>
-  const clean: Record<string, unknown> = {}
-  for (const field of RUN_RECORD_PATCH_FIELDS) {
-    if (Object.prototype.hasOwnProperty.call(source, field)) clean[field] = source[field]
-  }
-  if (clean.state === undefined) delete clean.state
-  return clean as RunRecordPatch
 }
 
 /** 最多保留多少条。更早的丢弃，避免 runs.json 无限增长。 */
@@ -218,6 +172,7 @@ export class RunRegistry {
    * 写盘纯属浪费；而且它是"此刻正在画什么"的瞬时信息，重启后毫无意义。
    */
   private readonly previews = new Map<string, CachedPreview>()
+  private readonly events = new RunEventHub()
 
   /**
    * @param outputDir - 会话产物目录（写 `<dir>/runs.json`）。不传则纯内存。
@@ -272,6 +227,7 @@ export class RunRegistry {
     for (const record of [...finished, ...active].slice(0, Math.max(0, need))) {
       this.records.delete(record.promptId)
       this.previews.delete(record.promptId)
+      if (this.events.hasListeners) this.events.emit({ kind: 'evict', promptId: record.promptId, reason: 'trim' })
     }
   }
 
@@ -340,7 +296,7 @@ export class RunRegistry {
    */
   submit(promptId: string, workflowId: string, batchId?: string, callId?: string): void {
     this.trim()
-    this.records.set(promptId, {
+    const record: RunRecord = {
       promptId,
       workflowId,
       seq: this.nextSeq++,
@@ -348,9 +304,11 @@ export class RunRegistry {
       submittedAt: Date.now(),
       ...(batchId === undefined ? {} : { batchId }),
       ...(callId === undefined || callId === '' ? {} : { callId }),
-    })
+    }
+    this.records.set(promptId, record)
     this.dirtyIds.add(promptId)
     this.scheduleFlush()
+    if (this.events.hasListeners) this.events.emit({ kind: 'submit', promptId, record: snapshotRunRecord(record) })
   }
 
   /**
@@ -381,12 +339,19 @@ export class RunRegistry {
       if (!Object.prototype.hasOwnProperty.call(clean, 'queuePosition')) delete current.queuePosition
       if (!Object.prototype.hasOwnProperty.call(clean, 'progress')) delete current.progress
     }
+    const before = structuredClone(current)
     Object.assign(current, clean)
+    if (isDeepStrictEqual(before, current)) return
     this.dirtyIds.add(promptId)
     // 进终态就丢掉预览帧：再没有谁会看"上一张已经画完的中间态"。
     const state = current.state
-    if (state === 'done' || state === 'failed' || state === 'cancelled' || state === 'unknown') this.previews.delete(promptId)
+    const previewDropped = (state === 'done' || state === 'failed' || state === 'cancelled' || state === 'unknown')
+      && this.previews.delete(promptId)
     this.scheduleFlush()
+    if (this.events.hasListeners) {
+      this.events.emit({ kind: 'update', promptId, record: snapshotRunRecord(current) })
+      if (previewDropped) this.events.emit({ kind: 'preview_dropped', promptId })
+    }
   }
 
   /**
@@ -428,6 +393,9 @@ export class RunRegistry {
       submittedAt,
     })
     this.dirtyIds.add(promptId)
+    if (this.events.hasListeners) {
+      this.events.emit({ kind: 'submit', promptId, record: snapshotRunRecord(this.records.get(promptId)!) })
+    }
     if (Object.keys(clean).length > 0) this.update(promptId, clean)
     else this.scheduleFlush()
     return true
@@ -447,7 +415,16 @@ export class RunRegistry {
     if (!this.records.has(promptId)) return
     // 空帧或超过上限（2 MB）的异常帧直接丢弃，不占内存。
     if (bytes.byteLength === 0 || bytes.byteLength > MAX_PREVIEW_BYTES) return
-    this.previews.set(promptId, { mime, bytes, at: Date.now(), seq: this.nextPreviewSeq++ })
+    const entry = { mime, bytes, at: Date.now(), seq: this.nextPreviewSeq++ }
+    this.previews.set(promptId, entry)
+    if (this.events.hasListeners) {
+      this.events.emit({
+        kind: 'preview',
+        promptId,
+        record: snapshotRunRecord(this.records.get(promptId)!),
+        preview: { mime, seq: entry.seq, bytes: new Uint8Array(bytes) },
+      })
+    }
   }
 
   /**
@@ -461,7 +438,14 @@ export class RunRegistry {
 
   /** 丢弃某条运行的预览帧（运行结束时）。 */
   dropPreview(promptId: string): void {
-    this.previews.delete(promptId)
+    if (this.previews.delete(promptId) && this.events.hasListeners) {
+      this.events.emit({ kind: 'preview_dropped', promptId })
+    }
+  }
+
+  /** 订阅同进程内的运行状态/预览变化；返回幂等退订函数。 */
+  subscribe(listener: RunRegistryListener): () => void {
+    return this.events.subscribe(listener)
   }
 
   /** 查询一条。 */
@@ -499,5 +483,6 @@ export class RunRegistry {
     this.previews.clear()
     this.dirtyIds.clear()
     this.dirty = false
+    if (this.events.hasListeners) this.events.emit({ kind: 'clear' })
   }
 }
