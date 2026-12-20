@@ -204,6 +204,12 @@ export function attachPromptId<T>(error: T, promptId: string): T {
 
 export interface SettleErrorRegistry {
   update: (promptId: string, patch: object) => void
+  upsert?: (
+    promptId: string,
+    workflowId: string,
+    patch: object,
+    options?: { submittedAt?: number; durationMs?: number },
+  ) => boolean
 }
 
 export type SettleErrorResult = 'active' | 'failed' | 'cancelled' | 'unknown'
@@ -219,7 +225,12 @@ export function settleRunError(
   registry: SettleErrorRegistry | undefined,
   promptId: string | undefined,
   error: unknown,
-  options?: { keepActiveOnTransient?: boolean },
+  options?: {
+    keepActiveOnTransient?: boolean
+    workflowId?: string
+    submittedAt?: number
+    durationMs?: number
+  },
 ): SettleErrorResult {
   const code = codeOf(error)
   if (code === 'output_timeout' || code === 'timeout') return 'active'
@@ -229,7 +240,7 @@ export function settleRunError(
     const kind = error !== null && typeof error === 'object'
       ? (error as { kind?: unknown }).kind
       : undefined
-    registry.update(promptId, {
+    const patch: Record<string, unknown> = {
       state: finalState,
       ...(finalState === 'unknown' ? {} : { finishedAt: Date.now() }),
       queuePosition: undefined,
@@ -239,7 +250,15 @@ export function settleRunError(
         message: error instanceof Error ? error.message : String(error),
         ...(typeof kind === 'string' ? { kind } : {}),
       },
-    })
+    }
+    if (registry.upsert !== undefined && options?.workflowId !== undefined) {
+      registry.upsert(promptId, options.workflowId, patch, {
+        ...(options.submittedAt === undefined ? {} : { submittedAt: options.submittedAt }),
+        ...(options.durationMs === undefined ? {} : { durationMs: options.durationMs }),
+      })
+    } else {
+      registry.update(promptId, patch)
+    }
   }
   return finalState
 }

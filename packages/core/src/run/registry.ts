@@ -366,12 +366,15 @@ export class RunRegistry {
     patch: RunRecordPatch,
     options?: { submittedAt?: number; durationMs?: number },
   ): boolean {
+    const clean = pickRunRecordPatch(patch)
+    const nextState = clean.state as RunState | undefined
+    if (nextState !== undefined && (typeof nextState !== 'string' || !RUN_STATES.includes(nextState))) {
+      return false
+    }
     if (this.records.has(promptId)) {
       this.update(promptId, patch)
       return true
     }
-    const clean = pickRunRecordPatch(patch)
-    const nextState = clean.state as RunState | undefined
     if (
       this.records.size >= MAX_RECORDS
       && this.activeCount() >= MAX_RECORDS
@@ -412,7 +415,10 @@ export class RunRegistry {
    */
   setPreview(promptId: string, mime: string, bytes: Uint8Array): void {
     // 没有这条运行记录就别攒垃圾（可能是上一条已结束的迟到帧）。
-    if (!this.records.has(promptId)) return
+    const record = this.records.get(promptId)
+    if (record === undefined) return
+    // 终态/unknown 之后到来的帧同样是迟到的，缓存它会留下永远不会清的陈旧预览。
+    if (record.state !== 'queued' && record.state !== 'running') return
     // 空帧或超过上限（2 MB）的异常帧直接丢弃，不占内存。
     if (bytes.byteLength === 0 || bytes.byteLength > MAX_PREVIEW_BYTES) return
     const entry = { mime, bytes, at: Date.now(), seq: this.nextPreviewSeq++ }
@@ -421,7 +427,7 @@ export class RunRegistry {
       this.events.emit({
         kind: 'preview',
         promptId,
-        record: snapshotRunRecord(this.records.get(promptId)!),
+        record: snapshotRunRecord(record),
         preview: { mime, seq: entry.seq, bytes: new Uint8Array(bytes) },
       })
     }

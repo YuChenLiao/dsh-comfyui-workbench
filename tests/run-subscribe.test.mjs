@@ -55,6 +55,23 @@ test('终态与 unknown 自动清预览时发 preview_dropped；没有帧时不�
   assert.deepEqual(events.slice(noPreviewMark).map(event => event.kind), ['update'])
 })
 
+test('终态 / unknown 的迟到预览帧被忽略，不缓存也不发 preview', () => {
+  const runs = new RunRegistry()
+  const events = []
+  runs.subscribe(event => events.push(event))
+  runs.submit('done', 'wf')
+  runs.update('done', { state: 'done', finishedAt: 1 })
+  runs.submit('lost', 'wf')
+  runs.update('lost', { state: 'unknown', finishedAt: 2 })
+  const mark = events.length
+
+  runs.setPreview('done', 'image/png', new Uint8Array([1]))
+  runs.setPreview('lost', 'image/png', new Uint8Array([2]))
+  assert.equal(runs.preview('done'), undefined)
+  assert.equal(runs.preview('lost'), undefined)
+  assert.equal(events.length, mark, '迟到的终态 / unknown 预览不得发 preview 事件')
+})
+
 test('回调收到的记录与预览字节都是快照，不能篡改内部状态', () => {
   const runs = new RunRegistry()
   let deliveredPreview

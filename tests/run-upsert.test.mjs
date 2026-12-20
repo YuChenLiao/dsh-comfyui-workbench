@@ -82,6 +82,21 @@ test('update 的运行时白名单同样拒绝伪造身份字段', () => {
   assert.deepEqual(record?.progress, { value: 1, max: 10 })
 })
 
+test('upsert 拒绝非法状态，且在建档/淘汰之前就无副作用返回', () => {
+  const runs = new RunRegistry()
+  runs.submit('existing', 'wf')
+  assert.equal(runs.upsert('existing', 'wf', { state: 'bogus' }), false)
+  assert.equal(runs.get('existing')?.state, 'queued')
+  assert.equal(runs.upsert('bad-id', 'wf', { state: 'bogus' }), false)
+  assert.equal(runs.get('bad-id'), undefined)
+
+  const full = new RunRegistry()
+  for (let i = 0; i < 200; i += 1) full.submit(`a${i}`, 'wf')
+  assert.equal(full.upsert('bad-full', 'wf', { state: 'bogus' }), false)
+  assert.equal(full.activeCount(), 200)
+  assert.ok(full.get('a0') !== undefined, '非法状态不得先 trim 掉活跃记录')
+})
+
 test('满 200 条且全活跃：历史终态不挤掉活跃任务；新活跃记录沿用 trim 兜底', () => {
   const runs = new RunRegistry()
   for (let i = 0; i < 200; i += 1) runs.submit(`p${i}`, 'wf')
@@ -249,6 +264,27 @@ test('标准协议云 poll 续查缺失记录：done / failed / pending 均回�
   }
 })
 
+test('标准协议云 poll 满 200 全活跃：缺失的历史终态不挤掉活跃任务', async () => {
+  const dir = tmpDir('upsert-cloud-full-')
+  const runs = new RunRegistry(dir)
+  for (let i = 0; i < 200; i += 1) runs.submit(`cloud-active-${i}`, 'wf')
+  const driver = cloudDriver(dir, runs, () => historySuccess)
+  try {
+    const outcome = await driver.runs.poll('cloud-historical-done', {
+      timeoutMs: 0,
+      outputDir: dir,
+      workflowId: 'wf-cloud',
+      workflowHash: 'h',
+    })
+    assert.equal('pending' in outcome, false)
+    assert.equal(runs.get('cloud-historical-done'), undefined, '历史终态回填应被满载守卫拒绝')
+    assert.equal(runs.activeCount(), 200)
+    assert.ok(runs.get('cloud-active-0') !== undefined, '不能提前把缺失记录建成 queued 挤掉活跃任务')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('RunningHub poll 续查缺失记录：SUCCESS / FAILED / QUEUED 均回填', async () => {
   const dir = tmpDir('upsert-rh-')
   const runs = new RunRegistry(dir)
@@ -295,6 +331,77 @@ test('RunningHub poll 续查缺失记录：SUCCESS / FAILED / QUEUED 均回填',
     response = { code: -1, msg: 'rejected by server' }
     await assert.rejects(manager.poll('rh-failed', { timeoutMs: 0, outputDir: dir, workflowId: 'wf-rh-failed' }))
     assert.equal(runs.get('rh-failed')?.state, 'failed')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('RunningHub poll 满 200 全活跃：缺失的历史终态不挤掉活跃任务', async () => {
+  const dir = tmpDir('upsert-rh-full-')
+  const runs = new RunRegistry(dir)
+  for (let i = 0; i < 200; i += 1) runs.submit(`rh-active-${i}`, 'wf')
+  const manager = createRunningHubTaskManager({
+    runs,
+    defaultOutputDir: dir,
+    defaultTimeoutMs: 0,
+    defaultPollMs: 25,
+    viewTimeoutMs: 1_000,
+    apiKey: 'test-key',
+    postJson: async () => ({ code: 0, data: 'SUCCESS' }),
+    downloadOutputs: async (taskId, ctx) => ({
+      ok: true,
+      promptId: taskId,
+      workflowId: ctx.workflowId,
+      artifacts: [],
+      durationMs: 123,
+      effective: {},
+      notes: [],
+    }),
+  })
+  try {
+    const outcome = await manager.poll('rh-historical-done', {
+      timeoutMs: 0,
+      outputDir: dir,
+      workflowId: 'wf-rh',
+      workflowHash: 'h',
+    })
+    assert.equal('pending' in outcome, false)
+    assert.equal(runs.get('rh-historical-done'), undefined)
+    assert.equal(runs.activeCount(), 200)
+    assert.ok(runs.get('rh-active-0') !== undefined, '不能把缺失记录提前建成 queued 挤掉活跃任务')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('RunningHub 缺失上下文时不用合成的现在时刻，durationMs 可还原 submittedAt', async () => {
+  const dir = tmpDir('upsert-rh-duration-')
+  const runs = new RunRegistry(dir)
+  const manager = createRunningHubTaskManager({
+    runs,
+    defaultOutputDir: dir,
+    defaultTimeoutMs: 0,
+    defaultPollMs: 25,
+    viewTimeoutMs: 1_000,
+    apiKey: 'test-key',
+    postJson: async () => ({ code: 0, data: 'SUCCESS' }),
+    downloadOutputs: async (taskId, ctx) => ({
+      ok: true,
+      promptId: taskId,
+      workflowId: ctx.workflowId,
+      artifacts: [],
+      durationMs: 2_500,
+      effective: {},
+      notes: [],
+    }),
+  })
+  try {
+    await manager.poll('rh-duration', { timeoutMs: 0, outputDir: dir, workflowId: 'wf-rh' })
+    const record = runs.get('rh-duration')
+    assert.equal(record?.state, 'done')
+    assert.ok(record !== undefined)
+    const elapsed = record.finishedAt - record.submittedAt
+    assert.ok(elapsed >= 2_450 && elapsed <= 2_700, `submittedAt 应按 durationMs 还原，实际差值 ${elapsed}`)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

@@ -201,7 +201,12 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
     prune()
   }
 
-  const collectOnce = (taskId: string, ctx: RunningHubTaskContext, deadline: number): Promise<RunOutcome> => {
+  const collectOnce = (
+    taskId: string,
+    ctx: RunningHubTaskContext,
+    deadline: number,
+    knownSubmittedAt?: number,
+  ): Promise<RunOutcome> => {
     const entry = ensureEntry(taskId, ctx)
     if (entry.completedOutcome !== undefined) {
       return Promise.resolve(entry.completedOutcome)
@@ -227,11 +232,17 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
             ...(artifact.width === undefined ? {} : { width: artifact.width }),
             ...(artifact.height === undefined ? {} : { height: artifact.height }),
           })),
-        }, { submittedAt: entry.ctx.submittedAt, durationMs: outcome.durationMs })
+        }, {
+          ...(knownSubmittedAt === undefined ? {} : { submittedAt: knownSubmittedAt }),
+          durationMs: outcome.durationMs,
+        })
         return outcome
       } catch (error) {
         attachPromptId(error, taskId)
-        const settled = settleRunError(runs, taskId, error)
+        const settled = settleRunError(runs, taskId, error, {
+          workflowId: entry.ctx.workflowId,
+          ...(knownSubmittedAt === undefined ? {} : { submittedAt: knownSubmittedAt }),
+        })
         if (settled === 'failed' || settled === 'cancelled') {
           markTerminal(taskId, settled)
         }
@@ -266,6 +277,10 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
     if (cachedOutcome !== undefined) return cachedOutcome
 
     const record = runs.get(taskId)
+    const knownSubmittedAt = existing?.ctx.submittedAt ?? record?.submittedAt
+    const submittedAtOption = knownSubmittedAt === undefined
+      ? undefined
+      : { submittedAt: knownSubmittedAt }
     const ctx: RunningHubTaskContext = {
       outputDir: nonEmpty(existing?.ctx.outputDir) ?? nonEmpty(opts?.outputDir) ?? defaultOutputDir,
       workflowId: pickWorkflowId(existing?.ctx.workflowId, opts?.workflowId, record?.workflowId),
@@ -276,7 +291,7 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
         : opts?.tags !== undefined && opts.tags.length > 0
           ? { tags: opts.tags }
           : {}),
-      submittedAt: existing?.ctx.submittedAt ?? record?.submittedAt ?? Date.now(),
+      submittedAt: knownSubmittedAt ?? Date.now(),
     }
 
     const timeoutMs = opts?.timeoutMs ?? defaultTimeoutMs
@@ -285,17 +300,19 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
     const deadline = startedAt + timeoutMs
 
     const isAborted = (): boolean => opts?.signal?.aborted === true
-    runs.upsert(taskId, ctx.workflowId, { state: 'queued' }, { submittedAt: ctx.submittedAt })
 
-    const abortedPending = (): PendingRun => ({
-      ok: true,
-      pending: true,
-      aborted: true,
-      reason: 'aborted',
-      promptId: taskId,
-      waitedMs: Date.now() - startedAt,
-      hint: '这次调用已停止等待，RunningHub 云端任务仍在后台执行。插件会由后台继续收图，请勿重复提交；稍后可用此 promptId 续查。',
-    })
+    const abortedPending = (): PendingRun => {
+      runs.upsert(taskId, ctx.workflowId, { state: 'queued' }, submittedAtOption)
+      return {
+        ok: true,
+        pending: true,
+        aborted: true,
+        reason: 'aborted',
+        promptId: taskId,
+        waitedMs: Date.now() - startedAt,
+        hint: '这次调用已停止等待，RunningHub 云端任务仍在后台执行。插件会由后台继续收图，请勿重复提交；稍后可用此 promptId 续查。',
+      }
+    }
 
     if (isAborted()) return abortedPending()
 
@@ -321,7 +338,7 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
         }
         const state = typeof statusRes.data === 'string' ? statusRes.data.trim().toUpperCase() : ''
         if (state === 'SUCCESS') {
-          const collectPromise = collectOnce(taskId, ctx, Math.max(deadline, Date.now() + viewTimeoutMs))
+          const collectPromise = collectOnce(taskId, ctx, Math.max(deadline, Date.now() + viewTimeoutMs), knownSubmittedAt)
           const result = await raceWithAbort(collectPromise, opts?.signal)
           return result === ABORTED_SENTINEL ? abortedPending() : result
         }
@@ -329,7 +346,7 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
           const msg = typeof statusRes.msg === 'string' && statusRes.msg !== '' ? statusRes.msg : 'RunningHub 任务执行失败'
           throw new RunError('execution_failed', msg)
         }
-        runs.upsert(taskId, ctx.workflowId, { state: state === 'QUEUED' ? 'queued' : 'running' }, { submittedAt: ctx.submittedAt })
+        runs.upsert(taskId, ctx.workflowId, { state: state === 'QUEUED' ? 'queued' : 'running' }, submittedAtOption)
         if (timeoutMs <= 0 || Date.now() > deadline) {
           return {
             ok: true,
@@ -346,10 +363,14 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
     } catch (error) {
       if (isAborted()) return abortedPending()
       attachPromptId(error, taskId)
-      if (runs.get(taskId) === undefined) {
-        runs.upsert(taskId, ctx.workflowId, { state: 'queued' }, { submittedAt: ctx.submittedAt })
+      const settled = settleRunError(runs, taskId, error, {
+        keepActiveOnTransient: timeoutMs <= 0,
+        workflowId: ctx.workflowId,
+        ...(knownSubmittedAt === undefined ? {} : { submittedAt: knownSubmittedAt }),
+      })
+      if (settled === 'active' && runs.get(taskId) === undefined) {
+        runs.upsert(taskId, ctx.workflowId, { state: 'queued' }, submittedAtOption)
       }
-      const settled = settleRunError(runs, taskId, error, { keepActiveOnTransient: timeoutMs <= 0 })
       if (settled === 'failed' || settled === 'cancelled') {
         markTerminal(taskId, settled)
       }

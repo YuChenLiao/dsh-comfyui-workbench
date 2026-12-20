@@ -512,7 +512,6 @@ export function createComfyClientRunsOps(options: {
       const workflowHash = opts?.workflowHash ?? known?.workflowHash ?? ''
       const timeoutMs = opts?.timeoutMs ?? settings.timeoutMs
       const submittedAt = known?.submittedAt ?? record?.submittedAt
-      runs.upsert(promptId, workflowId, { state: 'queued' }, submittedAt === undefined ? undefined : { submittedAt })
       let outcome: RunOutcome | PendingRun
       try {
         outcome = timeoutMs <= 0
@@ -535,13 +534,19 @@ export function createComfyClientRunsOps(options: {
           })
       } catch (error) {
         attachPromptId(error, promptId)
-        if (runs.get(promptId) === undefined) {
+        const settled = settleRunError(runs, promptId, error, {
+          keepActiveOnTransient: timeoutMs <= 0,
+          workflowId,
+          ...(submittedAt === undefined ? {} : { submittedAt }),
+        })
+        if (settled === 'active' && runs.get(promptId) === undefined) {
           runs.upsert(promptId, workflowId, { state: 'queued' }, submittedAt === undefined ? undefined : { submittedAt })
         }
-        settleRunError(runs, promptId, error, { keepActiveOnTransient: timeoutMs <= 0 })
         throw error
       }
-      if (!('pending' in outcome)) {
+      if ('pending' in outcome) {
+        runs.upsert(promptId, workflowId, { state: 'queued' }, submittedAt === undefined ? undefined : { submittedAt })
+      } else {
         runs.upsert(promptId, workflowId, {
           state: 'done',
           finishedAt: Date.now(),
