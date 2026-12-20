@@ -96,6 +96,20 @@ test('满 200 条且全活跃：历史终态不挤掉活跃任务；新活跃记
   assert.equal(runs.get('p0'), undefined, '新活跃记录沿用现有 trim：淘汰最老活跃记录')
 })
 
+test('upsert 新建 queued-only 活跃记录也会安排落盘', () => {
+  const dir = tmpDir('upsert-durable-')
+  const runs = new RunRegistry(dir)
+  try {
+    assert.equal(runs.upsert('queued-only', 'wf', { state: 'queued' }), true)
+    runs.flush()
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, 'runs.json'), 'utf8'))
+    assert.equal(raw[0]?.promptId, 'queued-only')
+    assert.equal(raw[0]?.state, 'queued')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 function localDeps(dir, history) {
   const runs = new RunRegistry(dir)
   return {
