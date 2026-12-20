@@ -105,6 +105,33 @@ export interface RunRecord {
   stale?: boolean
 }
 
+/** 调用方可写的运行字段；身份与登记时间只能由 RunRegistry 自己维护。 */
+export type RunRecordPatch = Omit<Partial<RunRecord>, 'promptId' | 'workflowId' | 'seq' | 'submittedAt'>
+
+const RUN_RECORD_PATCH_FIELDS: readonly (keyof RunRecordPatch)[] = [
+  'state',
+  'batchId',
+  'callId',
+  'startedAt',
+  'finishedAt',
+  'queuePosition',
+  'progress',
+  'artifacts',
+  'error',
+  'stale',
+]
+
+/** 运行时白名单：即使 JS 调用方强传身份字段，也不能污染内部记录。 */
+function pickRunRecordPatch(patch: object): RunRecordPatch {
+  const source = patch as Record<string, unknown>
+  const clean: Record<string, unknown> = {}
+  for (const field of RUN_RECORD_PATCH_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(source, field)) clean[field] = source[field]
+  }
+  if (clean.state === undefined) delete clean.state
+  return clean as RunRecordPatch
+}
+
 /** 最多保留多少条。更早的丢弃，避免 runs.json 无限增长。 */
 const MAX_RECORDS = 200
 
@@ -338,27 +365,72 @@ export class RunRegistry {
   update(promptId: string, patch: object): void {
     const current = this.records.get(promptId)
     if (current === undefined) return
-    const nextState = (patch as { state?: unknown }).state as RunState | undefined
+    const clean = pickRunRecordPatch(patch)
+    const nextState = clean.state as RunState | undefined
     if (nextState !== undefined && (typeof nextState !== 'string' || !RUN_STATES.includes(nextState) || !canTransitionRunState(current.state, nextState))) {
       return
     }
     if (TERMINAL_STATES.has(current.state) && nextState === undefined) {
-      const keys = Object.keys(patch)
+      const keys = Object.keys(clean)
       if (keys.length === 0 || keys.every(k => k === 'progress' || k === 'queuePosition' || k === 'startedAt')) return
     }
     if (current.state === 'unknown' && (nextState === 'running' || nextState === 'queued')) {
       delete current.error
       delete current.finishedAt
       delete current.stale
-      if (!Object.prototype.hasOwnProperty.call(patch, 'queuePosition')) delete current.queuePosition
-      if (!Object.prototype.hasOwnProperty.call(patch, 'progress')) delete current.progress
+      if (!Object.prototype.hasOwnProperty.call(clean, 'queuePosition')) delete current.queuePosition
+      if (!Object.prototype.hasOwnProperty.call(clean, 'progress')) delete current.progress
     }
-    Object.assign(current, patch)
+    Object.assign(current, clean)
     this.dirtyIds.add(promptId)
     // 进终态就丢掉预览帧：再没有谁会看"上一张已经画完的中间态"。
     const state = current.state
     if (state === 'done' || state === 'failed' || state === 'cancelled' || state === 'unknown') this.previews.delete(promptId)
     this.scheduleFlush()
+  }
+
+  /**
+   * 有则更新、无则补建。供续查在记录被 `MAX_RECORDS` 淘汰或 `runs.json` 被清后，
+   * 把真实观测到的活跃/终态写回注册表；仍走同一套状态转移与字段白名单。
+   *
+   * 满 200 条且全部活跃时不回填历史终态，避免旧任务挤掉正在跑的任务。
+   */
+  upsert(
+    promptId: string,
+    workflowId: string,
+    patch: RunRecordPatch,
+    options?: { submittedAt?: number; durationMs?: number },
+  ): boolean {
+    if (this.records.has(promptId)) {
+      this.update(promptId, patch)
+      return true
+    }
+    const clean = pickRunRecordPatch(patch)
+    const nextState = clean.state as RunState | undefined
+    if (
+      this.records.size >= MAX_RECORDS
+      && this.activeCount() >= MAX_RECORDS
+      && (nextState === 'done' || nextState === 'failed' || nextState === 'cancelled' || nextState === 'unknown')
+    ) {
+      return false
+    }
+    this.trim()
+    const now = Date.now()
+    const submittedAt = options?.submittedAt
+      ?? (options?.durationMs === undefined
+        ? now
+        : Math.max(0, (clean.finishedAt ?? now) - options.durationMs))
+    this.records.set(promptId, {
+      promptId,
+      workflowId,
+      seq: this.nextSeq++,
+      state: 'queued',
+      submittedAt,
+    })
+    this.dirtyIds.add(promptId)
+    if (Object.keys(clean).length > 0) this.update(promptId, clean)
+    else this.scheduleFlush()
+    return true
   }
 
   /**

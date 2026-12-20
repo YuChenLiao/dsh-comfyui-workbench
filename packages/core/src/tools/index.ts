@@ -91,6 +91,18 @@ export function createToolDepsFromDriver(driver: WorkbenchDriver, options: Creat
   const runsAdapter: RunsLike = options.runs ?? {
     submit: (promptId, workflowId, batchId) => driver.runs.recordSubmit(promptId, workflowId, batchId),
     update: (promptId, patch) => driver.runs.recordUpdate(promptId, patch),
+    upsert: (promptId, workflowId, patch, options) => {
+      if (driver.runs.recordUpsert !== undefined) {
+        return driver.runs.recordUpsert(promptId, workflowId, patch, options)
+      }
+      if (driver.runs.get(promptId) !== undefined) {
+        driver.runs.recordUpdate(promptId, patch)
+        return true
+      }
+      driver.runs.recordSubmit(promptId, workflowId)
+      driver.runs.recordUpdate(promptId, patch)
+      return true
+    },
     get: promptId => driver.runs.get(promptId),
     list: filter => driver.runs.list(filter as Parameters<WorkbenchDriver['runs']['list']>[0]),
     activeCount: () => driver.runs.activeCount(),

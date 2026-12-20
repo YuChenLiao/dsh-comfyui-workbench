@@ -511,6 +511,8 @@ export function createComfyClientRunsOps(options: {
       const workflowId = opts?.workflowId ?? known?.workflowId ?? record?.workflowId ?? 'unknown'
       const workflowHash = opts?.workflowHash ?? known?.workflowHash ?? ''
       const timeoutMs = opts?.timeoutMs ?? settings.timeoutMs
+      const submittedAt = known?.submittedAt ?? record?.submittedAt
+      runs.upsert(promptId, workflowId, { state: 'queued' }, submittedAt === undefined ? undefined : { submittedAt })
       let outcome: RunOutcome | PendingRun
       try {
         outcome = timeoutMs <= 0
@@ -533,11 +535,14 @@ export function createComfyClientRunsOps(options: {
           })
       } catch (error) {
         attachPromptId(error, promptId)
+        if (runs.get(promptId) === undefined) {
+          runs.upsert(promptId, workflowId, { state: 'queued' }, submittedAt === undefined ? undefined : { submittedAt })
+        }
         settleRunError(runs, promptId, error, { keepActiveOnTransient: timeoutMs <= 0 })
         throw error
       }
       if (!('pending' in outcome)) {
-        runs.update(promptId, {
+        runs.upsert(promptId, workflowId, {
           state: 'done',
           finishedAt: Date.now(),
           queuePosition: undefined,
@@ -548,6 +553,9 @@ export function createComfyClientRunsOps(options: {
             ...(artifact.width === undefined ? {} : { width: artifact.width }),
             ...(artifact.height === undefined ? {} : { height: artifact.height }),
           })),
+        }, {
+          ...(submittedAt === undefined ? {} : { submittedAt }),
+          durationMs: outcome.durationMs,
         })
       }
       return outcome
@@ -555,6 +563,12 @@ export function createComfyClientRunsOps(options: {
     cancel: () => client.interrupt(),
     recordSubmit: (promptId, workflowId, batchId, callId) => runs.submit(promptId, workflowId, batchId, callId),
     recordUpdate: (promptId, patch) => runs.update(promptId, patch),
+    recordUpsert: (promptId, workflowId, patch, options) => runs.upsert(
+      promptId,
+      workflowId,
+      patch,
+      options,
+    ),
     interrupt: () => client.interrupt(),
     free: () => client.free(),
     assertWritable: (dir, sessionDir) => assertWritable(dir, sessionDir),

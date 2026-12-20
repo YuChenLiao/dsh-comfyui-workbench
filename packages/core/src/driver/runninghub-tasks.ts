@@ -216,7 +216,7 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
         entry.status = 'done'
         entry.terminalAt = Date.now()
         entry.lastTouchedAt = entry.terminalAt
-        runs.update(taskId, {
+        runs.upsert(taskId, entry.ctx.workflowId, {
           state: 'done',
           finishedAt: entry.terminalAt,
           queuePosition: undefined,
@@ -227,7 +227,7 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
             ...(artifact.width === undefined ? {} : { width: artifact.width }),
             ...(artifact.height === undefined ? {} : { height: artifact.height }),
           })),
-        })
+        }, { submittedAt: entry.ctx.submittedAt, durationMs: outcome.durationMs })
         return outcome
       } catch (error) {
         attachPromptId(error, taskId)
@@ -285,6 +285,7 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
     const deadline = startedAt + timeoutMs
 
     const isAborted = (): boolean => opts?.signal?.aborted === true
+    runs.upsert(taskId, ctx.workflowId, { state: 'queued' }, { submittedAt: ctx.submittedAt })
 
     const abortedPending = (): PendingRun => ({
       ok: true,
@@ -328,7 +329,7 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
           const msg = typeof statusRes.msg === 'string' && statusRes.msg !== '' ? statusRes.msg : 'RunningHub 任务执行失败'
           throw new RunError('execution_failed', msg)
         }
-        runs.update(taskId, { state: state === 'QUEUED' ? 'queued' : 'running' })
+        runs.upsert(taskId, ctx.workflowId, { state: state === 'QUEUED' ? 'queued' : 'running' }, { submittedAt: ctx.submittedAt })
         if (timeoutMs <= 0 || Date.now() > deadline) {
           return {
             ok: true,
@@ -345,6 +346,9 @@ export function createRunningHubTaskManager(options: RunningHubTaskManagerOption
     } catch (error) {
       if (isAborted()) return abortedPending()
       attachPromptId(error, taskId)
+      if (runs.get(taskId) === undefined) {
+        runs.upsert(taskId, ctx.workflowId, { state: 'queued' }, { submittedAt: ctx.submittedAt })
+      }
       const settled = settleRunError(runs, taskId, error, { keepActiveOnTransient: timeoutMs <= 0 })
       if (settled === 'failed' || settled === 'cancelled') {
         markTerminal(taskId, settled)

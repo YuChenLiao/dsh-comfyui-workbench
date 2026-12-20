@@ -57,6 +57,12 @@ export interface Override {
 export interface RunsLike {
   submit: (promptId: string, workflowId: string, batchId?: string, callId?: string) => void
   update: (promptId: string, patch: object) => void
+  upsert: (
+    promptId: string,
+    workflowId: string,
+    patch: object,
+    options?: { submittedAt?: number; durationMs?: number },
+  ) => boolean
   get: (promptId: string) => RunRecordLike | undefined
   list: (filter?: { state?: string; batchId?: string; callId?: string; limit?: number }) => RunRecordLike[]
   activeCount: () => number

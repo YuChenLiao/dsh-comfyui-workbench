@@ -357,6 +357,7 @@ export function createRunningHubDriver(deps: CloudDriverDeps): WorkbenchDriver {
       cancel: taskManager.cancel,
       recordSubmit: (promptId, workflowId, batchId, callId) => runs.submit(promptId, workflowId, batchId, callId),
       recordUpdate: (promptId, patch) => runs.update(promptId, patch),
+      recordUpsert: (promptId, workflowId, patch, options) => runs.upsert(promptId, workflowId, patch, options),
       interrupt: taskManager.interrupt,
       free: async () => {},
       assertWritable: (dir, sessionDir) => assertWritable(dir, sessionDir),

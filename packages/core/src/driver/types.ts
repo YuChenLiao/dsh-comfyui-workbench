@@ -143,6 +143,13 @@ export interface DriverRuns {
   cancel?: (promptId: string) => Promise<boolean>
   recordSubmit: (promptId: string, workflowId: string, batchId?: string, callId?: string) => void
   recordUpdate: (promptId: string, patch: object) => void
+  /** 有则更新、无则补建；续查在注册表缺失记录时使用。 */
+  recordUpsert?: (
+    promptId: string,
+    workflowId: string,
+    patch: object,
+    options?: { submittedAt?: number; durationMs?: number },
+  ) => boolean
   interrupt: () => Promise<boolean>
   free: () => Promise<void>
   assertWritable: (dir: string, sessionDir?: string) => void

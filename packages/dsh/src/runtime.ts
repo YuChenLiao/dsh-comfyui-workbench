@@ -467,6 +467,17 @@ function create(ctx: HostContext, config: unknown): Runtime {
       driverRef.current.runs.recordSubmit(promptId, workflowId, batchId, callId)
     },
     recordUpdate: (promptId, patch) => driverRef.current.runs.recordUpdate(promptId, patch),
+    recordUpsert: (promptId, workflowId, patch, options) => {
+      const target = driverRef.current.runs
+      if (target.recordUpsert !== undefined) return target.recordUpsert(promptId, workflowId, patch, options)
+      if (target.get(promptId) !== undefined) {
+        target.recordUpdate(promptId, patch)
+        return true
+      }
+      target.recordSubmit(promptId, workflowId)
+      target.recordUpdate(promptId, patch)
+      return true
+    },
     interrupt: async () => {
       const active = runs.list({ limit: 200 }).filter(r => r.state === 'queued' || r.state === 'running')
       if (active.length === 0) return await driverRef.current.runs.interrupt()

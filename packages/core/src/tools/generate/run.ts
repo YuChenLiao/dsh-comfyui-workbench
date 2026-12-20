@@ -295,12 +295,13 @@ export function runTool(deps: ToolDeps): ToolSpec {
             // 续查确认任务仍在跑：绝不把活跃记录覆写成终态 unknown；
             // 若后台还没有 watcher 在盯（例如进程重启过或历史记录），顺手挂上后台接管继续收图。
             const canNotify = effectiveDeliverNotice !== undefined
+            deps.runs.upsert(
+              resumeId,
+              resumeWorkflowId,
+              { state: recordBefore?.state === 'unknown' ? 'running' : 'queued', ...(recordBefore === undefined && exec?.callId !== undefined ? { callId: exec.callId } : {}) },
+              knownBefore === undefined ? undefined : { submittedAt: knownBefore.submittedAt },
+            )
             if (!hasWatcher(resumeId)) {
-              if (recordBefore === undefined) {
-                deps.runs.submit(resumeId, resumeWorkflowId, undefined, exec?.callId)
-              } else if (recordBefore.state === 'unknown') {
-                deps.runs.update(resumeId, { state: 'running', finishedAt: undefined, error: undefined, stale: undefined })
-              }
               if (effectiveDeliverNotice === undefined) {
                 sweepFallback(deps, resumeId, resumeWorkflowId, resumeOutputDir, {
                   workflowHash: resumeWorkflowHash,
@@ -344,7 +345,7 @@ export function runTool(deps: ToolDeps): ToolSpec {
 
           // 续查已经拿到成图：立刻停掉后台 watcher，防止几秒后重复推送一条完成通知。
           stopWatcher(resumeId)
-          deps.runs.update(resumeId, {
+          deps.runs.upsert(resumeId, resumeWorkflowId, {
             state: 'done',
             finishedAt: Date.now(),
             queuePosition: undefined,
@@ -355,6 +356,9 @@ export function runTool(deps: ToolDeps): ToolSpec {
               ...(artifact.width === undefined ? {} : { width: artifact.width }),
               ...(artifact.height === undefined ? {} : { height: artifact.height }),
             })),
+          }, {
+            ...(knownBefore === undefined ? {} : { submittedAt: knownBefore.submittedAt }),
+            durationMs: outcome.durationMs,
           })
           // 续查拿到了产物：索引与交付物都要补齐。
           // 与还活着的 watcher 撞车时由 `recordArtifacts` 的去重挡住（同一 promptId+path）。
@@ -375,13 +379,13 @@ export function runTool(deps: ToolDeps): ToolSpec {
           if (finalState !== 'unknown') {
             stopWatcher(resumeId, { cancelled: finalState === 'cancelled' })
           }
-          deps.runs.update(resumeId, {
+          deps.runs.upsert(resumeId, resumeWorkflowId, {
             state: finalState,
             finishedAt: finalState === 'unknown' ? undefined : Date.now(),
             queuePosition: undefined,
             progress: undefined,
             error: { code, message: error instanceof Error ? error.message : String(error) },
-          })
+          }, knownBefore === undefined ? undefined : { submittedAt: knownBefore.submittedAt })
           return failureOf(error)
         }
       }
