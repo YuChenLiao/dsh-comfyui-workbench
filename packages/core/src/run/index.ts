@@ -33,7 +33,7 @@ export type {
   RunOptions,
   RunOutcome,
 } from './runner.js'
-export { RunRegistry } from './registry.js'
+export { canTransitionRunState, RunRegistry } from './registry.js'
 export type { RunRecord, RunState } from './registry.js'
 export { applyOverrides, overrideNotes } from './overrides.js'
 export type { OverrideOutcome } from './overrides.js'

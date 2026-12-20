@@ -13,6 +13,7 @@ import { test } from 'node:test'
 
 import { RunRegistry, runBatchTool, runTool, runsTool } from '../lib/index.js'
 import { stopAllWatchers, sweepRun } from '../lib/run.js'
+import { attachDriverBackground } from '@cwb/core/tools'
 
 const WF = {
   1: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'x.safetensors' } },
@@ -156,3 +157,50 @@ test('run_batch 的异步提交成功后再失败，也要收敛', async () => {
   assert.ok(typeof record?.finishedAt === 'number')
   fs.rmSync(deps._dir, { recursive: true, force: true })
 })
+
+for (const terminal of ['done', 'failed']) {
+  test(`driver-bg 晚到异常：记录已 ${terminal} 后不覆写、不通知、不二次结算`, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `fin-bg-${terminal}-`))
+    const runs = new RunRegistry(dir)
+    let rejectPoll
+    const gate = new Promise((_resolve, reject) => { rejectPoll = reject })
+    const driver = {
+      mode: 'cloud',
+      capabilities: {
+        graphEdit: false,
+        localService: false,
+        wsPreview: false,
+        workflowBundle: false,
+        objectInfo: false,
+      },
+      runs: { poll: () => gate },
+    }
+    const notices = []
+    let settled = 0
+    const promptId = `late-${terminal}`
+    runs.submit(promptId, 'wf')
+    runs.update(promptId, { state: 'running' })
+    attachDriverBackground({ driver, pollIntervalMs: 10, runs }, {
+      promptId,
+      outputDir: dir,
+      workflowId: 'wf',
+      workflowHash: 'h',
+      notifyMode: 'all',
+      deliverNotice: text => notices.push(text),
+      collector: { settle: () => { settled += 1 } },
+    })
+
+    const firstError = { code: 'already-settled', message: 'first' }
+    runs.update(promptId, { state: terminal, finishedAt: 123, error: firstError })
+    rejectPoll(Object.assign(new Error('late failure'), { code: 'execution_failed' }))
+    await new Promise(resolve => setTimeout(resolve, 40))
+
+    const record = runs.get(promptId)
+    assert.equal(record?.state, terminal, '晚到异常不能覆盖已发生的状态收敛')
+    assert.equal(record?.finishedAt, 123, '终态时间不能被晚到异常重写')
+    assert.deepEqual(record?.error, firstError, '终态错误不能被晚到异常重写')
+    assert.deepEqual(notices, [], '终态已发生后不能再投递失败通知')
+    assert.equal(settled, 0, '终态已发生后不能再次结算收集器')
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+}

@@ -256,6 +256,8 @@ export function attachDriverBackground(
       }
     } catch (error) {
       if (ac.signal.aborted || cancelledByPanel) return
+      const settledState = deps.runs.get(opts.promptId)?.state
+      if (isDriverRunSettled(opts.promptId) || settledState === 'done' || settledState === 'failed' || settledState === 'cancelled') return
       const message = error instanceof Error ? error.message : String(error)
       const finalState = finalStateOf(error)
       settleRunError(deps.runs, opts.promptId, error)

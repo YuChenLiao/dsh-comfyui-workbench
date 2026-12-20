@@ -22,6 +22,31 @@ import path from 'node:path'
 /** 一条运行的状态。 */
 export type RunState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'unknown'
 
+const RUN_STATES: readonly RunState[] = ['queued', 'running', 'done', 'failed', 'cancelled', 'unknown']
+const ALL_STATES: ReadonlySet<RunState> = new Set(RUN_STATES)
+
+/**
+ * 进程内状态转移表。
+ *
+ * 不是所有“终态”都必须吸收：`failed` 可能是重试耗尽或鉴权失败，后续拿到了
+ * 真实产物仍应升级为 `done`；`unknown` 只是本次观察结束，新证据可以恢复活跃态。
+ * 反过来，`running` 不能被迟到的 `/queue` pending 快照拉回 `queued`，已经确认的
+ * `done` 也不能被另一条路径的失败回写覆盖。
+ */
+const ALLOWED_RUN_TRANSITIONS: Record<RunState, ReadonlySet<RunState>> = {
+  queued: ALL_STATES,
+  running: new Set<RunState>(['running', 'done', 'failed', 'cancelled', 'unknown']),
+  unknown: ALL_STATES,
+  done: new Set<RunState>(['done']),
+  failed: new Set<RunState>(['failed', 'done']),
+  cancelled: new Set<RunState>(['cancelled', 'done']),
+}
+
+/** 判断一个状态转移是否符合 RunRegistry 的单调契约。 */
+export function canTransitionRunState(current: RunState, next: RunState): boolean {
+  return ALLOWED_RUN_TRANSITIONS[current]?.has(next) === true
+}
+
 /** 缓存的一帧预览图（内存态，不落盘）。 */
 export interface CachedPreview {
   /** `image/jpeg` 或 `image/png`。 */
@@ -314,15 +339,19 @@ export class RunRegistry {
     const current = this.records.get(promptId)
     if (current === undefined) return
     const nextState = (patch as { state?: unknown }).state as RunState | undefined
-    if (TERMINAL_STATES.has(current.state)) {
-      if (nextState === 'queued' || nextState === 'running' || nextState === 'unknown') return
-      // 用户中断后远端补报的 FAILED（RunningHub 取消后轮询常见）不应把 cancelled 改成 failed；
-      // 只允许 cancelled → done（中断没赶上、图其实已出）。
-      if (current.state === 'cancelled' && nextState === 'failed') return
-      if (nextState === undefined) {
-        const keys = Object.keys(patch)
-        if (keys.length === 0 || keys.every(k => k === 'progress' || k === 'queuePosition' || k === 'startedAt')) return
-      }
+    if (nextState !== undefined && (typeof nextState !== 'string' || !RUN_STATES.includes(nextState) || !canTransitionRunState(current.state, nextState))) {
+      return
+    }
+    if (TERMINAL_STATES.has(current.state) && nextState === undefined) {
+      const keys = Object.keys(patch)
+      if (keys.length === 0 || keys.every(k => k === 'progress' || k === 'queuePosition' || k === 'startedAt')) return
+    }
+    if (current.state === 'unknown' && (nextState === 'running' || nextState === 'queued')) {
+      delete current.error
+      delete current.finishedAt
+      delete current.stale
+      if (!Object.prototype.hasOwnProperty.call(patch, 'queuePosition')) delete current.queuePosition
+      if (!Object.prototype.hasOwnProperty.call(patch, 'progress')) delete current.progress
     }
     Object.assign(current, patch)
     this.dirtyIds.add(promptId)
