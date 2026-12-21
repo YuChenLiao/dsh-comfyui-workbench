@@ -1,8 +1,15 @@
 # CHANGELOG
 
-## 0.11.3 — 2026-12-20
+## 0.11.3 — 2026-12-21
 
-收敛 `RunRegistry` 的状态机、续查回填与同进程事件契约，补齐本机与两类云驱动在记录被清理后的状态一致性。
+切换至 `MITNC-1.0` 许可证并移除对 Claude Code 的全部支持（随 `mcp-v0.11.3` 发布）；同时包含 `core-v0.11.3` 的 `RunRegistry` 状态机、续查回填与同进程事件契约收敛。
+
+### 许可证变更与移除 Claude Code 支持
+
+鉴于 Anthropic 近期过河拆桥的政策且其公司价值观严重违背开源生态，本项目决定不再维护任何 Claude 相关适配并彻底移除对 Claude Code 的支持，后续优先支持开源模型、Gemini 或标准 OpenAI 兼容接口：
+
+- **许可证切换为 `MITNC-1.0`**：[LICENSE](LICENSE) 替换为 `MIT + NO CLAUDE License (MITNC-1.0)`（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）；[package.json](package.json) 及 `core` / `dsh` / `mcp` 打包脚本的 `license` 字段统一更新为 `SEE LICENSE IN LICENSE`（`data/` 下第三方数据集保留原授权）。
+- **彻底移除 Claude Code 支持**：删除 `packages/mcp/manifests/.claude-plugin/` 插件清单，移除 `comfyui-workbench-mcp` 的 `claude-code` npm 关键词，并清理全部 README、SKILL 与文档中的 Claude Code 适配说明。
 
 ### 注册表状态机与事件
 

@@ -7,9 +7,9 @@
 [![npm core](https://img.shields.io/npm/v/agent-comfyui-workbench-core?color=cb3837&label=core)](https://www.npmjs.com/package/agent-comfyui-workbench-core)
 [![npm dsh](https://img.shields.io/npm/v/dsh-plugin-comfyui-workbench?color=cb3837&label=dsh)](https://www.npmjs.com/package/dsh-plugin-comfyui-workbench)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-339933)](package.json)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-Let any AI Agent (**Claude Code / Cursor / Codex / VS Code / Antigravity / DSH**) drive **ComfyUI** directly — with **automatic workflow IO inference** from any JSON or PNG, plus seamless execution across **local GPUs and zero-GPU cloud backends** (**Comfy Cloud / RunningHub / custom proxies**). No node canvas is duplicated: wire graphs in ComfyUI when you want, and let agents run, sweep, and iterate cleanly from chat or IDE.
+Let any AI Agent (**Cursor / Codex / VS Code / Antigravity / DSH**) drive **ComfyUI** directly — with **automatic workflow IO inference** from any JSON or PNG, plus seamless execution across **local GPUs and zero-GPU cloud backends** (**Comfy Cloud / RunningHub / custom proxies**). No node canvas is duplicated: wire graphs in ComfyUI when you want, and let agents run, sweep, and iterate cleanly from chat or IDE.
 
 ![dsh-comfyui-workbench](docs/screenshots/hero-banner.webp)
 
@@ -19,7 +19,7 @@ Let any AI Agent (**Claude Code / Cursor / Codex / VS Code / Antigravity / DSH**
 
 Choose the entry point that matches your stack:
 
-### Option 1 (Widest Reach): MCP Server for Claude Code / Cursor / Codex / VS Code / Antigravity
+### Option 1 (Widest Reach): MCP Server for Cursor / Codex / VS Code / Antigravity
 
 Works standalone with zero DSH dependency via **[comfyui-workbench-mcp](packages/mcp/README.md)** (15 standard MCP tools, `notifications/progress`, `AbortSignal` cancellation, and `cwb://skill/*` resources):
 
@@ -36,7 +36,7 @@ Works standalone with zero DSH dependency via **[comfyui-workbench-mcp](packages
 
 - **Local ComfyUI**: auto-discovers and lazy-starts local ComfyUI out of the box (or pass `--comfy-url http://127.0.0.1:8188`).
 - **No-GPU Cloud**: pass `--mode cloud` with `CWB_CLOUD_PROVIDER` / `CWB_CLOUD_ENDPOINT` / `CWB_CLOUD_API_KEY` (supports **Comfy Cloud**, **RunningHub**, and custom proxies), or reuse profiles saved in `~/.dsh-comfyui-workbench/cloud-profiles.json`.
-- **Streamable HTTP, Toolset Profiles & IDE Manifests**: run `npx -y comfyui-workbench-mcp --transport http --port 3188 --token <secret>`; pass `--toolset core` (8 tools) or `--toolset lite` (5 tools + compact instructions) on non-lazy MCP clients to cut static schema overhead; ready-to-use configs for Claude Code, Cursor, Antigravity, Codex, and VS Code live in [packages/mcp/manifests/](packages/mcp/manifests/).
+- **Streamable HTTP, Toolset Profiles & IDE Manifests**: run `npx -y comfyui-workbench-mcp --transport http --port 3188 --token <secret>`; pass `--toolset core` (8 tools) or `--toolset lite` (5 tools + compact instructions) on non-lazy MCP clients to cut static schema overhead; ready-to-use configs for Cursor, Antigravity, Codex, and VS Code live in [packages/mcp/manifests/](packages/mcp/manifests/).
 
 ### Option 2 (Full Visual Workbench): Install as a DSH Plugin
 
@@ -101,7 +101,7 @@ Plus **pluggable creative material packs** built on an open contract (`cwb-mater
 
 ```mermaid
 flowchart LR
-  H1["MCP Server (Claude / Cursor / Codex)"] --> C["@cwb/core (Zero Deps): IO Inference / State Machine / WorkbenchDriver"]
+  H1["MCP Server (Cursor / Codex / Antigravity)"] --> C["@cwb/core (Zero Deps): IO Inference / State Machine / WorkbenchDriver"]
   H2["DSH Plugin (6 Visual Panels)"] --> C
   H3["Standalone CLI & SDK"] --> C
   C --> B1["Local ComfyUI"]
@@ -206,4 +206,6 @@ Full configuration (all 39 `Settings` fields + env vars), tool contracts, 6 pane
 
 ## License
 
-MIT
+Code in this repository is licensed under **[MITNC-1.0](LICENSE) (MIT + NO CLAUDE License)** — permissive MIT-style terms for everyone except Anthropic, PBC. Third-party datasets under `data/` retain their original licenses.
+
+> **Notice on Dropping Claude Code Support**: Given Anthropic's recent pull-up-the-ladder policies and corporate values that run fundamentally counter to the open-source ecosystem, this project has switched to `MITNC-1.0`, ceased maintaining any Claude-specific adaptations, and removed all support for Claude Code. Development prioritizes open-source models, Gemini, and standard OpenAI-compatible interfaces.

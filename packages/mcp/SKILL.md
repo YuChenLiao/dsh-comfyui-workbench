@@ -1,6 +1,6 @@
 # ComfyUI Workbench MCP Skill
 
-本指南面向通过 MCP 接入 `comfyui-workbench-mcp` 的 AI 宿主（Claude Code / Cursor / Codex / Antigravity / VS Code Copilot）。工作台把本机 ComfyUI 或托管云（Comfy Cloud / 算力反代 / RunningHub）封装为 **15 个标准工具**与 **2 类 MCP Resources**（`cwb://skill/workbench`、`cwb://workflow/{id}/skill`），并复用 `~/.dsh-comfyui-workbench/` 下的工作流、素材库、资产索引与云端档案。
+本指南面向通过 MCP 接入 `comfyui-workbench-mcp` 的 AI 宿主（Cursor / Codex / Antigravity / VS Code Copilot）。工作台把本机 ComfyUI 或托管云（Comfy Cloud / 算力反代 / RunningHub）封装为 **15 个标准工具**与 **2 类 MCP Resources**（`cwb://skill/workbench`、`cwb://workflow/{id}/skill`），并复用 `~/.dsh-comfyui-workbench/` 下的工作流、素材库、资产索引与云端档案。
 
 ## 四层职责划分（混了就出问题）
 

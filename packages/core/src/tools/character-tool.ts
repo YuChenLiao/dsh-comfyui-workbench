@@ -55,8 +55,8 @@ export function characterTool(deps: CharacterToolDeps): ToolSpec {
       type: 'object',
       additionalProperties: false,
       properties: {
-        query: { type: 'string', description: '搜索词：角色名（GLM / 鲸鱼 / Claude）、副标题、品牌或描述里的词。' },
-        brand: { type: 'string', description: '按品牌过滤：OpenAI / DeepSeek / Anthropic / 智谱 GLM 等。' },
+        query: { type: 'string', description: '搜索词：角色名（GLM / 鲸鱼 / Gemini）、副标题、品牌或描述里的词。' },
+        brand: { type: 'string', description: '按品牌过滤：OpenAI / DeepSeek / Google / 智谱 GLM 等。' },
         id: { type: 'string', description: '角色 id（如 c03）。给了它就是取图，不是搜索。' },
         view: {
           type: 'string',
@@ -112,7 +112,7 @@ export function characterTool(deps: CharacterToolDeps): ToolSpec {
         ok: true,
         total: result.total,
         items: result.items.map(brief),
-        ...(result.total === 0 ? { hint: '换个词试试：角色名（GLM / 鲸鱼）、品牌（DeepSeek / Anthropic）或描述（狐娘 / 兔娘）。' } : {}),
+        ...(result.total === 0 ? { hint: '换个词试试：角色名（GLM / 鲸鱼）、品牌（DeepSeek / Google）或描述（狐娘 / 兔娘）。' } : {}),
       }
     },
   }

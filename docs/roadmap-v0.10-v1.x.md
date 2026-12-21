@@ -34,7 +34,7 @@
 
 1. **无宿主独立装配尚未抽离（阻塞 `packages/mcp` 薄壳化）**：
    - 虽然 [packages/core/src/tools/index.ts](../packages/core/src/tools/index.ts) 已提供 `createCoreTools`，但组装 `ComfyClient`、`ComfySupervisor`、`AssetIndex`、`MaterialRegistry`、`LocalDriver` 与配置读取的逻辑仍留在 `packages/dsh/src/runtime.ts`。需要抽离纯 Node 装配工厂 `createStandaloneRuntime`，避免 `packages/mcp` 重复复制初始化代码。
-   - 外部 MCP 宿主（Claude Code / Cursor / Codex / AGY 等）没有 DSH 面板，需要补充无 UI 环境自检/发现/建模板工具 **`comfyui_doctor`** 补齐冷启动闭环。
+   - 外部 MCP 宿主（Cursor / Codex / AGY 等）没有 DSH 面板，需要补充无 UI 环境自检/发现/建模板工具 **`comfyui_doctor`** 补齐冷启动闭环。
 2. **执行工具与裸 `ComfyClient` 仍有硬耦合（阻塞 RunningHub 等非原生协议云）**：
    - `createCoreTools` 中 `runBatchTool` / `rerunTool` 仍挂在 `if (options.client !== undefined)` 门控下，且 `run.ts` / `run-batch.ts` / `rerun.ts` 直接调用 `deps.client`。
    - 托管云天然分两类：**原生兼容协议云**（Comfy Cloud 官方云、仙宫云 / AutoDL / RunPod 等反代镜像）靠增强 `ComfyClient` 即可吃全套现有链路；**节点覆写型云**（RunningHub）必须走 `WorkbenchDriver.runs` 契约，解耦工具层对裸 `ComfyClient` 的硬依赖。
@@ -104,7 +104,7 @@
    - 直接复用官方 **`@modelcontextprotocol/sdk`**（严格隔离在 `packages/mcp/package.json` 的 `dependencies` 中；构建/打包脚本与 `arch-boundaries.mjs` 锁死 `packages/mcp` 仅依赖 `@cwb/core` 与 `@modelcontextprotocol/sdk`，严禁反向依赖 `@cwb/dsh`，且不向根包和 `@cwb/core` 注入任何依赖）；
    - 随包内联 `@cwb/core` 并携带只读 `data/` 元数据与 `samples/`，确保单包开箱即用。
 2. **双传输模式与安全护栏**：
-   - **`stdio` 模式（默认）**：stdout 严格保留给 MCP JSON-RPC 帧，所有日志强制走 `stderr`（严禁污染 stdout 破坏握手）；支持 Claude Code / Cursor / Codex / Antigravity / VS Code / Cline / Goose 一行命令拉起；
+   - **`stdio` 模式（默认）**：stdout 严格保留给 MCP JSON-RPC 帧，所有日志强制走 `stderr`（严禁污染 stdout 破坏握手）；支持 Cursor / Codex / Antigravity / VS Code / Cline / Goose 一行命令拉起；
    - **`Streamable HTTP` 模式（`--transport http --host 127.0.0.1 --port 3188`）**：支持可选 `--token` / `CWB_MCP_TOKEN` Bearer 鉴权与 `Origin` 校验，默认仅监听回环地址，防止暴露未鉴权局域网端口。
 3. **MCP Tools / Resources / Progress 全映射**：
    - **Tools**：将 `createCoreTools` 全部工具 1:1 注册至 `McpServer`，原样透传 JSON Schema `parameters` 与 `outputSchema`，返回标准 `{ content: [{ type: 'text', text: JSON.stringify(val) }], structuredContent: val }`；提供可选 `--image-preview` 开关（面向支持图片块的宿主按需附带压缩预览 `image` 块，默认仅返回原图路径与原始尺寸以保清晰度与上下文预算）；
@@ -112,7 +112,7 @@
    - **Skill 门禁会话隔离**：按 MCP 传输会话 ID（`stdio` 单进程稳定 ID / HTTP `mcp-session-id`）驱动 `SkillReadGate`；
    - **Resources**：暴露 `cwb://skill/workbench`（通用操作规程）与 `cwb://workflow/{id}/skill`（各工作流伴生 Skill），便于支持 `@resource` 的宿主主动加载。
 4. **多平台分发清单与发布流水线**：
-   - 提供开箱即用的多平台配置与插件清单：`.antigravity-plugin` / `.claude-plugin` / `.cursor-plugin` + 统一 `SKILL.md` + VS Code `mcp.json` / Codex `config.toml` 示例；
+   - 提供开箱即用的多平台配置与插件清单：`.antigravity-plugin` / `.cursor-plugin` + 统一 `SKILL.md` + VS Code `mcp.json` / Codex `config.toml` 示例；
    - 新增 `scripts/prepare-mcp-npm.mjs`、`npm run mcp:pack` 与 `.github/workflows/publish-mcp.yml`（沿用 OIDC Trusted Publishing + 独立临时目录安装验证 + `bin` 冒烟测试）。
 
 #### B2：托管 ComfyUI 云服务商双层适配（无卡 / 低配机破圈）
@@ -200,7 +200,7 @@
 | --- | --- | --- | --- |
 | **`v0.9.0` → `v0.10.0`** | ✅ 已发布 | 双向防腐层 + `HostContractError`、对话卡片与潜空间预览、统一素材中心、P0 边界收口、IO 反推 v2、轻量化 Monorepo + `WorkbenchDriver`（`LocalDriver`）、取消转后台与 `output_timeout`、README 首屏重构（5× 动图 + 全套 WebP）与双包 npm 流水线 | `dsh plugin add dsh-plugin-comfyui-workbench` 零依赖开箱即用；架构与写路由门禁全绿 |
 | **`v0.10.1` → `v0.10.2`（阶段 A）** | ✅ 已发布 | `@cwb/core` 工具契约去 DSH 化与 `DriverCapabilities`、工作流 `<id>.skill.md` + `SkillReadGate`、`.cwb.zip` 整包脱敏/替身映射、三模式 `MaskEditor`、冷启动打平（UNET bootstrap/`discover`/动作化 `Doctor`/`OnboardingStrip`）、DSH `0.2.x`/`0.3.x` 物理隔离与 PTC 兼容、React 19.3、`execution_interrupted`、`notifyMode` 静默收图与跨平台 CI | 阶段 A 指标全达标；DSH `0.2.2-rc.5` 与 `0.3.0-rc.1` 双代际兼容；Linux/Windows + Node 22 CI 全绿 |
-| **`v0.11.0`（阶段 B，合并一版）** | ✅ 已发布 | **`packages/mcp`（npm 包 `comfyui-workbench-mcp`，基于 `@modelcontextprotocol/sdk`）**：`createStandaloneRuntime`、`comfyui_doctor`、`stdio` + Streamable HTTP、MCP Tools/Resources/Progress、多平台清单与 `publish-mcp.yml`；**托管云双层接入与独立「云端配置」面板**：`cloud-profiles.json` 多档案免重启热切换、`ComfyClient` 原生云协议（`apiPrefix`/鉴权/302 剥头/`/history_v2`）、RunningHub `CloudDriver`、新增 `panel.cloud` 顶层面板（5 → 6 页签）与全工作台 `capabilities` 自适应（含 `OnboardingStrip` 跳转与修 Hooks） | `npx -y comfyui-workbench-mcp` 在 Claude Code / Cursor / Codex / AGY 零改造跑通（自动共享云端档案、Skill 门禁与素材库）；根包与 `@cwb/core` 仍保持 `dependencies: {}`；`/view` 302 跨域与全部 HTTP 接口零密钥泄漏；「云端配置」面板支持多档案测连与免重启热切本机/云端，无本地 GPU 机器可通过 Comfy Cloud / RunningHub 完成端到端出图 |
+| **`v0.11.0`（阶段 B，合并一版）** | ✅ 已发布 | **`packages/mcp`（npm 包 `comfyui-workbench-mcp`，基于 `@modelcontextprotocol/sdk`）**：`createStandaloneRuntime`、`comfyui_doctor`、`stdio` + Streamable HTTP、MCP Tools/Resources/Progress、多平台清单与 `publish-mcp.yml`；**托管云双层接入与独立「云端配置」面板**：`cloud-profiles.json` 多档案免重启热切换、`ComfyClient` 原生云协议（`apiPrefix`/鉴权/302 剥头/`/history_v2`）、RunningHub `CloudDriver`、新增 `panel.cloud` 顶层面板（5 → 6 页签）与全工作台 `capabilities` 自适应（含 `OnboardingStrip` 跳转与修 Hooks） | `npx -y comfyui-workbench-mcp` 在 Cursor / Codex / AGY 零改造跑通（自动共享云端档案、Skill 门禁与素材库）；根包与 `@cwb/core` 仍保持 `dependencies: {}`；`/view` 302 跨域与全部 HTTP 接口零密钥泄漏；「云端配置」面板支持多档案测连与免重启热切本机/云端，无本地 GPU 机器可通过 Comfy Cloud / RunningHub 完成端到端出图 |
 | **`v0.12.x`（阶段 C）** | 📋 体验深化 | C1 模型哈希元数据抽屉 + C2 缺节点包名引导/低分辨率 Dry-Run/OOM 降级 + C3 X/Y Grid/星标挑图/`AnnotationRegion` 原图坐标叠回对比 + C4 Lazy/音视频输入/多节点路由 | 整包自动显示缺模型下载页与缺节点包名；导入后支持 1 步 Dry-Run 冒烟；批量挑图与局部重绘叠回对比成型 |
 | **Server M1–M3** | 🔧 独立可选轨道 | 独立仓库 `comfyui-workbench-server`（NestJS + PG + Redis/BullMQ + MinIO + Nginx 单端口 Docker Compose）+ `RemoteDriver` + 迁移 CLI + `comfy-supervisor` | Windows DSH 单端口直连 WSL2/远程 GPU 后端完成出图、SSE 预览与 MinIO 存储；不污染插件仓库依赖，本地模式零回归 |
 

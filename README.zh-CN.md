@@ -7,9 +7,9 @@
 [![npm core](https://img.shields.io/npm/v/agent-comfyui-workbench-core?color=cb3837&label=core)](https://www.npmjs.com/package/agent-comfyui-workbench-core)
 [![npm dsh](https://img.shields.io/npm/v/dsh-plugin-comfyui-workbench?color=cb3837&label=dsh)](https://www.npmjs.com/package/dsh-plugin-comfyui-workbench)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-339933)](package.json)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-让任意 AI Agent（**Claude Code / Cursor / Codex / VS Code / Antigravity / DSH**）直接驱动 **ComfyUI**——扔进任意工作流 JSON 或原图 PNG 自动反推输入输出 Schema，同时兼容**本机显卡与零显卡托管云（Comfy Cloud / RunningHub / 自定义反代）**。不在插件里套壳复制节点画布：需要手动连节点时随时回 ComfyUI，Agent 只负责选型、调参、扫参、重跑与产物治理。
+让任意 AI Agent（**Cursor / Codex / VS Code / Antigravity / DSH**）直接驱动 **ComfyUI**——扔进任意工作流 JSON 或原图 PNG 自动反推输入输出 Schema，同时兼容**本机显卡与零显卡托管云（Comfy Cloud / RunningHub / 自定义反代）**。不在插件里套壳复制节点画布：需要手动连节点时随时回 ComfyUI，Agent 只负责选型、调参、扫参、重跑与产物治理。
 
 ![dsh-comfyui-workbench](docs/screenshots/hero-banner.webp)
 
@@ -19,7 +19,7 @@
 
 按你的使用场景直接选一条入口：
 
-### 方式一（最广受众）：作为 MCP Server 接入 Claude Code / Cursor / Codex / VS Code / Antigravity
+### 方式一（最广受众）：作为 MCP Server 接入 Cursor / Codex / VS Code / Antigravity
 
 通过独立包 **[comfyui-workbench-mcp](packages/mcp/README.md)** 零 DSH 依赖运行（提供 15 个标准 MCP 工具、`notifications/progress` 实时进度、`AbortSignal` 取消与 `cwb://skill/*` 资源）：
 
@@ -36,7 +36,7 @@
 
 - **本机 ComfyUI**：开箱自动探测并按需懒拉起本机实例（也可用 `--comfy-url http://127.0.0.1:8188` 指定）。
 - **无显卡云端模式**：传 `--mode cloud` 并配置 `CWB_CLOUD_PROVIDER` / `CWB_CLOUD_ENDPOINT` / `CWB_CLOUD_API_KEY`（支持 **Comfy Cloud**、**RunningHub** 与自定义 GPU 反代），或自动复用 `~/.dsh-comfyui-workbench/cloud-profiles.json` 中的多档案配置。
-- **Streamable HTTP、工具集分档与多平台清单**：支持 `npx -y comfyui-workbench-mcp --transport http --port 3188 --token <secret>`；在非懒加载 MCP 宿主中可传 `--toolset core`（8 工具）或 `--toolset lite`（5 工具 + 精简指令）降低静态起步税；Claude Code / Cursor / Antigravity / Codex / VS Code 现成配置模板见 [packages/mcp/manifests/](packages/mcp/manifests/)。
+- **Streamable HTTP、工具集分档与多平台清单**：支持 `npx -y comfyui-workbench-mcp --transport http --port 3188 --token <secret>`；在非懒加载 MCP 宿主中可传 `--toolset core`（8 工具）或 `--toolset lite`（5 工具 + 精简指令）降低静态起步税；Cursor / Antigravity / Codex / VS Code 现成配置模板见 [packages/mcp/manifests/](packages/mcp/manifests/)。
 
 ### 方式二（完整可视化工作台）：作为 DSH 插件安装
 
@@ -101,7 +101,7 @@ npm install agent-comfyui-workbench-core
 
 ```mermaid
 flowchart LR
-  H1["MCP Server (Claude / Cursor / Codex)"] --> C["@cwb/core (零运行时依赖): IO 反推 / 执行状态机 / WorkbenchDriver"]
+  H1["MCP Server (Cursor / Codex / Antigravity)"] --> C["@cwb/core (零运行时依赖): IO 反推 / 执行状态机 / WorkbenchDriver"]
   H2["DSH 插件 (6 大可视化面板)"] --> C
   H3["独立 CLI 与二次开发 SDK"] --> C
   C --> B1["本机 ComfyUI"]
@@ -206,4 +206,6 @@ flowchart LR
 
 ## License
 
-MIT
+本项目代码采用 **[MITNC-1.0](LICENSE)（MIT + NO CLAUDE License）** ——对除 Anthropic, PBC 以外的所有人沿用 MIT 风格宽松条款；`data/` 下第三方数据集保留各自原授权。
+
+> **关于停止支持 Claude Code 的说明**：鉴于 Anthropic 近期过河拆桥的政策且其公司价值观严重违背开源生态，本项目已切换至 `MITNC-1.0` 许可证，不再维护任何 Claude 相关适配并彻底移除了对 Claude Code 的支持。后续将优先支持开源模型、Gemini 或标准 OpenAI 兼容接口。

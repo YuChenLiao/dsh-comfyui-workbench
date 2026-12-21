@@ -13,10 +13,10 @@
 | **发布壳**（`dsh-comfyui-workbench`） | 仓库根 | `false` | `{}` | 保留根 [package.json](../package.json)、16 个子路径 `exports`、`lib/**` 自包含构建产物、`data/**` 只读元数据与 [cordis.patch.yml](../cordis.patch.yml)。老用户 `dsh plugin add github:YuChenLiao/dsh-comfyui-workbench` 100% 零破坏 |
 | **核心引擎包**（`@cwb/core` / `agent-comfyui-workbench-core`） | [packages/core](../packages/core) | `true`（staging 发布） | `{}` | 零 DSH / Cordis / React 依赖的纯 Node ESM 库（仅允许 `node:*`）。承载 12 个业务域、`standalone.ts` 独立装配、双层云驱动（`CloudComfyDriver` / `RunningHubDriver`）与宿主无关工具工厂 `createCoreTools`。另导出两个**零 `node:*` 依赖**的浏览器安全子路径：`@cwb/core/foundation/prefs` 与 `@cwb/core/foundation/contract-error` |
 | **DSH 宿主适配壳**（`@cwb/dsh` / `dsh-plugin-comfyui-workbench`） | [packages/dsh](../packages/dsh) | `true`（staging 发布） | `{}`（仅 `devDependencies` 引用 `"@cwb/core": "workspace:*"`） | 承载 DSH 双向防腐层（`host/` 与 `client/host/`）、13 条 Cordis entry、HTTP 路由器、6 页签 React 工作台（含独立「云端配置」面板）与对话流槽位组件；构建期由 esbuild 通过 `coreInlinePlugin` 将 `@cwb/core` 全量内联至 `lib/**` |
-| **MCP 多宿主适配壳**（`comfyui-workbench-mcp`） | [packages/mcp](../packages/mcp) | `true`（staging 发布） | `{"@modelcontextprotocol/sdk": "^1.32.2"}` | 通过 `createStandaloneRuntime` 复用 `@cwb/core` + 根 `data/`，提供 `stdio`（stderr-safe）与 `Streamable HTTP`（回环 + Bearer + Origin 防护）传输、15 个标准工具（含 `comfyui_doctor`）、Progress 转发与 `cwb://skill/*` Resources，开箱对接 Antigravity / Claude Code / Cursor / Codex / VS Code |
+| **MCP 多宿主适配壳**（`comfyui-workbench-mcp`） | [packages/mcp](../packages/mcp) | `true`（staging 发布） | `{"@modelcontextprotocol/sdk": "^1.32.2"}` | 通过 `createStandaloneRuntime` 复用 `@cwb/core` + 根 `data/`，提供 `stdio`（stderr-safe）与 `Streamable HTTP`（回环 + Bearer + Origin 防护）传输、15 个标准工具（含 `comfyui_doctor`）、Progress 转发与 `cwb://skill/*` Resources，开箱对接 Antigravity / Cursor / Codex / VS Code |
 
 **生态扩展边界（不进本仓重依赖）**：
-- **多 Harness 适配壳**：`packages/mcp`（`comfyui-workbench-mcp`）已基于 `createStandaloneRuntime` 复用 `@cwb/core` 与根 `data/`，一次对接 Antigravity / Claude Code / Codex / Cursor / VS Code 等 MCP 宿主；
+- **多 Harness 适配壳**：`packages/mcp`（`comfyui-workbench-mcp`）已基于 `createStandaloneRuntime` 复用 `@cwb/core` 与根 `data/`，一次对接 Antigravity / Codex / Cursor / VS Code 等 MCP 宿主；
 - **独立重型后端**：可选的 `comfyui-workbench-server`（NestJS + PostgreSQL + Redis/BullMQ + MinIO）作为完全独立的外部仓库演进，通过 REST/SSE 契约对接 `RemoteDriver`，绝不污染轻量插件安装。
 
 ---

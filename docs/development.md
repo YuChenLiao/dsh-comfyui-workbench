@@ -48,7 +48,7 @@
 │   │       └── components/panel-*/     # 9 个面板的 server/(路由) + client/(React UI，含 panel-cloud)
 │   └── mcp/                            # comfyui-workbench-mcp（仅依赖 @modelcontextprotocol/sdk）
 │       ├── SKILL.md / README.md        # MCP 随包指南与宿主说明
-│       ├── manifests/                  # Claude Code / Cursor / Antigravity / Codex / VS Code 清单模板
+│       ├── manifests/                  # Cursor / Antigravity / Codex / VS Code 清单模板
 │       └── src/                        # server.ts（15 工具 + cwb:// 资源）与 cli.ts（stdio / Streamable HTTP）
 ├── scripts/                            # build.mjs / prepare-{core,dsh,mcp}-npm.mjs / arch-boundaries.mjs / accept / import / migrate
 └── tests/                              # 架构门禁（arch.mjs / arch-write-routes.mjs）、渲染/烟测与全量 node --test 套
@@ -95,7 +95,7 @@
 
 - `agent-comfyui-workbench-core`（面向二次开发）：[.github/workflows/publish-core.yml](../.github/workflows/publish-core.yml) + [scripts/prepare-core-npm.mjs](../scripts/prepare-core-npm.mjs)（`core-v<version>` 标签或手动触发，含 `.d.ts` 与 `data/`）
 - `dsh-plugin-comfyui-workbench`（面向 DSH 终端用户开箱即用）：[.github/workflows/publish-dsh.yml](../.github/workflows/publish-dsh.yml) + [scripts/prepare-dsh-npm.mjs](../scripts/prepare-dsh-npm.mjs)（`dsh-v<version>` 标签或手动触发，完全内联 `core` 且 `dependencies: {}`）
-- `comfyui-workbench-mcp`（面向 Claude Code / Cursor / Antigravity / Codex / VS Code）：[.github/workflows/publish-mcp.yml](../.github/workflows/publish-mcp.yml) + [scripts/prepare-mcp-npm.mjs](../scripts/prepare-mcp-npm.mjs)（`mcp-v<version>` 标签或手动触发，内联 `core`、仅依赖 `@modelcontextprotocol/sdk`）
+- `comfyui-workbench-mcp`（面向 Cursor / Antigravity / Codex / VS Code）：[.github/workflows/publish-mcp.yml](../.github/workflows/publish-mcp.yml) + [scripts/prepare-mcp-npm.mjs](../scripts/prepare-mcp-npm.mjs)（`mcp-v<version>` 标签或手动触发，内联 `core`、仅依赖 `@modelcontextprotocol/sdk`）
 
 触发步骤：
 1. 在 npmjs.com 分别为各包配置 GitHub OIDC Trusted Publishing（首次发布新包可先使用一次性 `NPM_TOKEN` 引导后删除）。

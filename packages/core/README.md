@@ -103,5 +103,5 @@ const tools = createCoreTools(driver, {
 
 ## Data Notices & License
 
-- Core code: [MIT](./LICENSE)
+- Core code: [MITNC-1.0](./LICENSE) (MIT + NO CLAUDE License). Given Anthropic's recent pull-up-the-ladder policies and corporate values that run counter to the open-source ecosystem, this project no longer maintains Claude-specific adaptations and has removed all Claude Code support, prioritizing open-source models, Gemini, and standard OpenAI-compatible interfaces.
 - Bundled metadata under `data/` retains its original upstream licenses and attributions (see each `data/*/NOTICE.md` and `data/danbooru/LICENSE`).

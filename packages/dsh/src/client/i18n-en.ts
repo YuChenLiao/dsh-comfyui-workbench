@@ -358,7 +358,7 @@ export const EN = {
   charactersBrandsLabel: 'Brand filter',
   charactersCountHint: 'Counts are catalog totals; they do not change with search',
   charactersAllBrands: 'All',
-  charactersEmpty: 'No matching characters. Try GLM / whale / Claude.',
+  charactersEmpty: 'No matching characters. Try GLM / whale / Gemini.',
   charactersLoading: 'Loading character library…',
   charactersClose: 'Collapse',
   charactersSave: 'Save',

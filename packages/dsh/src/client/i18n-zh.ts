@@ -174,7 +174,7 @@ export const ZH = {
   charactersBrandsLabel: '品牌筛选',
   charactersCountHint: '数字是库内总数，不随搜索变化',
   charactersAllBrands: '全部',
-  charactersEmpty: '没有匹配的角色。换个词试试：GLM / 鲸鱼 / Claude。',
+  charactersEmpty: '没有匹配的角色。换个词试试：GLM / 鲸鱼 / Gemini。',
   charactersLoading: '正在读取角色库…',
   charactersClose: '收起',
   charactersSave: '落盘',

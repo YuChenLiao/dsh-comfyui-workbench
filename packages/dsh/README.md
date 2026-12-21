@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/dsh-plugin-comfyui-workbench?color=cb3837&label=npm)](https://www.npmjs.com/package/dsh-plugin-comfyui-workbench)
 ![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.5%20%7C%200.2.3--alpha.2-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/YuChenLiao/dsh-comfyui-workbench/blob/main/LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/YuChenLiao/dsh-comfyui-workbench/blob/main/LICENSE)
 
 让 AI 对话直接驱动你本机的 ComfyUI 工作流：聊天框里实时看采样进度与潜空间预览，成图自动入库、支持对比与一键重跑；想手动连节点时直接回 ComfyUI，**零外部运行时依赖、单包开箱即用**。
 
@@ -87,4 +87,4 @@ dsh plugin --profile desktop add dsh-plugin-comfyui-workbench
 - **姿势库（288 组 / 1,439 角度）与衣装库（COSTUME-DB-01，写实 1,407 / 动画 1,320）**：原始素材出自 **ギア**（[@giaaibusi](https://x.com/giaaibusi)）[AI Pose Gallery](https://ai-pose-gallery.pages.dev/) / [AI Costume Gallery](https://ai-costume-gallery.pages.dev)，中文译名、分类与英文关键词来自 **Anhao**（[anhao/ai-pose-gallery-zh](https://github.com/anhao/ai-pose-gallery-zh)）；**姿势库不得商用，衣装库禁止再分发图像数据**，详见 `data/poses/NOTICE.md` 与 `data/costumes/NOTICE.md`。
 - **角色库（20 个 AI 娘设定板 / 100 切片）**：出自 **lmy414** 的 [ai-chan-sheets](https://github.com/lmy414/ai-chan-sheets)（具体作者见上游 `制作清单.json`），采用 **CC BY-NC-SA 4.0（非商业参考、禁止商用及再分发图像）**；详见 `data/characters/NOTICE.md`。
 - **外观图鉴（7,539 词条 / 219 类别 / 246 组合卡 / 781 拼图板）**：出自 **女性之美 / 女性角色外观图鉴及对应贡献者**（[GladosAI/female-appearance-atlas](https://github.com/GladosAI/female-appearance-atlas)），程序代码 **MIT**，图文数据 **[CC BY-NC 4.0（署名—非商业性使用 4.0 国际）](https://creativecommons.org/licenses/by-nc/4.0/)**（其中 6 张大都会博物馆照片为 **CC0-1.0** 例外）；详见 `data/atlas/NOTICE.md`。
-- **代码许可**：[MIT](https://github.com/YuChenLiao/dsh-comfyui-workbench/blob/main/LICENSE)。
+- **代码许可**：[MITNC-1.0](https://github.com/YuChenLiao/dsh-comfyui-workbench/blob/main/LICENSE)（MIT + NO CLAUDE License）。鉴于 Anthropic 近期过河拆桥的政策且其公司价值观严重违背开源生态，本项目不再维护 Claude 相关适配并已移除对 Claude Code 的支持，优先支持开源模型、Gemini 或标准 OpenAI 兼容接口。

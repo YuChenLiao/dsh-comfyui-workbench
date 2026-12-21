@@ -185,7 +185,7 @@ const publishPkg = {
   repository: rootPkg.repository ?? { type: 'git', url: 'git+https://github.com/YuChenLiao/dsh-comfyui-workbench.git' },
   homepage: rootPkg.homepage ?? 'https://github.com/YuChenLiao/dsh-comfyui-workbench#readme',
   bugs: rootPkg.bugs ?? { url: 'https://github.com/YuChenLiao/dsh-comfyui-workbench/issues' },
-  license: rootPkg.license ?? 'MIT',
+  license: rootPkg.license ?? 'SEE LICENSE IN LICENSE',
   dependencies: {},
   publishConfig: {
     access: 'public',
