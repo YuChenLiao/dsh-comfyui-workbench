@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { savePersonalCollection } from '../../../client/api.js'
+import { isImeComposing } from '../../../client/ime.js'
 import type { Translate } from '../../../client/i18n.js'
 
 export interface CollectionEditorModalProps {
@@ -23,6 +24,7 @@ export function CollectionEditorModal({ t, onClose, onSaved, onError }: Collecti
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
@@ -60,7 +62,12 @@ export function CollectionEditorModal({ t, onClose, onSaved, onError }: Collecti
 
   return (
     <div className="cma-modal" role="dialog" aria-modal="true" onClick={onClose}>
-      <form className="cma-modal-card" onClick={e => e.stopPropagation()} onSubmit={e => { void submit(e) }}>
+      <form
+        className="cma-modal-card"
+        onClick={e => e.stopPropagation()}
+        onKeyDown={e => { if (isImeComposing(e) && e.key === 'Enter') e.preventDefault() }}
+        onSubmit={e => { void submit(e) }}
+      >
         <div className="cma-modal-head">
           <strong>{t('materialsColTitle')}</strong>
           <button type="button" className="cma-btn" onClick={onClose}>{t('close')}</button>

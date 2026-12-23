@@ -51,6 +51,7 @@ export interface CloudProfileDraft {
   endpoint: string
   apiKey?: string
   apiKeyEnv?: string
+  confirmCredentialReuse?: boolean
   apiPrefix?: string
   authHeader?: string
   authScheme?: string

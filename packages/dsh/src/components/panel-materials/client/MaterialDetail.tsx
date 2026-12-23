@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 
 import { materialMediaUrl } from '../../../client/api.js'
 import type { MaterialHitView } from '../../../client/api.js'
+import { isImeComposing } from '../../../client/ime.js'
 import type { Translate } from '../../../client/i18n.js'
 import { cropViewportStyle } from './crop-canvas.js'
 
@@ -50,6 +51,7 @@ export function MaterialDetail({
   useEffect(() => {
     if (disableEsc === true) return undefined
     const onKey = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return
       if (event.key === 'Escape') {
         event.preventDefault()
         onClose()

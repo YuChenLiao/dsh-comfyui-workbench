@@ -147,3 +147,19 @@ test('notifyMode 开关：写入能读回、非法值忽略、null 回退配置�
   assert.equal(effectiveNotifyMode({ notifyMode: 'off' }, { notifyMode: 'done-only' }), 'done-only')
   assert.equal(effectiveNotifyMode({ notifyMode: 'all' }, { notifyMode: 'off' }), 'off')
 })
+
+test('writeToggles 支持可选 filePath，与自定义 pluginDir 读写对称且不污染默认 settings.json', () => {
+  reset()
+  const customDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cwf-toggles-custom-'))
+  const customPath = path.join(customDir, 'settings.json')
+  try {
+    writeToggles({ runWait: 'sync', progressStream: true }, customPath)
+    assert.deepEqual(readToggles(customPath), { runWait: 'sync', progressStream: true })
+    assert.deepEqual(readToggles(), {}, '写入自定义路径不应污染默认 settings.json')
+
+    writeToggles({ runWait: null }, customPath)
+    assert.deepEqual(readToggles(customPath), { progressStream: true })
+  } finally {
+    fs.rmSync(customDir, { recursive: true, force: true })
+  }
+})

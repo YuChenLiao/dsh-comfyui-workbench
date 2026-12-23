@@ -18,6 +18,7 @@ import { useEffect, useState } from 'react'
 
 import { fetchWorkflowList, runDirect } from '../../../client/api.js'
 import { Icon } from '../../../client/icons.js'
+import { isImeComposing } from '../../../client/ime.js'
 import type { Translate } from '../../../client/i18n.js'
 import type { GalleryItem, WorkflowListItem } from '../../../client/types.js'
 
@@ -66,6 +67,7 @@ export function SendToWorkflow({ item, t, onCancel, onStarted }: SendToWorkflowP
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return
       if (event.key === 'Escape' && busyId === '') {
         event.preventDefault()
         onCancel()

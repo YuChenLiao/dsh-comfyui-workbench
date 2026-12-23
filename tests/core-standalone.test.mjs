@@ -399,4 +399,100 @@ describe('@cwb/core standalone', () => {
       fs.rmSync(pluginDir, { recursive: true, force: true })
     }
   })
+
+  test('createStandaloneRuntime 支持 toggles 优先级（overrides > 磁盘 settings.json）与自定义 personalMaterialStore 注入', async () => {
+    const baseUrl = await startMockComfy()
+    const pluginDir = fs.mkdtempSync(path.join(isoHome, 'standalone-ext-'))
+    const wfDir = path.join(pluginDir, 'workflows')
+    const outDir = path.join(pluginDir, 'output')
+    // 预置一个残留的 settings.json（runWait=async），验证显式 overrides.runWait='sync' 不被其静默覆盖
+    fs.writeFileSync(path.join(pluginDir, 'settings.json'), JSON.stringify({ runWait: 'async', progressStream: false }), 'utf8')
+
+    // 构造内存版自定义 personalMaterialStore（模拟 PostgreSQL/SQLite 宿主）
+    const customEntries = []
+    const customStore = {
+      id: 'personal',
+      name: 'Custom DB Personal',
+      version: '1.0.0',
+      kind: 'personal',
+      writable: true,
+      roles: ['character', 'prompt', 'other'],
+      stats: () => ({ id: 'personal', name: 'Custom DB Personal', kind: 'personal', writable: true, count: customEntries.length, collections: 0 }),
+      search: q => {
+        const needle = (q?.query ?? '').toLowerCase()
+        const hits = customEntries.filter(e => needle === '' || e.name.toLowerCase().includes(needle))
+        return { total: hits.length, items: hits }
+      },
+      getEntry: id => customEntries.find(e => e.id === id),
+      listCollections: () => [],
+      fetchImage: async () => undefined,
+      materialize: async () => undefined,
+      createEntry: input => {
+        const created = {
+          id: `db-${customEntries.length + 1}`,
+          ref: `personal:db-${customEntries.length + 1}`,
+          packId: 'personal',
+          packName: 'Custom DB Personal',
+          name: input.name,
+          role: input.role ?? 'other',
+          taxonomy: input.taxonomy ?? [],
+          tags: input.tags ?? [],
+          prompt: input.prompt,
+          media: [],
+          updatedAt: new Date().toISOString(),
+        }
+        customEntries.push(created)
+        return created
+      },
+      updateEntry: () => { throw new Error('not used') },
+      deleteEntry: () => false,
+      saveCollection: input => ({ id: 'c1', name: input.name, refs: input.refs ?? [], updatedAt: new Date().toISOString() }),
+      removeCollection: () => false,
+      exportZip: () => Buffer.alloc(0),
+      importZip: async () => ({ added: 0, updated: 0, skipped: 0, collections: 0, warnings: [] }),
+    }
+
+    const runtime = createStandaloneRuntime({
+      pluginDir,
+      dataDir: resolveDataDir(),
+      roots: [outDir],
+      personalMaterialStore: customStore,
+      overrides: {
+        mode: 'local',
+        baseUrl,
+        workflowsDir: wfDir,
+        outputDir: outDir,
+        autoStart: false,
+        autoDetect: false,
+        runWait: 'sync',
+      },
+      env: {},
+    })
+
+    try {
+      // 1. 验证显式 overrides.runWait='sync' 胜过残留 settings.json 的 runWait='async'
+      await runtime.driver.workflows.importValue(SAMPLE_WORKFLOW, { name: 'wf-override-sync', overwrite: true })
+      const byName = new Map(runtime.tools.map(t => [t.name, t]))
+      const runRes = await byName.get('comfyui_run').execute({ workflow: { id: 'wf-override-sync' } })
+      assert.equal(runRes.ok, true, JSON.stringify(runRes))
+      assert.equal('pending' in runRes, false, '显式 overrides.runWait=sync 不应被磁盘残留 settings.json 覆盖成 async')
+      assert.ok(Array.isArray(runRes.artifacts) && runRes.artifacts.length === 1)
+
+      // 2. 验证 personalMaterialStore 注入：写工具 comfyui_material 与 materialRegistry 读共用同一自定义 store，不落本地 JSON
+      const created = await byName.get('comfyui_material').execute({
+        action: 'create',
+        name: 'DB 赛博猫娘',
+        role: 'character',
+        prompt: 'cyberpunk catgirl',
+      })
+      assert.equal(created.ok, true, JSON.stringify(created))
+      assert.equal(customEntries.length, 1, 'comfyui_material 写入应直接命中注入的 personalMaterialStore')
+      const found = runtime.materialRegistry.search({ pack: 'personal', query: '赛博猫娘' })
+      assert.equal(found.total, 1, 'materialRegistry 检索应与写入共享同一 store')
+      assert.equal(fs.existsSync(path.join(pluginDir, 'personal-materials', 'entries.json')), false, '注入自定义 store 时不应在磁盘建立默认本地 JSON 库')
+    } finally {
+      runtime.dispose()
+      fs.rmSync(pluginDir, { recursive: true, force: true })
+    }
+  })
 })

@@ -92,8 +92,8 @@ export function readToggles(filePath: string = togglesPath()): Toggles {
  *   `undefined` 不动。
  * @returns 写完之后读到的值。
  */
-export function writeToggles(patch: TogglePatch): Toggles {
-  const raw = readRaw()
+export function writeToggles(patch: TogglePatch, filePath: string = togglesPath()): Toggles {
+  const raw = readRaw(filePath)
   const next = patch.progressStream
   if (next === null) delete raw.progressStream
   else if (typeof next === 'boolean') raw.progressStream = next
@@ -106,9 +106,9 @@ export function writeToggles(patch: TogglePatch): Toggles {
   if (notify === null) delete raw.notifyMode
   else if (notify === 'off' || notify === 'done-only' || notify === 'all') raw.notifyMode = notify
 
-  const target = togglesPath()
+  const target = filePath
   ensureDir(path.dirname(target))
-  const tmp = `${target}.tmp`
+  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`
   fs.writeFileSync(tmp, `${JSON.stringify(raw, null, 2)}\n`, 'utf8')
   fs.renameSync(tmp, target)
   return normalize(raw)

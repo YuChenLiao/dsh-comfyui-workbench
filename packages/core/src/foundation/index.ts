@@ -20,7 +20,9 @@ export type { CloudProvider, CloudSettings, NotifyMode, Settings } from './confi
 export {
   cloudProfilesPath,
   cloudSettingsFromProfile,
+  DEFAULT_CLOUD_API_KEY_ENV_RE,
   deleteCloudProfile,
+  isAllowedCloudApiKeyEnv,
   normalizeCloudProfile,
   prepareActiveCloudProfile,
   prepareCloudProfileUpsert,
@@ -32,7 +34,7 @@ export {
   upsertCloudProfile,
   writeCloudProfiles,
 } from './cloud-store.js'
-export type { CloudProfile, CloudProfilesFile, PublicCloudProfile, StoredCloudProvider } from './cloud-store.js'
+export type { CloudApiKeyEnvValidator, CloudProfile, CloudProfilesFile, PublicCloudProfile, StoredCloudProvider } from './cloud-store.js'
 export { createHostContractCollector, describeActual, HOST_TEST_CONTEXT, HostContractError, isHostContractError, isTestContext, markTestContext } from './contract-error.js'
 export type { HostContractCollector, HostContractIssue, HostContractSeverity, HostSurface } from './contract-error.js'
 export { resolveDataDir } from './data-dir.js'

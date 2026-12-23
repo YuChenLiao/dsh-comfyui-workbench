@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react'
 
 import { createPersonalMaterial, materialImageUrl, updatePersonalMaterial } from '../../../client/api.js'
 import type { MaterialHitView } from '../../../client/api.js'
+import { isImeComposing } from '../../../client/ime.js'
 import type { Translate } from '../../../client/i18n.js'
 import type { MaterialRole } from '@cwb/core/materials'
 
@@ -87,6 +88,7 @@ export function PersonalEditor({ t, initial, onClose, onSaved }: PersonalEditorP
   // 捕获阶段优先接管 Esc，确保从灯箱或详情弹层之上打开时只关编辑器本身
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
@@ -180,7 +182,12 @@ export function PersonalEditor({ t, initial, onClose, onSaved }: PersonalEditorP
 
   return (
     <div className="cma-modal" role="dialog" aria-modal="true" onClick={onClose}>
-      <form className="cma-modal-card" onClick={e => e.stopPropagation()} onSubmit={e => { void submit(e) }}>
+      <form
+        className="cma-modal-card"
+        onClick={e => e.stopPropagation()}
+        onKeyDown={e => { if (isImeComposing(e) && e.key === 'Enter') e.preventDefault() }}
+        onSubmit={e => { void submit(e) }}
+      >
         <div className="cma-modal-head">
           <strong>{isEdit ? t('materialsEditTitle') : t('materialsCreateTitle')}</strong>
           <button type="button" className="cma-btn" onClick={onClose}>{t('close')}</button>

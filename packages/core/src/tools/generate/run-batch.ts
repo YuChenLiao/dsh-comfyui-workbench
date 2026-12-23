@@ -375,33 +375,54 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
 
           if (shouldUseDriverRuns(deps)) {
             const remaining = Math.max(1_000, totalBudgetMs - (Date.now() - startedAt))
-            const outcome = await submitViaDriver(deps, {
-              workflowId: loaded.workflowId,
-              workflow: loaded.workflow,
-              slots: loaded.surface.inputs,
-              vars: batchVars,
-              outputDir,
-              workflowHash: loaded.surface.workflowHash,
-              ...(pending !== undefined && pending.length > 0 ? { patches: pending } : {}),
-              shouldWait,
-              waitMs: Math.min(timeoutMs, remaining),
-              ...(tags.length === 0 ? {} : { tags }),
-              batchId,
-              exec,
-            })
+            const clearOverride = (): void => {
+              if (pending !== undefined && pending.length > 0) deps.overrides.delete(loaded.workflowId)
+            }
+            let outcome: Awaited<ReturnType<typeof submitViaDriver>>
+            try {
+              outcome = await submitViaDriver(deps, {
+                workflowId: loaded.workflowId,
+                workflow: loaded.workflow,
+                slots: loaded.surface.inputs,
+                vars: batchVars,
+                outputDir,
+                workflowHash: loaded.surface.workflowHash,
+                ...(pending !== undefined && pending.length > 0 ? { patches: pending } : {}),
+                shouldWait,
+                waitMs: Math.min(timeoutMs, remaining),
+                ...(tags.length === 0 ? {} : { tags }),
+                batchId,
+                exec,
+                onSubmitted: promptId => {
+                  activePromptId = promptId
+                  clearOverride()
+                },
+              })
+            } catch (error) {
+              if (promptIdOf(error) !== undefined) clearOverride()
+              throw error
+            }
             activePromptId = outcome.promptId
-            if (pending !== undefined && pending.length > 0) deps.overrides.delete(loaded.workflowId)
+            clearOverride()
             submittedIds.push(outcome.promptId)
-            const summary = summarizeEffectiveVars(batchVars)
+            const effectiveVars = outcome.effective ?? batchVars
+            const promptWarn = defaultPromptWarning(loaded.surface.inputs, batchVars, effectiveVars)
+            if (promptWarn !== undefined) batchNotes.push(promptWarn)
+            const outcomeNotes = Array.isArray(outcome.notes) ? outcome.notes : []
+            const allNotes = [...outcomeNotes, ...batchNotes]
+            const summary = summarizeEffectiveVars(effectiveVars)
             if ('pending' in outcome) {
               items.push({
                 index,
                 ok: true,
                 promptId: outcome.promptId,
                 workflowId: loaded.workflowId,
-                pending: true,
-                effectiveVars: batchVars,
-                ...(batchNotes.length === 0 ? {} : { notes: batchNotes }),
+                ...(shouldWait ? { pending: true } : {}),
+                effectiveVars,
+                ...(allNotes.length === 0 ? {} : { notes: allNotes }),
+                ...(shouldWait && !canNotify
+                  ? { hint: '这条还没出图，且没有会话通道推送结果 —— 已转入后台收图，稍后也可用 comfyui_run 传 promptId 查。' }
+                  : {}),
               })
               attachDriverBackground(deps, {
                 promptId: outcome.promptId,
@@ -441,8 +462,8 @@ export function runBatchTool(deps: ToolDeps): ToolSpec {
                 promptId: outcome.promptId,
                 workflowId: loaded.workflowId,
                 artifacts: outcome.artifacts.map(a => a.path),
-                effectiveVars: outcome.effective,
-                ...([...batchNotes, ...outcome.notes].length === 0 ? {} : { notes: [...batchNotes, ...outcome.notes] }),
+                effectiveVars,
+                ...(allNotes.length === 0 ? {} : { notes: allNotes }),
               })
             }
             continue

@@ -33,7 +33,7 @@
    - **跨 esbuild 多 bundle 判错与共享槽位**：`lib/index.js`、`lib/entries/*.js`、`lib/client.js` 各自打包内联，判别错误须走结构化守卫（如 `isHostContractError`）或 `codeOf()`；跨 bundle 进程级共享状态须通过 [process-state.ts](packages/core/src/foundation/process-state.ts) 的 `getProcessSlot()` 登记，不直接裸写模块级单例。
 3. **产品边界与 UI 约束**
    - 不做手动调参/生图表单（`input.dock` 已永久取消），不内置强绑定特定模型的生图技法/多人分区教程；客户端走官方 `slots` / `deliverables`，不篡改宿主 DOM 或全局 CSS。
-   - 样式必须写在独立 `.css` 文件中，禁止在 `.ts` / `.tsx` 内声明样式字符串常量。
+   - 样式必须写在独立 `.css` 文件中，禁止在 `.ts` / `.tsx` 内声明样式字符串常量；外壳控件复位必须使用零权重 `:where(.cwb-root) :where(button,...)` 且蓝底主按钮显式 `color:#fff`（由 `tests/classes.mjs` 守门）；客户端键盘事件与表单提交须经 `isImeComposing`（`packages/dsh/src/client/ime.ts`）过滤 IME 组合态。
 4. **发布壳与跨平台兼容**
    - `lib/**` 随仓发布，修改源码或内嵌 Skill（`packages/core/src/foundation/workbench.skill.md`）后必须执行 `npm run build` 更新内联产物。
    - `package.json` 的 `scripts` 禁止声明 `prepare` / `prepack` / `prepublish` 及 POSIX `|| true` 写法（须兼容 Windows `cmd.exe` 与 git 源免构建安装）。

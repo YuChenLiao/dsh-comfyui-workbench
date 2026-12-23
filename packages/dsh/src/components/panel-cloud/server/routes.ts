@@ -7,6 +7,7 @@ import type { CloudProfile, Settings, StoredCloudProvider } from '@cwb/core/foun
 import {
   cloudProfilesPath,
   cloudSettingsFromProfile,
+  isAllowedCloudApiKeyEnv,
   normalizeApiPrefix,
   normalizeCloudEndpoint,
   pluginDataDir,
@@ -50,11 +51,28 @@ function buildTestSettings(bag: Record<string, unknown>, existing: CloudProfile 
   if (endpoint === '') {
     throw new Error('云端地址仅允许 https://（或本机回环 http://127.0.0.1 / localhost 调试地址）。')
   }
-  const envName = typeof bag.apiKeyEnv === 'string' ? bag.apiKeyEnv.trim() : (existing?.apiKeyEnv ?? '')
+  const sameTarget = existing !== undefined
+    && endpoint === existing.endpoint
+    && provider === existing.provider
+  const rawEnvName = typeof bag.apiKeyEnv === 'string' ? bag.apiKeyEnv.trim() : undefined
+  const reusedOldEnv = existing !== undefined
+    && !sameTarget
+    && typeof existing.apiKeyEnv === 'string'
+    && existing.apiKeyEnv !== ''
+    && rawEnvName === existing.apiKeyEnv
+    && bag.confirmCredentialReuse !== true
+  const envName = rawEnvName !== undefined
+    ? (reusedOldEnv ? '' : rawEnvName)
+    : (sameTarget ? (existing.apiKeyEnv ?? '') : '')
+  if (envName !== '' && !isAllowedCloudApiKeyEnv(envName)) {
+    throw new Error(
+      `环境变量名「${envName}」不在允许范围内：仅允许 CWB_CLOUD_* / COMFY_* / COMFYUI_* / RUNNINGHUB_*（大写字母、数字与下划线）。`,
+    )
+  }
   const rawInlineKey = typeof bag.apiKey === 'string' ? bag.apiKey.trim() : undefined
   const resolvedKey = envName !== ''
     ? (process.env[envName] ?? '').trim()
-    : (rawInlineKey !== undefined ? rawInlineKey : (existing?.apiKey ?? '').trim())
+    : (rawInlineKey !== undefined ? rawInlineKey : (sameTarget ? (existing.apiKey ?? '').trim() : ''))
 
   const base = resolveSettings({}, process.env)
   return {
@@ -225,6 +243,7 @@ export function createCloudRoutes(rt: Runtime): Record<string, RouteDef> {
             endpoint: typeof bag.endpoint === 'string' ? bag.endpoint : '',
             ...(typeof bag.apiKey === 'string' ? { apiKey: bag.apiKey } : {}),
             ...(typeof bag.apiKeyEnv === 'string' ? { apiKeyEnv: bag.apiKeyEnv } : {}),
+            ...(bag.confirmCredentialReuse === true ? { confirmCredentialReuse: true } : {}),
             ...(typeof bag.apiPrefix === 'string' ? { apiPrefix: bag.apiPrefix } : {}),
             ...(typeof bag.authHeader === 'string' ? { authHeader: bag.authHeader } : {}),
             ...(typeof bag.authScheme === 'string' ? { authScheme: bag.authScheme } : {}),

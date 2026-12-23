@@ -43,7 +43,7 @@
 .cma-btn:hover{background:var(--w-sunken)}
 .cma-btn:disabled{opacity:.45;cursor:not-allowed}
 .cma-btn-primary{background:var(--w-accent);border-color:var(--w-accent);color:#fff}
-.cma-btn-primary:hover{opacity:.92;background:var(--w-accent)}
+.cma-btn-primary:hover{opacity:.92;background:var(--w-accent);color:#fff}
 .cma-btn-danger{color:var(--w-danger);border-color:color-mix(in srgb,var(--w-danger) 45%,var(--w-line))}
 .cma-btn-danger:hover{background:color-mix(in srgb,var(--w-danger) 10%,var(--w-bg))}
 .cma-notice{padding:8px 12px;border-radius:8px;background:color-mix(in srgb,var(--w-accent) 12%,var(--w-surface));border:1px solid color-mix(in srgb,var(--w-accent) 40%,var(--w-line));font-size:.84em;word-break:break-all}

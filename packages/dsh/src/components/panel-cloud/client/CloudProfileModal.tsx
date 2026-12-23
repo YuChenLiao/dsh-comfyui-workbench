@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { saveCloudProfile, testCloudProfile } from '../../../client/api.js'
 import type { CloudProfileDraft, CloudProfileView, CloudProviderId, CloudTestResult } from '../../../client/api.js'
+import { isImeComposing } from '../../../client/ime.js'
 import type { Translate } from '../../../client/i18n.js'
 
 type AuthInputMode = 'env' | 'inline' | 'none'
@@ -76,6 +77,7 @@ export function CloudProfileModal({
   const [endpoint, setEndpoint] = useState(() => profile?.endpoint ?? preset.endpoint)
   const [authMode, setAuthMode] = useState<AuthInputMode>(() => profile?.authMode ?? 'env')
   const [apiKeyEnv, setApiKeyEnv] = useState(() => profile?.apiKeyEnv ?? preset.apiKeyEnv)
+  const [envTouched, setEnvTouched] = useState(false)
   const [apiKey, setApiKey] = useState('')
   const [apiPrefix, setApiPrefix] = useState(() => profile?.apiPrefix ?? preset.apiPrefix)
   const [authHeader, setAuthHeader] = useState(() => profile?.authHeader ?? preset.authHeader)
@@ -91,6 +93,7 @@ export function CloudProfileModal({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      if (isImeComposing(e)) return
       if (e.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', onKey)
@@ -109,6 +112,26 @@ export function CloudProfileModal({
       setAuthScheme(p.authScheme)
       setWsTokenParam(p.wsTokenParam)
       setApiKeyEnv(p.apiKeyEnv)
+    } else if (profile !== null && next !== profile.provider) {
+      if (!envTouched && profile.apiKeyEnv !== undefined && apiKeyEnv.trim() === profile.apiKeyEnv) {
+        setApiKeyEnv('')
+      }
+      setApiKey('')
+    }
+  }
+
+  const updateEndpoint = (nextValue: string): void => {
+    setEndpoint(nextValue)
+    setTestResult(null)
+    if (
+      isEdit
+      && profile !== null
+      && !envTouched
+      && profile.apiKeyEnv !== undefined
+      && apiKeyEnv.trim() === profile.apiKeyEnv
+      && nextValue.trim().replace(/\/+$/, '') !== profile.endpoint
+    ) {
+      setApiKeyEnv('')
     }
   }
 
@@ -128,6 +151,7 @@ export function CloudProfileModal({
     if (authMode === 'env') {
       draft.apiKeyEnv = apiKeyEnv.trim()
       draft.apiKey = ''
+      if (envTouched) draft.confirmCredentialReuse = true
     } else if (authMode === 'inline') {
       draft.apiKeyEnv = ''
       if (apiKey.trim() !== '') draft.apiKey = apiKey.trim()
@@ -223,7 +247,7 @@ export function CloudProfileModal({
             type='url'
             className='cwc-input'
             value={endpoint}
-            onChange={e => setEndpoint(e.target.value)}
+            onChange={e => updateEndpoint(e.target.value)}
           />
         </div>
 
@@ -254,7 +278,10 @@ export function CloudProfileModal({
               type='text'
               className='cwc-input'
               value={apiKeyEnv}
-              onChange={e => setApiKeyEnv(e.target.value)}
+              onChange={e => {
+                setEnvTouched(true)
+                setApiKeyEnv(e.target.value)
+              }}
             />
           </div>
         )}

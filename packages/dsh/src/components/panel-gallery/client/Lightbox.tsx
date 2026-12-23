@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { fetchMeta, fileUrl } from '../../../client/api.js'
 import { Icon } from '../../../client/icons.js'
+import { isImeComposing } from '../../../client/ime.js'
 import type { Translate } from '../../../client/i18n.js'
 import type { ActionKind, GalleryItem } from '../../../client/types.js'
 
@@ -111,6 +112,7 @@ export function Lightbox(props: LightboxProps): React.ReactElement {
   useEffect(() => {
     if (props.shortcutsDisabled === true) return undefined
     const onKey = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return
       if (isEditableEventTarget(event.target)) return
       if (event.key === '+' || event.key === '=') {
         event.preventDefault()

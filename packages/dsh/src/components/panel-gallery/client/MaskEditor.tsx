@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { Icon } from '../../../client/icons.js'
+import { isImeComposing } from '../../../client/ime.js'
 import type { Translate } from '../../../client/i18n.js'
 import { isEditableEventTarget } from './Lightbox.js'
 import {
@@ -327,6 +328,7 @@ export function MaskEditor({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return
       if (isEditableEventTarget(event.target)) return
       if (event.key === 'Escape' && !toolState.saving) {
         event.preventDefault()

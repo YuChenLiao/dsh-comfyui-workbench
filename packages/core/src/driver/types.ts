@@ -119,6 +119,8 @@ export interface DriverRunSubmitInput {
   progressStream?: boolean
   signal?: AbortSignal | undefined
   onProgress?: ((tick: { value: number; max: number; node?: string }) => void) | undefined
+  /** 提交拿到 promptId/taskId 后、进入同步等待前立即触发，供上层及时登记路由与清理一次性覆盖。 */
+  onSubmitted?: ((promptId: string) => void) | undefined
 }
 
 export interface DriverRunPollOptions {

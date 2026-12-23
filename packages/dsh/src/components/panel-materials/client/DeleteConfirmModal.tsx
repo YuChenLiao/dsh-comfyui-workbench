@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 
+import { isImeComposing } from '../../../client/ime.js'
 import type { Translate } from '../../../client/i18n.js'
 
 export type PendingDelete =
@@ -19,6 +20,7 @@ export interface DeleteConfirmModalProps {
 export function DeleteConfirmModal({ t, target, onCancel, onConfirm }: DeleteConfirmModalProps): React.ReactElement {
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()

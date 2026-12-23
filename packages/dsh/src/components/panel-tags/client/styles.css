@@ -17,7 +17,7 @@
 .ctg-chips{display:flex;flex-wrap:wrap;gap:6px}
 .ctg-chip{display:inline-flex;align-items:center;gap:5px;border-radius:99px;border:1px solid var(--w-line);background:var(--w-surface);color:var(--w-text);font-size:.8em;padding:4px 10px;cursor:pointer;transition:border-color .12s ease,background-color .12s ease}
 .ctg-chip:hover{border-color:var(--w-accent)}
-.ctg-chip.on{background:var(--w-accent);border-color:var(--w-accent);color:var(--w-bg)}
+.ctg-chip.on{background:var(--w-accent);border-color:var(--w-accent);color:#fff}
 .ctg-count{font-size:.85em;opacity:.72;font-variant-numeric:tabular-nums}
 .ctg-error{font-size:.82em;color:var(--w-danger)}
 .ctg-notice{font-size:.82em;color:var(--w-muted)}

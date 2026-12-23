@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react'
 
 import { emptyTrash, fetchTrash, fileUrl, restoreTrash } from '../../../client/api.js'
 import { Icon } from '../../../client/icons.js'
+import { isImeComposing } from '../../../client/ime.js'
 import type { Translate } from '../../../client/i18n.js'
 
 const isImageName = (name: string): boolean => /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(name)
@@ -45,6 +46,7 @@ export function TrashModal({ t, onClose, onChanged }: TrashModalProps): React.Re
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return
       if (event.key === 'Escape' && busy === '') {
         event.preventDefault()
         onClose()

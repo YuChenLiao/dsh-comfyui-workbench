@@ -32,7 +32,7 @@ import {
   resolveSettings,
   workflowsDir as defaultWorkflowsDir,
 } from './foundation/index.js'
-import type { LoggerLike, Settings } from './foundation/index.js'
+import type { CloudApiKeyEnvValidator, LoggerLike, Settings, Toggles } from './foundation/index.js'
 import {
   bundledAtlasPackPath,
   charactersPackAdapter,
@@ -79,6 +79,17 @@ export interface CreateStandaloneRuntimeOptions {
   logger?: LoggerLike
   skillGate?: SkillReadGate
   canReadFile?: (filePath: string) => boolean
+  /**
+   * 面板运行时开关来源（默认 `'file'`，读取 `pluginDir/settings.json`；
+   * 传 `'disabled'` 则完全忽略磁盘 `settings.json`；传函数则由宿主动态提供）。
+   * 在默认 `'file'` 模式下，`overrides` 显式传入的 `runWait` / `notifyMode` / `progressStream`
+   * 优先级高于磁盘残留的 `settings.json`。
+   */
+  toggles?: 'file' | 'disabled' | (() => Toggles)
+  /** 注入自定义个人素材库（例如数据库型宿主），同时供 `materialRegistry` 读与 `comfyui_material` 写共用。 */
+  personalMaterialStore?: PersonalMaterialsStore
+  /** 自定义 `apiKeyEnv` 环境变量名白名单校验钩子。 */
+  isAllowedApiKeyEnv?: CloudApiKeyEnvValidator
 }
 
 export interface StandaloneRuntime {
@@ -137,6 +148,7 @@ export function createStandaloneRuntime(options: CreateStandaloneRuntimeOptions 
     ...(options.cloudProfileId !== undefined ? { profileId: options.cloudProfileId } : {}),
     filePath: cloudProfilesPath(pluginDir),
     ...(explicitMode !== undefined ? { forceMode: explicitMode } : {}),
+    ...(options.isAllowedApiKeyEnv === undefined ? {} : { isAllowedApiKeyEnv: options.isAllowedApiKeyEnv }),
   })
 
   const dataDir = options.dataDir ?? resolveDataDir(undefined, import.meta.url)
@@ -205,8 +217,11 @@ export function createStandaloneRuntime(options: CreateStandaloneRuntimeOptions 
   }
 
   // 2. Personal
-  const personalDir = settings.personalMaterialsDir ?? path.join(pluginDir, 'personal-materials')
-  const personal: PersonalMaterialsStore = createPersonalMaterialsStore({ dir: personalDir, canReadAsset })
+  const personal: PersonalMaterialsStore = options.personalMaterialStore
+    ?? createPersonalMaterialsStore({
+      dir: settings.personalMaterialsDir ?? path.join(pluginDir, 'personal-materials'),
+      canReadAsset,
+    })
   disposers.push(materialRegistry.register(personal))
 
   // 3. Poses
@@ -384,6 +399,17 @@ export function createStandaloneRuntime(options: CreateStandaloneRuntimeOptions 
   })
 
   const togglesFile = path.join(pluginDir, 'settings.json')
+  const togglesOption = options.toggles ?? 'file'
+  const readStandaloneToggles = (): Toggles => {
+    if (togglesOption === 'disabled') return {}
+    if (typeof togglesOption === 'function') return togglesOption()
+    return readToggles(togglesFile)
+  }
+  const preferExplicitOverride = togglesOption === 'file'
+  const explicitRunWait = options.overrides !== undefined && options.overrides.runWait !== undefined
+  const explicitNotifyMode = options.overrides !== undefined && options.overrides.notifyMode !== undefined
+  const explicitProgressStream = options.overrides !== undefined && options.overrides.progressStream !== undefined
+
   const tools = createCoreTools(driver, {
     ...(client === undefined ? {} : { client }),
     workflowsDir: flowDir,
@@ -391,10 +417,16 @@ export function createStandaloneRuntime(options: CreateStandaloneRuntimeOptions 
     dataDir: pluginDir,
     timeoutMs: settings.timeoutMs,
     pollIntervalMs: settings.pollIntervalMs,
-    runWait: () => effectiveRunWait(settings, readToggles(togglesFile)),
-    notifyMode: () => effectiveNotifyMode(settings, readToggles(togglesFile)),
+    runWait: () => (preferExplicitOverride && explicitRunWait
+      ? settings.runWait
+      : effectiveRunWait(settings, readStandaloneToggles())),
+    notifyMode: () => (preferExplicitOverride && explicitNotifyMode
+      ? settings.notifyMode
+      : effectiveNotifyMode(settings, readStandaloneToggles())),
     runWaitMaxMs: settings.runWaitMaxMs,
-    progressStream: () => effectiveProgressStream(settings, readToggles(togglesFile)),
+    progressStream: () => (preferExplicitOverride && explicitProgressStream
+      ? settings.progressStream
+      : effectiveProgressStream(settings, readStandaloneToggles())),
     workflowSkillGate: () => settings.workflowSkillGate,
     skillGate,
     index,

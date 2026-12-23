@@ -1,11 +1,13 @@
 import { useEffect } from 'react'
 
+import { isImeComposing } from '../../../client/ime.js'
 import type { Translate } from '../../../client/i18n.js'
 import type { GalleryItem } from '../../../client/types.js'
 
 function useEscClose(busy: boolean, onCancel: () => void): void {
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return
       if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopPropagation()

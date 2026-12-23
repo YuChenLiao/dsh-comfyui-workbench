@@ -5,6 +5,7 @@ import { useState } from 'react'
 
 import { materialMediaUrl } from '../../../client/api.js'
 import type { MaterialHitView } from '../../../client/api.js'
+import { isImeComposing } from '../../../client/ime.js'
 import type { Translate } from '../../../client/i18n.js'
 import { cropViewportStyle } from './crop-canvas.js'
 
@@ -45,7 +46,7 @@ export function MaterialCard({
 
   return (
     <article className="cma-card">
-      <div className="cma-thumb" onClick={() => onOpen(item)} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') onOpen(item) }}>
+      <div className="cma-thumb" onClick={() => onOpen(item)} role="button" tabIndex={0} onKeyDown={e => { if (!isImeComposing(e) && e.key === 'Enter') onOpen(item) }}>
         {cover === undefined ? (
           <div className="cma-prompt-card">
             <span className="cma-prompt-card-tag">{t(`materialsRole_${item.role}` as Parameters<Translate>[0])}</span>

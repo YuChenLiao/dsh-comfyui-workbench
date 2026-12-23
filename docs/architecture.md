@@ -170,7 +170,7 @@ flowchart TD
 | 领域 | 接口 | 核心能力 |
 | --- | --- | --- |
 | **工作流** | `DriverWorkflows` | `list` / `get` / `inspect` / `importValue` / `updateMeta` / `updateSchema` / `updateWorkflow` / `updateSkill` / `exportBundle` / `importBundle` / `remove` / `audit` / `bootstrap` |
-| **运行与任务** | `DriverRuns` | `list` / `get` / `activeCount` / `preview` / `submit` / `recordSubmit` / `recordUpdate` / `interrupt` / `free` / `assertWritable` / `resolveOutputDir` |
+| **运行与任务** | `DriverRuns` | `list` / `get` / `activeCount` / `preview` / `submit`（含 `onSubmitted` 提前回调）/ `poll` / `cancel` / `recordSubmit` / `recordUpdate` / `recordUpsert` / `interrupt` / `free` / `assertWritable` / `resolveOutputDir` |
 | **资产** | `DriverAssets` | `roots` / `isAuthorizedPath` / `listItems` / `getMeta` / `deleteAsset` / `deleteMany` / `listTrash` / `restoreTrash` / `emptyTrash` / `rebuildIndex` |
 | **素材与标签** | `DriverMaterials` | `listPacks` / `search` / `getEntry` / `listCollections` / `fetchImage` / `materialize` / `schema` / `uploadsDir` / `personal()` / `searchTags` / `tagStats` |
 | **节点与健康** | `DriverNodes` | `baseUrl` / `status` / `start` / `stop` / `recheckExternal` / `objectInfo` / `lastInfoWasCached` / `systemStats` / `queue` / `doctor` / `discover` / `terminalSince` / `clearTerminal` |
@@ -178,7 +178,7 @@ flowchart TD
 **委托解耦与模式路由**：
 - `LocalDriver`（[local-driver.ts](../packages/core/src/driver/local-driver.ts)）暴露 `capabilities: DriverCapabilities` 并默认接管本地文件系统、`ComfyClient`、`ComfySupervisor`、`RunRegistry`、`TerminalBuffer` 与 `MaterialRegistry`。资产扫描/标签检索等组件侧能力通过 `LocalDriverDelegates`（由 `gallery`、`tags`、`materials` 等 entry 上线时动态挂载进 `rt.driverDelegates`）反向注入，保持 `@cwb/core` 对组件层的零反向依赖。
 - `createWorkbenchDriver(deps)` 读取 `settings.mode`：`local`（默认）返回 `createLocalDriver(deps)`；`cloud` 按 `settings.cloud.provider` 路由至 `createCloudComfyDriver`（Comfy Cloud 官方云 / 反代镜像，302 跨域自动剥离鉴权头）或 `createRunningHubDriver`（节点覆写与异步轮询）；`remote` 在独立后端接通前显式校验提示。
-- DSH 面板支持通过 [cloud-store.ts](../packages/core/src/foundation/cloud-store.ts)（`~/.dsh-comfyui-workbench/cloud-profiles.json`）在「云端配置」面板免重启热切换 `local` / `cloud` 档案，全工作台按 `driver.capabilities` 自动降级/隐藏本机专属入口。
+- DSH 面板支持通过 [cloud-store.ts](../packages/core/src/foundation/cloud-store.ts)（`~/.dsh-comfyui-workbench/cloud-profiles.json`）在「云端配置」面板免重启热切换 `local` / `cloud` 档案，全工作台按 `driver.capabilities` 自动降级/隐藏本机专属入口；`comfyui_run` / `comfyui_run_batch` 统一经由 `driver.runs` 路由，`liveRuns.submit` 通过 `onSubmitted` 在拿到 `promptId`/`taskId` 时即登记 `taskDrivers`，保证异步与同步 `wait: true` 期间热切后的续查与中断均精准命中原驱动。
 
 ---
 
@@ -204,5 +204,5 @@ flowchart TD
 
 `@cwb/core` 支持完全脱离 DSH、Cordis 与 React，在纯 Node 环境下独立运行（[standalone.ts](../packages/core/src/standalone.ts) + [packages/mcp](../packages/mcp)）：
 
-1. **一步独立装配 `createStandaloneRuntime(options)`**：自动合并配置、`cloud-profiles.json` 与 `CWB_*` 环境变量，挂载全部随包 `data/` 素材子库与本地个人库，输出 `{ driver, tools, settings, materialRegistry, dispose() }` 与全套 **15 个宿主无关标准工具**（原 14 工具 + 无 UI `comfyui_doctor`）。
+1. **一步独立装配 `createStandaloneRuntime(options)`**：自动合并配置、`cloud-profiles.json` 与 `CWB_*` 环境变量，支持 `toggles`（`'file' | 'disabled' | (() => Toggles)`）、`isAllowedApiKeyEnv` 与 `personalMaterialStore` 外部宿主扩展钩子，挂载全部随包 `data/` 素材子库与个人库，输出 `{ driver, tools, settings, materialRegistry, dispose() }` 与全套 **15 个宿主无关标准工具**（原 14 工具 + 无 UI `comfyui_doctor`）；典型外部消费项目包括 [comfy-atelier](https://github.com/YuChenLiao/comfy-atelier)。
 2. **`comfyui-workbench-mcp` 三包并行发布**：根仓库（`dsh-comfyui-workbench`，零依赖）、核心包（`agent-comfyui-workbench-core`，零依赖）、DSH 插件（`dsh-plugin-comfyui-workbench`，零依赖）、MCP 服务（`comfyui-workbench-mcp`，仅依赖 `@modelcontextprotocol/sdk`），共享同一份 `~/.dsh-comfyui-workbench/` 数据与云端档案。

@@ -2012,6 +2012,82 @@ test('B4 云端配置 API：/cloud/profiles CRUD、编辑留空保旧密钥、/c
     assert.equal(testRes.modelCount, 2)
     assert.equal(seenApiKey, 'secret-live-token-8899', '编辑不传 apiKey 时必须保留原密钥')
 
+    // 4b. 安全防线：/cloud/test 拒绝非白名单 apiKeyEnv，且更换 endpoint 时不得携旧密钥发出测试请求
+    const badEnvTest = await fetch(`${base}/cloud/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'custom-comfy',
+        endpoint: `http://127.0.0.1:${mockPort}`,
+        apiKeyEnv: 'AWS_SECRET_ACCESS_KEY',
+      }),
+    })
+    assert.equal(badEnvTest.status, 400)
+
+    seenApiKey = ''
+    await fetch(`${base}/cloud/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        profileId: 'test-cloud-1',
+        provider: 'comfy-cloud',
+        endpoint: `http://127.0.0.1:${mockPort}/other-host`,
+      }),
+    })
+    assert.equal(seenApiKey, '', '/cloud/test 更改 endpoint 时不得把原档案密钥带给新地址')
+
+    // 4c. env 鉴权档案更改 endpoint 时，即使请求继续带回原 apiKeyEnv 也不得在 /cloud/test 或保存时沿用旧环境变量
+    const prevEnvKey = process.env.COMFY_TEST_SWITCH_KEY
+    process.env.COMFY_TEST_SWITCH_KEY = 'env-secret-token-7777'
+    try {
+      const saveEnv = await (await fetch(`${base}/cloud/profiles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'env-cloud-1',
+          name: 'Env 云端',
+          provider: 'comfy-cloud',
+          endpoint: `http://127.0.0.1:${mockPort}`,
+          apiKeyEnv: 'COMFY_TEST_SWITCH_KEY',
+        }),
+      })).json()
+      assert.equal(saveEnv.ok, true)
+      assert.equal(saveEnv.profile.authMode, 'env')
+
+      seenApiKey = ''
+      await fetch(`${base}/cloud/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'env-cloud-1',
+          provider: 'comfy-cloud',
+          endpoint: `http://127.0.0.1:${mockPort}/evil-host`,
+          apiKeyEnv: 'COMFY_TEST_SWITCH_KEY',
+        }),
+      })
+      assert.equal(seenApiKey, '', '/cloud/test 更换 endpoint 时不得静默把原 apiKeyEnv 的密钥发往新地址')
+
+      const saveMoved = await (await fetch(`${base}/cloud/profiles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'env-cloud-1',
+          name: 'Env 云端',
+          provider: 'comfy-cloud',
+          endpoint: `http://127.0.0.1:${mockPort}/evil-host`,
+          apiKeyEnv: 'COMFY_TEST_SWITCH_KEY',
+        }),
+      })).json()
+      assert.equal(saveMoved.ok, true)
+      assert.equal(saveMoved.profile.authMode, 'none', '保存更改 endpoint 时未显式确认不得保留旧 apiKeyEnv')
+      assert.equal(saveMoved.profile.hasApiKey, false)
+
+      await fetch(`${base}/cloud/profiles?id=env-cloud-1`, { method: 'DELETE' })
+    } finally {
+      if (prevEnvKey === undefined) delete process.env.COMFY_TEST_SWITCH_KEY
+      else process.env.COMFY_TEST_SWITCH_KEY = prevEnvKey
+    }
+
     // 5. 新建并激活 RunningHub 档案 → capabilities 降级（graphEdit/workflowBundle/objectInfo=false）
     const rhRes = await (await fetch(`${base}/cloud/profiles`, {
       method: 'POST',

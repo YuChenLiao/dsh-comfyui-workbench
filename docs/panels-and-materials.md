@@ -14,7 +14,7 @@
   - 聚合扫描先按**规范路径（canonical + 平台大小写折叠）**去重，消除 junction / 符号链接造成的重复条目；
   - 默认按 `looseKey`（`seed + 尺寸 + 完整提示词`）与 `promptId` 两段式合并同一次运行的多份副本；可选开启 `?contentDedupe=1`（或 `dedupe=content`）按文件大小分桶后计算 **SHA-256** 进行精确内容去重（保留 sidecar 优先的主条目并记录 `duplicateCount`）。
 - **回收站（软删除）**：默认把媒体文件连同同名 `.json` sidecar 移入 `<root>/.trash/`，回收站弹层提供缩略图预览与恢复/清空（内置确认条，无原生弹窗）；显式传 `soft=0` 才物理删除。
-- **双图对比**：多选模式勾选两张图即可打开并排 / 拉杆对比弹层，仅高亮有差异的运行参数。
+- **双图对比**：多选模式勾选两张图即可打开并排 / 拉杆对比弹层（双图共享紧贴底图的紧凑参考框并做对称 `clip-path` + 同步分割线，消除透明 PNG 渗色、异比例错位与空白死区），仅高亮有差异的运行参数。全工作台弹层与表单统一经 `isImeComposing` 守卫输入法组合态。
 - **绘图与吃图闭环（`MaskEditor` 三模式）**：支持**圈选改图**（矢量圈选/方框/箭头 + 自动编号，导出原图标注预览 WebP + 二值蒙版 PNG 双产物与 `#1` 归一化 `bbox` 批注）、**传统涂蒙版**（红笔涂抹 + 橡皮擦 + `Esc` / `Ctrl/Cmd+Z` / `[` `]` 调笔刷导出黑白遮罩 PNG）及**空白草图板**（`1:1` / `3:4` / `4:3` / `16:9` 比例 + 四色画笔导出白底构图草图），直接送入对话草稿交由 `comfyui_compose` 或 `comfyui_run`；灯箱也支持一键「送入吃图工作流」。
 
 ### 隐藏 NSFW 过滤规则
@@ -74,7 +74,7 @@
 
 ## 五、云端配置面板（`panel.cloud`）、终端面板（`panel.terminal`）与产物机制
 
-- **云端配置面板（`panel.cloud`）**：管理 `~/.dsh-comfyui-workbench/cloud-profiles.json`（权限 `0o600`，API 密钥脱敏视图展示）中的多套算力档案，支持一键新建/编辑/连通测试/免重启热切换 `local`、Comfy Cloud（`comfy-cloud`）、反代镜像（`custom-comfy`）与 RunningHub（`runninghub`）；与独立 `comfyui-workbench-mcp` 共用同一份云端档案。切到非本机或无 `/object_info` 驱动时，工作台各面板按 `driver.capabilities` 自动隐藏/降级本机专属控制项。
+- **云端配置面板（`panel.cloud`）**：管理 `~/.dsh-comfyui-workbench/cloud-profiles.json`（权限 `0o600`，API 密钥脱敏视图展示，`apiKeyEnv` 默认白名单仅放行 `CWB_CLOUD_*` / `COMFY_*` / `COMFYUI_*` / `RUNNINGHUB_*`，更改目标 `endpoint`/`provider` 时不静默携带旧凭据）中的多套算力档案，支持一键新建/编辑/连通测试/免重启热切换 `local`、Comfy Cloud（`comfy-cloud`）、反代镜像（`custom-comfy`）与 RunningHub（`runninghub`）；与独立 `comfyui-workbench-mcp` 共用同一份云端档案。切到非本机或无 `/object_info` 驱动时，工作台各面板按 `driver.capabilities` 自动隐藏/降级本机专属控制项。
 - **终端面板（`panel.terminal`）**：受管子进程直读 stdout/stderr（强制 `PYTHONIOENCODING=utf-8` 并剥除 ANSI 转义）；外部实例自动增量跟踪 `<安装目录>/user/comfyui.log`；支持关键字过滤、暂停、清屏、一键「复制日志」、内联停服确认及后台切页签暂停轮询。
 - **端口冲突自动换端口**：若目标地址为本机回环（`127.0.0.1` / `localhost` / `::1`）且目标端口被非 ComfyUI 进程占用（`probe()` 校验 `/system_stats` 含 `system` / `devices`），托管器自动顺延扫描空闲端口（`port + 1 .. port + 20`，兜底系统临时端口）并改写 `--port` 拉起纳管，`ComfyClient`、`/ws`、`Doctor` 与状态点实时跟随切换；目标端口已是 ComfyUI 实例时维持 `external` 接入。
 - **产物与交付物**：默认写入 `<会话工作区>/comfyui-output`；`outputPath` 传相对路径时强制按当前会话项目根（`sessionDir`）解析，无会话根时直接拒绝。主产物旁写 `<文件>.json` sidecar（单次多图产物的第 2..N 张副图也可直接经 `comfyui_rerun` 反查主图 sidecar）；回合仍开放时通过 `deliverables/presented` 登记交付物，异步完成后默认静默落盘并刷新卡片（由 `notifyMode` 控制是否经 `Agent.followup` 唤醒对话，默认 `off`）。

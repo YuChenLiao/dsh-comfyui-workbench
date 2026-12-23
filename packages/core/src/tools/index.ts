@@ -89,7 +89,7 @@ export interface CreateToolDepsOptions {
  */
 export function createToolDepsFromDriver(driver: WorkbenchDriver, options: CreateToolDepsOptions = {}): ToolDeps {
   const runsAdapter: RunsLike = options.runs ?? {
-    submit: (promptId, workflowId, batchId) => driver.runs.recordSubmit(promptId, workflowId, batchId),
+    submit: (promptId, workflowId, batchId, callId) => driver.runs.recordSubmit(promptId, workflowId, batchId, callId),
     update: (promptId, patch) => driver.runs.recordUpdate(promptId, patch),
     upsert: (promptId, workflowId, patch, options) => {
       if (driver.runs.recordUpsert !== undefined) {

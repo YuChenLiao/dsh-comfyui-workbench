@@ -14,6 +14,7 @@ import type { TagHit, TagStats, TagSyncState } from '../../../client/api.js'
 import { copyTextToClipboard } from '../../../client/clipboard.js'
 import { sendTextToComposer } from '../../../client/conversation.js'
 import type { Translate } from '../../../client/i18n.js'
+import { isImeComposing } from '../../../client/ime.js'
 import { shouldAutoFill, shouldLoadMore } from '../../../client/scroll.js'
 
 /** 一页多少条。 */
@@ -407,6 +408,7 @@ export function TagsPanel({ t, visible, goToConversation }: TagsPanelProps): Rea
           tabIndex={0}
           onClick={() => { if (!loading) more() }}
           onKeyDown={event => {
+            if (isImeComposing(event)) return
             if (event.key !== 'Enter' && event.key !== ' ') return
             event.preventDefault()
             if (!loading) more()

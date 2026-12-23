@@ -40,6 +40,8 @@ export interface PendingRun {
   reason?: 'timeout' | 'aborted' | 'output_timeout'
   /** 提交阶段就已经知道的备注（含 200 响应里 `node_errors` 翻出来的警告）。 */
   notes?: string[]
+  /** 提交阶段解析后的实际生效变量（含模板槽位默认值补全），供异步/批量结果回显。 */
+  effective?: Record<string, unknown>
 }
 
 /** 运行参数。 */

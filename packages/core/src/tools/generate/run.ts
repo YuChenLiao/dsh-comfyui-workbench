@@ -10,7 +10,7 @@ import { detectFormat, formatHint } from '../../workflow/detect.js'
 import type { ApiWorkflow, WorkflowIOSurface } from '../../workflow/types.js'
 import { asRecord, asString, resolveWait, waitSchema } from '../types.js'
 import type { ToolDeps, ToolSpec } from '../types.js'
-import { attachDriverBackground, pollViaDriver, shouldUseDriverRuns, submitViaDriver } from './driver-bg.js'
+import { attachDriverBackground, executeDriverRun, pollViaDriver, shouldUseDriverRuns } from './driver-bg.js'
 
 /**
  * 图片产物只以文件路径交付。
@@ -486,9 +486,9 @@ export function runTool(deps: ToolDeps): ToolSpec {
       const tags = Array.isArray(args.tags) ? args.tags.filter((tag): tag is string => typeof tag === 'string') : []
 
       try {
-        // 当工具仅通过 driver 构造或驱动不支持 /object_info（如 RunningHub 云端）时直接走 driver.runs.submit
+        // 只要装配了 driver 就统一走 driver.runs.submit，确保本机 ↔ 云端热切换时按 taskDrivers 精准路由
         if (shouldUseDriverRuns(deps)) {
-          const outcome = await submitViaDriver(deps, {
+          return await executeDriverRun(deps, {
             workflowId: loaded.workflowId,
             workflow: loaded.workflow,
             slots: loaded.surface.inputs,
@@ -499,28 +499,13 @@ export function runTool(deps: ToolDeps): ToolSpec {
             shouldWait,
             waitMs,
             ...(tags.length === 0 ? {} : { tags }),
+            preNotes,
+            notifyMode,
+            deliverNotice: effectiveDeliverNotice,
+            onDeliverables,
             exec,
+            formatOutcome: outcome => formatOutcome(outcome, deps),
           })
-          if (pending !== undefined && pending.length > 0) deps.overrides.delete(loaded.workflowId)
-          if ('pending' in outcome) {
-            attachDriverBackground(deps, {
-              promptId: outcome.promptId,
-              outputDir,
-              workflowId: loaded.workflowId,
-              workflowHash: loaded.surface.workflowHash,
-              ...(tags.length === 0 ? {} : { tags }),
-              notifyMode,
-              deliverNotice: effectiveDeliverNotice,
-              onDeliverables,
-            })
-          } else {
-            onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
-          }
-          const formatted = formatOutcome(outcome, deps)
-          const notes = Array.isArray(formatted.notes)
-            ? [...preNotes, ...(formatted.notes as string[])]
-            : preNotes
-          return { ...formatted, workflowId: loaded.workflowId, notes }
         }
         const submitted = await submitWorkflow({
           timeoutMs: submitTimeoutMs,

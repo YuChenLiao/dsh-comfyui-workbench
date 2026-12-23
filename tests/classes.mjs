@@ -136,3 +136,26 @@ for (const file of STYLE_FILES) {
   assert.deepEqual(bad, [], `${path.relative(root, file)} 使用了不存在的宿主变量：${bad.join(', ')}（应改用 --dsw-*）`)
 }
 console.log('主题: 未发现无效的 --dsh-* 颜色变量')
+
+/**
+ * 按钮权重与深/浅色对比度守卫：
+ * - `.cwb-root button` 权重为 (0,1,1)，会压过各面板单类名按钮（如 `.cma-btn-primary`、`.cfa-lb-nav`）
+ *   的显式 `color:#fff`，导致浅色主题下蓝底黑字、灯箱黑底黑箭头；必须用 `:where(...)` 零权重复位。
+ * - 蓝底主按钮/选中胶囊不得写 `color:var(--w-bg)`（深色模式下会变成蓝底黑字），应显式 `color:#fff`。
+ */
+assert.doesNotMatch(
+  workbenchCss,
+  /(^|[},;\n])\s*\.cwb-root\s+button\b/,
+  'packages/dsh/src/client/styles.css 不得使用高权重 `.cwb-root button` 覆盖子面板按钮颜色，请使用 :where(.cwb-root) :where(button,...)',
+)
+for (const [label, file, selector] of [
+  ['云端主按钮', path.join(dshSrcDir, 'components', 'panel-cloud', 'client', 'styles.css'), '.cwc-btn-primary'],
+  ['云端选中分段', path.join(dshSrcDir, 'components', 'panel-cloud', 'client', 'styles.css'), '.cwc-seg.on'],
+  ['标签选中胶囊', path.join(dshSrcDir, 'components', 'panel-tags', 'client', 'styles.css'), '.ctg-chip.on'],
+]) {
+  const css = fs.readFileSync(file, 'utf8')
+  const rule = new RegExp(`${selector.replace(/\./g, '\\.')}\\{([^}]*)\\}`).exec(css)
+  assert.ok(rule !== null, `找不到 ${selector} 规则`)
+  assert.match(rule[1], /color:#fff\b/, `${label}（${selector}）在蓝底上必须使用 color:#fff 以兼顾深/浅色主题`)
+}
+console.log('对比度: 零权重控件复位与蓝底白字规则均已通过')

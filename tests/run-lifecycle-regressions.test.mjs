@@ -17,7 +17,9 @@ import {
   stopWatcher,
   watchRun,
 } from '@cwb/core/run'
-import { attachDriverBackground, rerunTool } from '@cwb/core/tools'
+import { attachDriverBackground, rerunTool, runBatchTool, runTool } from '@cwb/core/tools'
+import { attachPromptId, attachSubmitNotes, settleRunError } from '@cwb/core/run'
+import { readEntry } from '@cwb/core/workflow'
 import { resolveSettings } from '@cwb/core/foundation'
 
 import { listenSafe } from './helpers.mjs'
@@ -625,5 +627,231 @@ describe('二轮审查回归：多写入者不串台、收图惰性读 sidecar�
     runs.submit('rh-new', 'wf')
     manager.register('rh-new', ctx) // register 触发 prune
     assert.equal(manager.cacheSize(), 2, '只应剩 rh-live 与 rh-new，超时的 rh-stuck 应被释放')
+  })
+
+  it('attachDriverBackground 透传 progressStream 开关给 driver.runs.poll', async () => {
+    const tmp = mkTmp('cwb-r2-bg-stream-')
+    const runs = new RunRegistry(tmp)
+    const seen = []
+    for (const [id, enabled] of [['bg-ps-on', true], ['bg-ps-off', false]]) {
+      runs.submit(id, 'wf')
+      attachDriverBackground({
+        driver: {
+          mode: 'cloud',
+          capabilities: { graphEdit: true, localService: false, wsPreview: true, workflowBundle: true, objectInfo: true },
+          runs: {
+            list: () => runs.list(),
+            get: pid => runs.get(pid),
+            activeCount: () => runs.activeCount(),
+            preview: () => undefined,
+            submit: async () => ({ ok: true, pending: true, promptId: id, waitedMs: 0, hint: '' }),
+            poll: async (pid, opts) => {
+              seen.push({ pid, progressStream: opts?.progressStream })
+              return { ok: true, promptId: pid, workflowId: 'wf', artifacts: [], durationMs: 5, effective: {}, notes: [] }
+            },
+            recordSubmit: (pid, wf) => runs.submit(pid, wf),
+            recordUpdate: (pid, p) => runs.update(pid, p),
+            interrupt: async () => false,
+            free: async () => {},
+            assertWritable: () => {},
+            resolveOutputDir: () => tmp,
+          },
+        },
+        workflowsDir: tmp,
+        outputDir: tmp,
+        timeoutMs: 5_000,
+        pollIntervalMs: 25,
+        progressStream: () => enabled,
+        runs: {
+          submit: (pid, wf, b, c) => runs.submit(pid, wf, b, c),
+          update: (pid, p) => runs.update(pid, p),
+          get: pid => runs.get(pid),
+          list: f => runs.list(f),
+          activeCount: () => runs.activeCount(),
+          flush: () => runs.flush(),
+        },
+        overrides: new Map(),
+        assertWritable: () => {},
+        getSettings: () => resolveSettings({}, {}),
+      }, {
+        promptId: id,
+        outputDir: tmp,
+        workflowId: 'wf',
+        workflowHash: 'h',
+        notifyMode: 'off',
+      })
+    }
+    await new Promise(r => setTimeout(r, 60))
+    assert.deepEqual(seen, [
+      { pid: 'bg-ps-on', progressStream: true },
+      { pid: 'bg-ps-off', progressStream: false },
+    ])
+  })
+
+  it('comfyui_run_batch 走 driver 分支：提交后等待抛错必须清理一次性 override，且默认异步返回保留 effectiveVars / notes / 默认提示词警告', async () => {
+    const tmp = mkTmp('cwb-r2-batch-driver-')
+    const wfPath = path.join(tmp, 'demo.json')
+    fs.writeFileSync(wfPath, JSON.stringify({
+      1: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'demo.safetensors' } },
+      2: { class_type: 'CLIPTextEncode', inputs: { text: 'default template prompt', clip: ['1', 1] } },
+      3: { class_type: 'CLIPTextEncode', inputs: { text: 'bad', clip: ['1', 1] } },
+      4: { class_type: 'EmptyLatentImage', inputs: { width: 512, height: 512, batch_size: 1 } },
+      5: { class_type: 'KSampler', inputs: { seed: 1, steps: 20, model: ['1', 0], positive: ['2', 0], negative: ['3', 0], latent_image: ['4', 0] } },
+      6: { class_type: 'VAEDecode', inputs: { samples: ['5', 0], vae: ['1', 2] } },
+      7: { class_type: 'SaveImage', inputs: { images: ['6', 0], filename_prefix: 'x' } },
+    }))
+    const runs = new RunRegistry(tmp)
+    const seenPatches = []
+    let failFirst = true
+    const overrides = new Map([['demo', [{ nodeId: '5', field: 'cfg', value: 9.5 }]]])
+    const deps = {
+      driver: {
+        mode: 'local',
+        capabilities: { graphEdit: true, localService: true, wsPreview: true, workflowBundle: true, objectInfo: true },
+        workflows: { get: id => readEntry(tmp, id) },
+        runs: {
+          list: () => runs.list(),
+          get: pid => runs.get(pid),
+          activeCount: () => runs.activeCount(),
+          preview: () => undefined,
+          submit: async input => {
+            seenPatches.push(input.patches?.length ?? 0)
+            if (failFirst) {
+              failFirst = false
+              runs.submit('batch-fail-1', input.workflowId, input.batchId)
+              const err = Object.assign(new Error('OOM during execution'), { code: 'execution_failed' })
+              attachPromptId(err, 'batch-fail-1')
+              throw err
+            }
+            const pid = `batch-ok-${seenPatches.length}`
+            runs.submit(pid, input.workflowId, input.batchId)
+            input.onSubmitted?.(pid)
+            return {
+              ok: true,
+              pending: true,
+              promptId: pid,
+              waitedMs: 0,
+              hint: '',
+              effective: { ...input.vars, prompt: 'default template prompt', width: 512, height: 512 },
+              notes: ['node_errors: mock warning'],
+            }
+          },
+          poll: async pid => ({ ok: true, promptId: pid, workflowId: 'demo', artifacts: [], durationMs: 5, effective: {}, notes: [] }),
+          recordSubmit: (pid, wf, b, c) => runs.submit(pid, wf, b, c),
+          recordUpdate: (pid, p) => runs.update(pid, p),
+          interrupt: async () => false,
+          free: async () => {},
+          assertWritable: () => {},
+          resolveOutputDir: () => tmp,
+        },
+      },
+      workflowsDir: tmp,
+      outputDir: tmp,
+      timeoutMs: 5_000,
+      pollIntervalMs: 25,
+      runs: {
+        submit: (pid, wf, b, c) => runs.submit(pid, wf, b, c),
+        update: (pid, p) => runs.update(pid, p),
+        get: pid => runs.get(pid),
+        list: f => runs.list(f),
+        activeCount: () => runs.activeCount(),
+        flush: () => runs.flush(),
+      },
+      index: { add: () => {}, list: () => [], remove: () => {}, dropItems: () => {} },
+      overrides,
+      assertWritable: () => {},
+      getSettings: () => resolveSettings({}, {}),
+    }
+
+    // 1. wait: true 第 1 条提交后执行失败，一次性 override 必须被清掉，第 2 条不得再带旧 patch
+    const batchTool = runBatchTool(deps)
+    const waitRes = await batchTool.execute({
+      workflow: { id: 'demo' },
+      runs: [{ vars: { steps: 10 } }, { vars: { steps: 12 } }],
+      wait: true,
+    })
+    assert.equal(overrides.size, 0, '提交后等待阶段抛错也必须清除一次性 override')
+    assert.deepEqual(seenPatches, [1, 0], '第 2 条不应再继承第 1 条已消耗的一次性 override')
+    assert.equal(waitRes.results[0].ok, false)
+    assert.equal(waitRes.results[1].ok, true)
+
+    // 2. 默认异步：保留 effectiveVars（含槽位默认值）、outcome.notes 与默认 prompt 警告
+    const asyncRes = await batchTool.execute({
+      workflow: { id: 'demo' },
+      runs: [{ vars: { steps: 8 } }],
+    })
+    assert.equal(asyncRes.ok, true)
+    assert.equal(asyncRes.results[0].effectiveVars.width, 512)
+    assert.equal(asyncRes.results[0].effectiveVars.prompt, 'default template prompt')
+    assert.ok(asyncRes.results[0].notes.includes('node_errors: mock warning'), '应保留提交阶段 notes')
+    assert.ok(
+      asyncRes.results[0].notes.some(n => n.includes('未显式传入 prompt')),
+      `未传 prompt 时应输出默认提示词警告，实际：${JSON.stringify(asyncRes.results[0].notes)}`,
+    )
+    stopWatcher('batch-ok-2')
+    stopWatcher('batch-ok-3')
+  })
+
+  it('driver 瞬时等待错误降级 pending 时保留提交阶段 notes，且 unknown 终态写 finishedAt 冻结耗时', async () => {
+    const tmp = mkTmp('cwb-r2-transient-notes-')
+    const wfPath = path.join(tmp, 'demo.json')
+    fs.writeFileSync(wfPath, JSON.stringify({
+      1: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'demo.safetensors' } },
+      2: { class_type: 'CLIPTextEncode', inputs: { text: 'cat', clip: ['1', 1] } },
+      3: { class_type: 'SaveImage', inputs: { images: ['2', 0], filename_prefix: 'x' } },
+    }))
+    const runs = new RunRegistry(tmp)
+    const tool = runTool({
+      driver: {
+        mode: 'local',
+        capabilities: { graphEdit: true, localService: true, wsPreview: true, workflowBundle: true, objectInfo: true },
+        workflows: { get: id => readEntry(tmp, id) },
+        runs: {
+          list: () => runs.list(),
+          get: pid => runs.get(pid),
+          activeCount: () => runs.activeCount(),
+          preview: () => undefined,
+          submit: async input => {
+            runs.submit('tr-1', input.workflowId)
+            const err = Object.assign(new Error('502 Bad Gateway'), { code: 'comfy_unreachable' })
+            attachPromptId(err, 'tr-1')
+            attachSubmitNotes(err, ['node_errors: soft warn'])
+            settleRunError(runs, 'tr-1', err)
+            throw err
+          },
+          poll: async pid => ({ ok: true, promptId: pid, workflowId: 'demo', artifacts: [], durationMs: 5, effective: {}, notes: [] }),
+          recordSubmit: (pid, wf, b, c) => runs.submit(pid, wf, b, c),
+          recordUpdate: (pid, p) => runs.update(pid, p),
+          interrupt: async () => false,
+          free: async () => {},
+          assertWritable: () => {},
+          resolveOutputDir: () => tmp,
+        },
+      },
+      workflowsDir: tmp,
+      outputDir: tmp,
+      timeoutMs: 5_000,
+      pollIntervalMs: 25,
+      runs: {
+        submit: (pid, wf, b, c) => runs.submit(pid, wf, b, c),
+        update: (pid, p) => runs.update(pid, p),
+        get: pid => runs.get(pid),
+        list: f => runs.list(f),
+        activeCount: () => runs.activeCount(),
+        flush: () => runs.flush(),
+      },
+      index: { add: () => {}, list: () => [], remove: () => {}, dropItems: () => {} },
+      overrides: new Map(),
+      assertWritable: () => {},
+      getSettings: () => resolveSettings({}, {}),
+    })
+    const res = await tool.execute({ workflow: { id: 'demo' }, wait: true })
+    assert.equal(res.ok, true)
+    assert.equal(res.pending, true)
+    assert.equal(res.promptId, 'tr-1')
+    assert.ok(res.notes.includes('node_errors: soft warn'), '瞬时降级 pending 必须保留提交阶段 notes')
+    const rec = runs.get('tr-1')
+    assert.equal(rec?.state, 'unknown')
+    assert.equal(typeof rec?.finishedAt, 'number', 'unknown 终态应写 finishedAt 冻结耗时')
   })
 })

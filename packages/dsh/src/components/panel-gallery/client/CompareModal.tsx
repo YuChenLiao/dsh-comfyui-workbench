@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { fetchMeta, fileUrl } from '../../../client/api.js'
 import { Icon } from '../../../client/icons.js'
+import { isImeComposing } from '../../../client/ime.js'
 import type { Translate } from '../../../client/i18n.js'
 import type { GalleryItem } from '../../../client/types.js'
 import { changedRows, diffItems, diffRecords, flattenMeta } from './compare.js'
@@ -57,6 +58,7 @@ export function CompareModal({ a, b, t, onClose }: CompareModalProps): React.Rea
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return
       if (event.key === 'Escape') {
         event.preventDefault()
         onClose()
@@ -113,14 +115,23 @@ export function CompareModal({ a, b, t, onClose }: CompareModalProps): React.Rea
               </div>
             ) : (
               <div className="cpm-slider">
-                <img className="cpm-layer" src={fileUrl(b.path)} alt={b.name} />
-                {/* 左图按 split 切开，压在右图上面 */}
+                {/* 底图在文档流内按自身比例撑开紧凑容器，叠加图绝对铺满同一参考框并对左右两侧做对称 clip-path，
+                    确保滑块 0-100% 紧贴图片宽度且不同比例 / 透明 PNG 下裁切线与分割线完全对齐。 */}
+                <img
+                  className="cpm-layer cpm-base"
+                  src={fileUrl(b.path)}
+                  alt={b.name}
+                  width={typeof b.width === 'number' && b.width > 0 ? b.width : undefined}
+                  height={typeof b.height === 'number' && b.height > 0 ? b.height : undefined}
+                  style={{ clipPath: `inset(0 0 0 ${split}%)` }}
+                />
                 <img
                   className="cpm-layer cpm-clip"
                   src={fileUrl(a.path)}
                   alt={a.name}
                   style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
                 />
+                <div className="cpm-divider" style={{ left: `${split}%` }} aria-hidden="true" />
                 <input
                   className="cpm-range"
                   type="range"

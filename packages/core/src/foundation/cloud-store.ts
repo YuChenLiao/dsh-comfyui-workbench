@@ -8,6 +8,29 @@ import { ensureDir, pluginDataDir } from './paths.js'
 
 export type StoredCloudProvider = 'comfy-cloud' | 'runninghub' | 'custom-comfy'
 
+/**
+ * 默认允许在 `apiKeyEnv` 中引用的环境变量名白名单。
+ *
+ * 刻意不放行宽泛的 `CWB_*` 前缀，避免误引 `CWB_MCP_TOKEN` 等非云端凭据变量；
+ * 外部宿主如需自定义策略，可通过可选 `isAllowedApiKeyEnv` 钩子覆盖。
+ */
+export const DEFAULT_CLOUD_API_KEY_ENV_RE = /^(?:CWB_CLOUD_|COMFY_|COMFYUI_|RUNNINGHUB_)[A-Z0-9_]+$/
+
+export type CloudApiKeyEnvValidator = (envName: string) => boolean
+
+export function isAllowedCloudApiKeyEnv(envName: string): boolean {
+  return DEFAULT_CLOUD_API_KEY_ENV_RE.test(envName.trim())
+}
+
+function assertAllowedApiKeyEnv(envName: string, validator?: CloudApiKeyEnvValidator): void {
+  const check = validator ?? isAllowedCloudApiKeyEnv
+  if (!check(envName)) {
+    throw new Error(
+      `环境变量名「${envName}」不在允许范围内：仅允许 CWB_CLOUD_* / COMFY_* / COMFYUI_* / RUNNINGHUB_*（大写字母、数字与下划线）。`,
+    )
+  }
+}
+
 export interface CloudProfile {
   id: string
   name: string
@@ -82,7 +105,10 @@ function normalizeStoredProvider(raw: unknown): StoredCloudProvider {
   return 'custom-comfy'
 }
 
-export function normalizeCloudProfile(input: Partial<CloudProfile> & { name: string; endpoint: string }): CloudProfile {
+export function normalizeCloudProfile(
+  input: Partial<CloudProfile> & { name: string; endpoint: string },
+  options?: { isAllowedApiKeyEnv?: CloudApiKeyEnvValidator },
+): CloudProfile {
   const endpoint = normalizeCloudEndpoint(input.endpoint)
   if (endpoint === '') {
     throw new Error('云端地址仅允许 https://（或本机回环 http://127.0.0.1 / localhost 调试地址）。')
@@ -94,6 +120,9 @@ export function normalizeCloudProfile(input: Partial<CloudProfile> & { name: str
 
   const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : undefined
   const apiKeyEnv = typeof input.apiKeyEnv === 'string' ? input.apiKeyEnv.trim() : undefined
+  if (apiKeyEnv !== undefined && apiKeyEnv !== '') {
+    assertAllowedApiKeyEnv(apiKeyEnv, options?.isAllowedApiKeyEnv)
+  }
   const apiPrefix = normalizeApiPrefix(input.apiPrefix)
   const authHeader = typeof input.authHeader === 'string' ? input.authHeader.trim() : undefined
   const authScheme = typeof input.authScheme === 'string' ? input.authScheme.trim() : undefined
@@ -167,25 +196,50 @@ export function writeCloudProfiles(file: CloudProfilesFile, filePath = cloudProf
 }
 
 export function prepareCloudProfileUpsert(
-  input: Partial<CloudProfile> & { name: string; endpoint: string; preserveExistingKey?: boolean },
+  input: Partial<CloudProfile> & {
+    name: string
+    endpoint: string
+    preserveExistingKey?: boolean
+    confirmCredentialReuse?: boolean
+  },
   current: CloudProfilesFile,
-  options?: { activate?: boolean },
+  options?: { activate?: boolean; isAllowedApiKeyEnv?: CloudApiKeyEnvValidator },
 ): { file: CloudProfilesFile; profile: CloudProfile } {
   const explicitId = typeof input.id === 'string' ? input.id.trim() : ''
   const existing = explicitId !== '' ? current.profiles.find(p => p.id === explicitId) : undefined
   const resolvedId = explicitId !== ''
     ? explicitId
     : generateUniqueProfileId(input.name, current.profiles)
-  // 未切换为非空 apiKeyEnv 且未显式覆盖 apiKey（非 ''）时保留原内联密钥
-  const hasEnvKey = typeof input.apiKeyEnv === 'string' && input.apiKeyEnv.trim() !== ''
+  const nextEndpoint = normalizeCloudEndpoint(input.endpoint)
+  const nextProvider = normalizeStoredProvider(input.provider)
+  // 仅当目标 endpoint 与 provider 均未变化、未切换为非空 apiKeyEnv 且未显式覆盖 apiKey 时保留原内联密钥；
+  // 目标变化时也不自动沿用与原档案相同的 apiKeyEnv（除非调用方显式 confirmCredentialReuse），
+  // 避免修改云端地址/服务商时把旧凭据静默发往新域名。
+  const sameTarget = existing !== undefined
+    && nextEndpoint !== ''
+    && nextEndpoint === existing.endpoint
+    && nextProvider === existing.provider
+  const rawEnvName = typeof input.apiKeyEnv === 'string' ? input.apiKeyEnv.trim() : undefined
+  const reusedOldEnv = existing !== undefined
+    && !sameTarget
+    && typeof existing.apiKeyEnv === 'string'
+    && existing.apiKeyEnv !== ''
+    && rawEnvName === existing.apiKeyEnv
+    && input.confirmCredentialReuse !== true
+  const resolvedApiKeyEnv = reusedOldEnv ? undefined : input.apiKeyEnv
+  const hasEnvKey = typeof resolvedApiKeyEnv === 'string' && resolvedApiKeyEnv.trim() !== ''
   const mergedInput: Partial<CloudProfile> & { name: string; endpoint: string } = {
     ...input,
     id: resolvedId,
-    apiKey: input.apiKey === undefined && input.preserveExistingKey !== false && !hasEnvKey
-      ? existing?.apiKey
+    apiKeyEnv: resolvedApiKeyEnv,
+    apiKey: input.apiKey === undefined && input.preserveExistingKey !== false && !hasEnvKey && sameTarget
+      ? existing.apiKey
       : input.apiKey,
   }
-  const normalized = normalizeCloudProfile(mergedInput)
+  const normalized = normalizeCloudProfile(
+    mergedInput,
+    options?.isAllowedApiKeyEnv === undefined ? undefined : { isAllowedApiKeyEnv: options.isAllowedApiKeyEnv },
+  )
   const idx = current.profiles.findIndex(p => p.id === normalized.id)
   const profiles = [...current.profiles]
   if (idx >= 0) profiles[idx] = normalized
@@ -201,11 +255,17 @@ export function prepareCloudProfileUpsert(
 }
 
 export function upsertCloudProfile(
-  input: Partial<CloudProfile> & { name: string; endpoint: string; preserveExistingKey?: boolean },
+  input: Partial<CloudProfile> & {
+    name: string
+    endpoint: string
+    preserveExistingKey?: boolean
+    confirmCredentialReuse?: boolean
+  },
   filePath = cloudProfilesPath(),
+  options?: { isAllowedApiKeyEnv?: CloudApiKeyEnvValidator },
 ): { file: CloudProfilesFile; profile: CloudProfile } {
   const current = readCloudProfiles(filePath)
-  const prepared = prepareCloudProfileUpsert(input, current)
+  const prepared = prepareCloudProfileUpsert(input, current, options)
   writeCloudProfiles(prepared.file, filePath)
   return prepared
 }
@@ -222,7 +282,7 @@ export function prepareDeleteCloudProfile(
   const next: CloudProfilesFile = {
     version: 1,
     activeProfileId: resetToLocal ? null : current.activeProfileId,
-    ...(!resetToLocal && current.preferLocal === true ? { preferLocal: true } : {}),
+    ...(resetToLocal || current.preferLocal === true ? { preferLocal: true } : {}),
     profiles: nextProfiles,
   }
   return { file: next, deleted: true, resetToLocal }
@@ -256,10 +316,15 @@ export function setActiveCloudProfile(profileId: string | null, filePath = cloud
 }
 
 /** 将 `CloudProfile` 脱敏为公共视图：绝不暴露 `apiKey` 明文。 */
-export function toPublicCloudProfile(profile: CloudProfile, env: NodeJS.ProcessEnv = process.env): PublicCloudProfile {
+export function toPublicCloudProfile(
+  profile: CloudProfile,
+  env: NodeJS.ProcessEnv = process.env,
+  options?: { isAllowedApiKeyEnv?: CloudApiKeyEnvValidator },
+): PublicCloudProfile {
   const envName = typeof profile.apiKeyEnv === 'string' ? profile.apiKeyEnv.trim() : ''
   const inlineKey = typeof profile.apiKey === 'string' ? profile.apiKey.trim() : ''
-  const envValue = envName !== '' ? (env[envName] ?? '').trim() : ''
+  const envAllowed = envName !== '' && (options?.isAllowedApiKeyEnv ?? isAllowedCloudApiKeyEnv)(envName)
+  const envValue = envAllowed ? (env[envName] ?? '').trim() : ''
 
   const authMode: PublicCloudProfile['authMode'] = envName !== ''
     ? 'env'
@@ -283,10 +348,15 @@ export function toPublicCloudProfile(profile: CloudProfile, env: NodeJS.ProcessE
   }
 }
 
-export function cloudSettingsFromProfile(profile: CloudProfile, env: NodeJS.ProcessEnv = process.env): CloudSettings {
+export function cloudSettingsFromProfile(
+  profile: CloudProfile,
+  env: NodeJS.ProcessEnv = process.env,
+  options?: { isAllowedApiKeyEnv?: CloudApiKeyEnvValidator },
+): CloudSettings {
   const envName = typeof profile.apiKeyEnv === 'string' ? profile.apiKeyEnv.trim() : ''
+  const envAllowed = envName !== '' && (options?.isAllowedApiKeyEnv ?? isAllowedCloudApiKeyEnv)(envName)
   const resolvedKey = envName !== ''
-    ? (env[envName] ?? '').trim()
+    ? (envAllowed ? (env[envName] ?? '').trim() : '')
     : (profile.apiKey ?? '').trim()
   return {
     provider: profile.provider,
@@ -309,7 +379,13 @@ export function cloudSettingsFromProfile(profile: CloudProfile, env: NodeJS.Proc
 export function resolveEffectiveCloudSettings(
   baseSettings: Settings,
   env: NodeJS.ProcessEnv = process.env,
-  options: { profileId?: string | null; filePath?: string; forceMode?: Settings['mode']; store?: CloudProfilesFile } = {},
+  options: {
+    profileId?: string | null
+    filePath?: string
+    forceMode?: Settings['mode']
+    store?: CloudProfilesFile
+    isAllowedApiKeyEnv?: CloudApiKeyEnvValidator
+  } = {},
 ): { settings: Settings; activeProfile: CloudProfile | null } {
   const store = options.store ?? readCloudProfiles(options.filePath)
   if (options.forceMode === 'remote' || (options.forceMode === undefined && baseSettings.mode === 'remote')) {
@@ -332,7 +408,11 @@ export function resolveEffectiveCloudSettings(
         settings: {
           ...baseSettings,
           mode: 'cloud',
-          cloud: cloudSettingsFromProfile(profile, env),
+          cloud: cloudSettingsFromProfile(
+            profile,
+            env,
+            options.isAllowedApiKeyEnv === undefined ? undefined : { isAllowedApiKeyEnv: options.isAllowedApiKeyEnv },
+          ),
         },
         activeProfile: profile,
       }

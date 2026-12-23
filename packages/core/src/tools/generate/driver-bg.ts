@@ -3,13 +3,16 @@ import { getProcessSlot } from '../../foundation/process-state.js'
 import type { BatchCollector } from '../../run/batch-notify.js'
 import {
   BG_WATCH_MAX_MS,
+  codeOrDefault,
   finalStateOf,
   formatNoticeEnvelope,
   hasWatcher,
+  promptIdOf,
   recordArtifacts,
   registerBackgroundWatcher,
   settleRunError,
   stopWatcher,
+  submitNotesOf,
 } from '../../run/index.js'
 import type { PendingRun, RunOutcome } from '../../run/runner.js'
 import type { OverridePatch } from '../../run/overrides.js'
@@ -32,9 +35,9 @@ function isDriverRunSettled(promptId: string): boolean {
   return settledDriverRuns.has(promptId)
 }
 
-/** 是否走 `driver.runs` 抽象路径（无裸 `ComfyClient`、非本机模式或驱动不支持 `/object_info` 协议时）。 */
+/** 是否走 `driver.runs` 统一抽象路径：只要装配了 `driver` 就经由 `driver.runs`，避免本机↔云端热切换绕开 `taskDrivers`。 */
 export function shouldUseDriverRuns(deps: ToolDeps): boolean {
-  return deps.driver !== undefined && (deps.client === undefined || deps.driver.mode !== 'local' || !deps.driver.capabilities.objectInfo)
+  return deps.driver !== undefined
 }
 
 export async function submitViaDriver(
@@ -52,6 +55,7 @@ export async function submitViaDriver(
     tags?: string[]
     batchId?: string
     exec?: ToolExecContext | undefined
+    onSubmitted?: ((promptId: string) => void) | undefined
   },
 ): Promise<RunOutcome | PendingRun> {
   const runsApi = deps.driver!.runs
@@ -71,6 +75,7 @@ export async function submitViaDriver(
     progressStream: deps.progressStream?.() === true,
     ...(input.exec?.signal === undefined ? {} : { signal: input.exec.signal }),
     ...(input.exec?.onProgress === undefined ? {} : { onProgress: input.exec.onProgress }),
+    ...(input.onSubmitted === undefined ? {} : { onSubmitted: input.onSubmitted }),
   })
   if (!('pending' in outcome)) {
     markDriverRunSettled(outcome.promptId)
@@ -83,6 +88,128 @@ export async function submitViaDriver(
     })
   }
   return outcome
+}
+
+/** 构造 `driver.runs.submit` 遇到非确定性瞬时等待错误时的降级 pending 返回值；非此类错误返回 `undefined`。 */
+export function transientDriverSubmitPending(
+  error: unknown,
+  workflowId: string,
+  preNotes: readonly string[],
+): Record<string, unknown> | undefined {
+  const submittedId = promptIdOf(error)
+  if (submittedId === undefined) return undefined
+  const finalState = finalStateOf(error)
+  if (finalState === 'failed' || finalState === 'cancelled') return undefined
+  const code = codeOrDefault(error, 'wait_failed')
+  return {
+    ok: true,
+    pending: true,
+    promptId: submittedId,
+    workflowId,
+    message: `提交成功，但查询状态时出错（${code}）：${error instanceof Error ? error.message : String(error)}`,
+    hint: '任务可能还在 ComfyUI 那边跑，请不要重复提交新任务。稍后用 comfyui_run 传这个 promptId 续查。',
+    notes: [...preNotes, ...submitNotesOf(error)],
+  }
+}
+
+/** 将 `driver.runs.submit` 返回的 `PendingRun` 规范化为与本机路径一致的工具返回值（补齐 `detached` 与原因文案）。 */
+export function formatDriverPendingResult(
+  outcome: PendingRun,
+  formatted: Record<string, unknown>,
+  workflowId: string,
+  shouldWait: boolean,
+  notes: readonly string[],
+): Record<string, unknown> {
+  if (!shouldWait) {
+    return { ...formatted, workflowId, notes: [...notes] }
+  }
+  if (outcome.aborted === true) {
+    return {
+      ...formatted,
+      detached: true,
+      workflowId,
+      message: '这次调用被取消，但任务仍在 ComfyUI 侧执行，已静默转入后台收图。',
+      notes: [...notes],
+    }
+  }
+  if (outcome.reason === 'output_timeout') {
+    return {
+      ...formatted,
+      detached: true,
+      workflowId,
+      message: `图已经生成，等了 ${Math.round(outcome.waitedMs / 1000)} 秒未完成下载，已转入后台继续取回。`,
+      notes: [...notes],
+    }
+  }
+  return { ...formatted, detached: true, workflowId, notes: [...notes] }
+}
+
+/** 统一执行 `driver.runs.submit` 并处理瞬时降级、后台盯守挂接与交付物回调。 */
+export async function executeDriverRun(
+  deps: ToolDeps,
+  opts: {
+    workflowId: string
+    workflow: ApiWorkflow
+    slots: readonly IOSlot[]
+    vars: Record<string, unknown>
+    outputDir: string
+    workflowHash: string
+    patches?: readonly OverridePatch[]
+    shouldWait: boolean
+    waitMs: number
+    tags?: string[]
+    preNotes: readonly string[]
+    notifyMode: NotifyMode
+    deliverNotice?: ((text: string) => void) | undefined
+    onDeliverables?: ((files: ReadonlyArray<{ path: string; description?: string }>) => void) | undefined
+    exec?: ToolExecContext | undefined
+    formatOutcome: (outcome: RunOutcome | PendingRun) => Record<string, unknown>
+  },
+): Promise<Record<string, unknown>> {
+  let outcome: RunOutcome | PendingRun
+  try {
+    outcome = await submitViaDriver(deps, {
+      workflowId: opts.workflowId,
+      workflow: opts.workflow,
+      slots: opts.slots,
+      vars: opts.vars,
+      outputDir: opts.outputDir,
+      workflowHash: opts.workflowHash,
+      ...(opts.patches !== undefined && opts.patches.length > 0 ? { patches: opts.patches } : {}),
+      shouldWait: opts.shouldWait,
+      waitMs: opts.waitMs,
+      ...(opts.tags === undefined || opts.tags.length === 0 ? {} : { tags: opts.tags }),
+      exec: opts.exec,
+      onSubmitted: () => {
+        if (opts.patches !== undefined && opts.patches.length > 0) deps.overrides.delete(opts.workflowId)
+      },
+    })
+  } catch (error) {
+    if (promptIdOf(error) !== undefined && opts.patches !== undefined && opts.patches.length > 0) {
+      deps.overrides.delete(opts.workflowId)
+    }
+    const fallbackPending = transientDriverSubmitPending(error, opts.workflowId, opts.preNotes)
+    if (fallbackPending !== undefined) return fallbackPending
+    throw error
+  }
+  if (opts.patches !== undefined && opts.patches.length > 0) deps.overrides.delete(opts.workflowId)
+  const outcomeNotes = 'notes' in outcome && Array.isArray(outcome.notes) ? outcome.notes : []
+  const notes = [...opts.preNotes, ...outcomeNotes]
+  if ('pending' in outcome) {
+    attachDriverBackground(deps, {
+      promptId: outcome.promptId,
+      outputDir: opts.outputDir,
+      workflowId: opts.workflowId,
+      workflowHash: opts.workflowHash,
+      ...(opts.tags === undefined || opts.tags.length === 0 ? {} : { tags: opts.tags }),
+      notifyMode: opts.notifyMode,
+      deliverNotice: opts.deliverNotice,
+      onDeliverables: opts.onDeliverables,
+    })
+    return formatDriverPendingResult(outcome, opts.formatOutcome(outcome), opts.workflowId, opts.shouldWait, notes)
+  }
+  opts.onDeliverables?.(outcome.artifacts.map(artifact => ({ path: artifact.path })))
+  return { ...opts.formatOutcome(outcome), workflowId: opts.workflowId, notes }
 }
 
 export async function pollViaDriver(
@@ -181,6 +308,7 @@ export function attachDriverBackground(
         timeoutMs: BG_WATCH_MAX_MS,
         pollIntervalMs: deps.pollIntervalMs,
         ...(opts.tags === undefined || opts.tags.length === 0 ? {} : { tags: opts.tags }),
+        progressStream: deps.progressStream?.() === true,
         signal: ac.signal,
       })
       if (ac.signal.aborted || cancelledByPanel) return

@@ -73,12 +73,26 @@ const tools = createCoreTools(driver, {
 })
 ```
 
+### Standalone Runtime Options
+
+For external hosts (MCP servers, custom apps) that prefer a single entry point, use `createStandaloneRuntime(options)`:
+
+- `toggles`: `'file'` (default, `explicitOverrides > settings.json > baseSettings`), `'disabled'`, or a custom `() => Toggles` provider.
+- `isAllowedApiKeyEnv`: custom validator for cloud profile `apiKeyEnv` names (defaults to `CWB_CLOUD_*` / `COMFY_*` / `COMFYUI_*` / `RUNNINGHUB_*`; legacy unprefixed names such as `RH_API_KEY` are rejected by default).
+- `personalMaterialStore`: inject a host-managed `PersonalMaterialsStore` instead of the default JSON store under `dataDir`.
+
+## Used By / Real-World Examples
+
+- **[comfy-atelier](https://github.com/YuChenLiao/comfy-atelier)** — Standalone AI creative studio built on top of `agent-comfyui-workbench-core` (`createStandaloneRuntime`, unified local/cloud `WorkbenchDriver`, custom `personalMaterialStore`, and workflow IO inference).
+- **[comfyui-workbench-mcp](https://github.com/YuChenLiao/dsh-comfyui-workbench/tree/main/packages/mcp)** — Zero-DSH MCP server adapter (`stdio` + Streamable HTTP) for Cursor, Codex, Antigravity, and VS Code.
+- **[dsh-plugin-comfyui-workbench](https://github.com/YuChenLiao/dsh-comfyui-workbench)** — Full 6-panel visual workbench plugin for DSH with in-chat latent previews and mask annotation.
+
 ## Subpath Exports
 
 | Subpath | Contents |
 | --- | --- |
-| `.` | Unified barrel re-exporting all 12 core domains |
-| `./foundation` | Settings (`resolveSettings`), paths, toggles, `resolveDataDir`, `HostContractError`, `WORKBENCH_SKILL_BODY` |
+| `.` | Unified barrel re-exporting all 12 core domains (plus `createStandaloneRuntime`) |
+| `./foundation` | Settings (`resolveSettings`), cloud profile store & `apiKeyEnv` allowlist (`CWB_CLOUD_*` / `COMFY_*` / `COMFYUI_*` / `RUNNINGHUB_*`), paths, toggles (`readToggles` / `writeToggles`), `resolveDataDir`, `HostContractError`, `WORKBENCH_SKILL_BODY` |
 | `./foundation/prefs` | Browser-safe preference helpers (zero `node:*`) |
 | `./foundation/contract-error` | Browser-safe structured contract error helpers (zero `node:*`) |
 | `./workflow` | Workflow IO inference v2.1 (`infer.ts`), native `definitions.subgraphs` expansion, dangling-link import guard, `reconcileHistoricalVars`, surface/schema merge, variable substitution |

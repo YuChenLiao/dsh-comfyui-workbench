@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { API } from '../api/http.js'
 import type { ComposerStatusProps } from '../host/props.js'
+import { isImeComposing } from '../ime.js'
 import DOT_CSS from './ComposerStatusDot.css'
 
 /** `/service/stats` 里我们关心的部分。 */
@@ -80,6 +81,7 @@ export function ComposerStatusDot(props: ComposerStatusDotProps): React.ReactEle
       }
     }
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return
       if (event.key === 'Escape') setOpen(false)
     }
     document.addEventListener('mousedown', onPointerDown)

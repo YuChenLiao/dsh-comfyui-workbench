@@ -440,7 +440,13 @@ function create(ctx: HostContext, config: unknown): Runtime {
     submit: async input => {
       const target = driverRef.current
       try {
-        const outcome = await target.runs.submit(input)
+        const outcome = await target.runs.submit({
+          ...input,
+          onSubmitted: promptId => {
+            rememberTaskDriver(promptId, target)
+            input.onSubmitted?.(promptId)
+          },
+        })
         rememberTaskDriver(outcome.promptId, target)
         return outcome
       } catch (error) {

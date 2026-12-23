@@ -16,7 +16,7 @@ import { foldPathCase, isExcludedPath } from '../foundation/paths.js'
 import { materialPackV1Schema } from '../materials/registry.js'
 import type { MaterialRegistry } from '../materials/types.js'
 import { applyOverrides } from '../run/overrides.js'
-import { attachPromptId, settleRunError } from '../run/policy.js'
+import { attachPromptId, attachSubmitNotes, settleRunError } from '../run/policy.js'
 import type { RunRegistry } from '../run/registry.js'
 import { recallRun, resumeRun, submitWorkflow, waitForRun } from '../run/runner.js'
 import type { PendingRun, RunOutcome } from '../run/runner.js'
@@ -432,13 +432,17 @@ export function createComfyClientRunsOps(options: {
     preview: promptId => runs.preview(promptId),
     submit: async (input: DriverRunSubmitInput): Promise<RunOutcome | PendingRun> => {
       const working = structuredClone(input.workflow)
-      const surface = buildSurface({ workflowId: input.workflowId, workflow: working })
-      const applied = applyOverrides(
-        working as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>,
-        surface,
-        input.vars,
-        input.patches === undefined ? undefined : [...input.patches],
-      )
+      const applied = input.patches !== undefined && input.patches.length > 0
+        ? applyOverrides(
+          working as Record<string, { class_type?: string; inputs?: Record<string, unknown> }>,
+          {
+            ...buildSurface({ workflowId: input.workflowId, workflow: working }),
+            ...(input.slots.length > 0 ? { inputs: [...input.slots] } : {}),
+          },
+          input.vars,
+          [...input.patches],
+        )
+        : { vars: input.vars, internal: 0, viaVars: 0 }
       const timeoutMs = input.timeoutMs ?? settings.timeoutMs
       const pollIntervalMs = input.pollIntervalMs ?? settings.pollIntervalMs
       const submitted = await submitWorkflow({
@@ -454,6 +458,7 @@ export function createComfyClientRunsOps(options: {
         ...(input.tags === undefined ? {} : { tags: input.tags }),
       })
       runs.submit(submitted.promptId, input.workflowId, input.batchId, input.callId)
+      input.onSubmitted?.(submitted.promptId)
       if (timeoutMs <= 0) {
         return {
           ok: true,
@@ -461,6 +466,7 @@ export function createComfyClientRunsOps(options: {
           promptId: submitted.promptId,
           waitedMs: 0,
           hint: '任务已提交并在后台执行，请不要重复调用 comfyui_run，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）；新回合可用 comfyui_runs 查看进度或传 promptId 续查。',
+          effective: submitted.effective,
           ...(submitted.notes.length === 0 ? {} : { notes: submitted.notes }),
         }
       }
@@ -484,11 +490,17 @@ export function createComfyClientRunsOps(options: {
         })
       } catch (error) {
         attachPromptId(error, submitted.promptId)
+        attachSubmitNotes(error, submitted.notes)
         settleRunError(runs, submitted.promptId, error)
         throw error
       }
       if ('pending' in outcome) {
-        return submitted.notes.length === 0 ? outcome : { ...outcome, notes: submitted.notes }
+        const mergedNotes = [...submitted.notes, ...(outcome.notes ?? [])]
+        return {
+          ...outcome,
+          effective: submitted.effective,
+          ...(mergedNotes.length === 0 ? {} : { notes: mergedNotes }),
+        }
       }
       runs.update(submitted.promptId, {
         state: 'done',

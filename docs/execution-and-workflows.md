@@ -159,7 +159,7 @@ flowchart LR
 1. **双层云端驱动路由（`driver/cloud-comfy.ts` / `cloud-runninghub.ts` / `tools/generate/driver-bg.ts`）**：
    - **标准协议云（`CloudComfyDriver`）**：对接 Comfy Cloud 官方云（`comfy-cloud`，默认 `X-API-Key` + `/api` 前缀）与仙宫云 / AutoDL / RunPod 等反代镜像（`custom-comfy`），复用 `ComfyClient` + `fetchViewWithSafeRedirects`（跨域 302 下载自动剥离鉴权头防密钥泄漏），具备 `objectInfo / graphEdit / wsPreview / workflowBundle` 全能力（`localService: false`）。
    - **节点覆写云（`RunningHubDriver`）**：五项本机/图能力均为 `false`；按模板 `<id>.meta.json` 中的 `cloud.webappId` > `cloud.workflowId` > 档案 `defaultAppId` 路由，通过 `buildNodeInfoList()` 把 `vars` 按 `IOSlot.bind`（含 1:N 数组）展开为 `nodeInfoList`，图片/蒙版槽自动经授权校验后预上传至 `/task/openapi/upload`，产物下载后经 `saveExternalArtifacts()` 落盘并写标准 sidecar。
-   - **后台接管统一收口**：非本机或无 `/object_info` 驱动经 `submitViaDriver` / `pollViaDriver` / `attachDriverBackground`（`driver-bg.ts`）统一接管后台轮询、取消中断、索引登记与批次汇总。
+   - **统一驱动路由与后台收口**：只要装配了 `driver`（含本机与全部云端模式），`comfyui_run` / `comfyui_run_batch` 统一经 `executeDriverRun` / `submitViaDriver` / `pollViaDriver` / `attachDriverBackground`（`driver-bg.ts`）执行，透传 `progressStream` 与 `onSubmitted`（提交拿到 `promptId`/`taskId` 立即登记 `taskDrivers` 与清理一次性覆盖），并保留提交期 `submitNotes` 告警与 `unknown` 终态 `finishedAt` 冻结耗时。
 2. **状态机与多写入者 `RunRegistry` 合并隔离（`run/registry.ts`）**：
    - 进程内状态转移由显式 6×6 表约束（见 2.7）：`done` 只允许保持 `done`；`failed` / `cancelled` 仅允许凭新产物升级为 `done`，不接受迟到的活跃态或降级终态；
    - 落盘 `runs.json` 使用按进程隔离的临时文件 + 原子 `rename`，并在 `flush()` 前与磁盘现存记录按 `promptId` 合并，防止 DSH 与 MCP 并发写入互相抹掉记录。

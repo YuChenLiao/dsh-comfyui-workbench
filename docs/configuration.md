@@ -98,7 +98,7 @@
 | --- | --- | --- | --- |
 | `mode` | `'local'` | `'local' \| 'remote' \| 'cloud'` | 驱动模式：`local` 为本机默认模式；`cloud` 接入托管云/云反代；`remote` 预留对接独立后端 |
 | `remote` | `{ endpoint: '', apiKey: '' }` | `{ endpoint: string; apiKey: string }` | `remote` 模式下后端地址与 API 凭据 |
-| `cloud` | `{ provider: 'none', endpoint: '', apiKey: '', apiPrefix: '', authHeader: '', authScheme: '', wsTokenParam: '', runninghub: { defaultAppId: '', pollIntervalMs: 2000 } }` | `CloudSettings` | 托管云配置：支持 Comfy Cloud 官方云（`comfy-cloud`）、RunningHub 节点覆写（`runninghub`）及仙宫云/AutoDL 等反代镜像（`custom-comfy`）；面板「云端配置」页签将多档案与活跃 ID 保存在 `~/.dsh-comfyui-workbench/cloud-profiles.json`（`0o600`），与 `comfyui-workbench-mcp` 共用并支持免重启热切换 |
+| `cloud` | `{ provider: 'none', endpoint: '', apiKey: '', apiPrefix: '', authHeader: '', authScheme: '', wsTokenParam: '', runninghub: { defaultAppId: '', pollIntervalMs: 2000 } }` | `CloudSettings` | 托管云配置：支持 Comfy Cloud 官方云（`comfy-cloud`）、RunningHub 节点覆写（`runninghub`）及仙宫云/AutoDL 等反代镜像（`custom-comfy`）；面板「云端配置」页签将多档案与活跃 ID 保存在 `~/.dsh-comfyui-workbench/cloud-profiles.json`（`0o600`），与 `comfyui-workbench-mcp` 共用并支持免重启热切换。`apiKeyEnv` 默认白名单仅允许 `CWB_CLOUD_*` / `COMFY_*` / `COMFYUI_*` / `RUNNINGHUB_*`（外部宿主可通过 `isAllowedApiKeyEnv` 自定义）；修改档案 `endpoint` 或 `provider` 时默认不沿用旧 `apiKey` / `apiKeyEnv`（须显式重新填写或 `confirmCredentialReuse`）；删除当前激活云端档案时同步写入 `preferLocal: true` 以可靠回落本机 |
 
 ---
 
@@ -106,7 +106,7 @@
 
 修改 [cordis.patch.yml](../cordis.patch.yml) 需要重启 DSH 生效；而**工作流管理面板 →「运行设置」** 提供免重启热开关，调用 `POST /comfyui-workbench/api/config` 将覆盖值写入 `~/.dsh-comfyui-workbench/settings.json`，下一次提交立即生效：
 
-- 支持热切换字段：`progressStream`（`boolean | null`）、`runWait`（`'async' | 'sync' | null`）与 `notifyMode`（`'off' | 'done-only' | 'all' | null`）；传 `null` 表示清除覆盖并回退 `cordis.patch.yml` / 环境变量默认值。
+- 支持热切换字段：`progressStream`（`boolean | null`）、`runWait`（`'async' | 'sync' | null`）与 `notifyMode`（`'off' | 'done-only' | 'all' | null`）；传 `null` 表示清除覆盖并回退 `cordis.patch.yml` / 环境变量默认值。`writeToggles(patch, filePath?)` 支持指定自定义落盘路径；在 `createStandaloneRuntime({ toggles })` 默认 `'file'` 模式下遵循 `explicitOverrides > 磁盘 settings.json > baseSettings` 优先级。
 - `GET /comfyui-workbench/api/config` 返回当前只读运行快照（不含 `headers` 等凭据），包含 `baseUrl`、`outputDir`、`outputSource`、`workflowsDir`、`runMode`、`returnImages`、`timeoutMs`、`viewTimeoutMs`、`toggles`（含 `progressStreamSource` / `runWaitSource`）、`workspaceProbe`、`components`、`tools` 与 `hostContractErrors`。
 
 ---

@@ -503,6 +503,220 @@ describe('v0.11.0 跨适配层回归矩阵（DSH / Core / Cloud / RunningHub / M
     }
   })
 
+  it('本机 ↔ 云端双向热切：comfyui_run 统一走 driver.runs，续查/中断/isPerTaskPrompt 按 taskDrivers 精准路由', async () => {
+    const localHits = []
+    const rhHits = []
+    let localPromptSeq = 0
+    const localSrv = await startHttpServer(async (req, res) => {
+      const urlPath = (req.url ?? '/').split('?')[0]
+      localHits.push(`${req.method} ${urlPath}`)
+      if (urlPath === '/system_stats') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ system: { os: 'win32' }, devices: [{ name: 'local-gpu', vram_total: 8e9, vram_free: 7e9 }] }))
+        return
+      }
+      if (urlPath === '/object_info') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify(makeObjectInfo('demo.safetensors')))
+        return
+      }
+      if (urlPath === '/queue') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ queue_running: [[0, `local-hot-${Math.max(1, localPromptSeq)}`]], queue_pending: [] }))
+        return
+      }
+      if (req.method === 'POST' && urlPath === '/prompt') {
+        localPromptSeq += 1
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ prompt_id: `local-hot-${localPromptSeq}`, node_errors: {} }))
+        return
+      }
+      if (urlPath.startsWith('/history/')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({}))
+        return
+      }
+      if (req.method === 'POST' && urlPath === '/interrupt') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({}))
+        return
+      }
+      res.writeHead(404).end()
+    })
+    const rhSrv = await startHttpServer(async (req, res) => {
+      const chunks = []
+      for await (const c of req) chunks.push(c)
+      const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}
+      rhHits.push(`${req.url}:${body.taskId ?? ''}`)
+      if (req.url === '/task/openapi/ai-app/run') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ code: 0, data: { taskId: 'rh-hot-1' } }))
+        return
+      }
+      if (req.url === '/task/openapi/status') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ code: 0, data: 'RUNNING' }))
+        return
+      }
+      if (req.url === '/task/openapi/cancel') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ code: 0 }))
+        return
+      }
+      res.writeHead(404).end()
+    })
+    cleanups.push(() => new Promise(r => localSrv.server.close(r)))
+    cleanups.push(() => new Promise(r => rhSrv.server.close(r)))
+
+    const tmp = fs.mkdtempSync(path.join(isoHome, 'dsh-local-cloud-swap-'))
+    const wfDir = path.join(tmp, 'workflows')
+    const outDir = path.join(tmp, 'outputs')
+    const uploadsDir = path.join(tmp, 'uploads')
+    fs.mkdirSync(wfDir, { recursive: true })
+    fs.mkdirSync(outDir, { recursive: true })
+    fs.mkdirSync(uploadsDir, { recursive: true })
+    fs.writeFileSync(path.join(wfDir, 'swap_wf.json'), JSON.stringify(SAMPLE_WF))
+    fs.writeFileSync(path.join(wfDir, 'swap_wf.meta.json'), JSON.stringify({ cloud: { provider: 'runninghub', webappId: 'app-swap' } }))
+    fs.writeFileSync(path.join(wfDir, 'swap_wf.schema.json'), JSON.stringify({
+      vars: [{ name: 'prompt', bind: '2.inputs.text', type: 'string', required: false, default: '1girl' }],
+    }))
+
+    const cloudFile = cloudProfilesPath(path.join(isoHome, '.dsh-comfyui-workbench'))
+    if (fs.existsSync(cloudFile)) fs.unlinkSync(cloudFile)
+
+    const app = await bootDsh({
+      mode: 'local',
+      baseUrl: localSrv.url,
+      autoStart: false,
+      autoDetect: false,
+      workflowsDir: wfDir,
+      outputDir: outDir,
+      uploadsDir,
+      roots: [outDir],
+      workflowSkillGate: 'off',
+      runWait: 'async',
+    })
+
+    const parseToolResult = res => (typeof res === 'string' ? JSON.parse(res) : res)
+
+    try {
+      const base = `${app.origin}/comfyui-workbench/api`
+      const runTool = app.tools.find(t => t.name === 'comfyui_run')
+      assert.ok(runTool, '应注册 comfyui_run 工具')
+
+      // 1. 本机模式下通过 comfyui_run 提交 → 立刻热切到 RunningHub 云端
+      const localSubmit = parseToolResult(await runTool.execute({ workflow: { id: 'swap_wf' }, wait: false }))
+      assert.equal(localSubmit.ok, true, JSON.stringify(localSubmit))
+      assert.equal(localSubmit.promptId, 'local-hot-1')
+
+      const toCloud = await (await fetch(`${base}/cloud/profiles`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'rh-swap',
+          name: 'RH Swap',
+          provider: 'runninghub',
+          endpoint: rhSrv.url,
+          apiKey: 'rh-swap-key',
+          runninghub: { defaultAppId: 'app-swap', pollIntervalMs: 500 },
+          activate: true,
+        }),
+      })).json()
+      assert.equal(toCloud.ok, true)
+      assert.equal(toCloud.mode, 'cloud')
+
+      // 切到云端后，local-hot-1 的识别、续查与中断必须仍精准走本机驱动，绝不误打 RunningHub
+      assert.equal(app.rt.isPerTaskPrompt('local-hot-1'), false, 'local-hot-1 切到 RunningHub 后仍应识别为非逐任务本机驱动')
+      const localHitsBefore = localHits.length
+      const localResume = parseToolResult(await runTool.execute({ promptId: 'local-hot-1', wait: false }))
+      assert.equal(localResume.ok, true, JSON.stringify(localResume))
+      assert.ok(localHits.slice(localHitsBefore).some(h => h === 'GET /history/local-hot-1'), '切云后本机任务续查应仍走本机 /history')
+      assert.equal(rhHits.some(h => h.includes('local-hot-1')), false, 'RunningHub 绝不能收到 local-hot-1 的查询')
+
+      const intLocal = await (await fetch(`${base}/interrupt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ promptId: 'local-hot-1' }),
+      })).json()
+      assert.equal(intLocal.ok, true)
+      assert.ok(localHits.includes('POST /interrupt'), '切云后中断本机任务必须打到本机 /interrupt')
+      assert.equal(rhHits.some(h => h.includes('local-hot-1')), false)
+
+      // 2. 云端模式下通过 comfyui_run 提交 → 立刻热切回本机模式
+      const rhSubmit = parseToolResult(await runTool.execute({ workflow: { id: 'swap_wf' }, wait: false }))
+      assert.equal(rhSubmit.ok, true, JSON.stringify(rhSubmit))
+      assert.equal(rhSubmit.promptId, 'rh-hot-1')
+
+      const backLocal = await (await fetch(`${base}/cloud/active`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId: null }),
+      })).json()
+      assert.equal(backLocal.ok, true)
+      assert.equal(backLocal.mode, 'local')
+
+      // 切回本机后，rh-hot-1 的识别、续查与中断必须仍精准走 RunningHub，绝不误打本机 /history
+      assert.equal(app.rt.isPerTaskPrompt('rh-hot-1'), true, 'rh-hot-1 切回本机后仍应识别为逐任务云端驱动')
+      const rhResume = parseToolResult(await runTool.execute({ promptId: 'rh-hot-1', wait: false }))
+      assert.equal(rhResume.ok, true, JSON.stringify(rhResume))
+      assert.ok(rhHits.some(h => h === '/task/openapi/status:rh-hot-1'), '切回本机后云端任务续查应仍走 RunningHub status')
+      assert.equal(localHits.some(h => h.includes('rh-hot-1')), false, '本机 ComfyUI 绝不能收到 rh-hot-1 的查询')
+
+      const intRh = await (await fetch(`${base}/interrupt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ promptId: 'rh-hot-1' }),
+      })).json()
+      assert.equal(intRh.ok, true)
+      assert.ok(rhHits.some(h => h === '/task/openapi/cancel:rh-hot-1'), '切回本机后取消云端任务应仍走 RunningHub cancel')
+
+      // 3. 同步等待期热切：本机 wait:true 阻塞等待期间热切到 RunningHub，全新 promptId（local-hot-2）必须在拿到瞬间已登记 taskDrivers
+      const syncPromptReady = new Promise(resolve => {
+        const check = () => {
+          if (localHits.some(h => h === 'GET /history/local-hot-2')) {
+            resolve()
+            return
+          }
+          setTimeout(check, 20)
+        }
+        check()
+      })
+      const localIntBefore = localHits.filter(h => h === 'POST /interrupt').length
+      const rhHitsBeforeSync = rhHits.length
+      const syncRunPromise = runTool.execute({ workflow: { id: 'swap_wf' }, wait: 5_000 })
+      // 等待本机 /prompt 返回 local-hot-2 并进入 waitForRun 轮询
+      await Promise.race([syncPromptReady, new Promise(r => setTimeout(r, 800))])
+      assert.ok(localHits.includes('GET /history/local-hot-2'), '同步等待应已拿到全新 local-hot-2 并进入轮询')
+      const toCloudDuringWait = await (await fetch(`${base}/cloud/active`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId: 'rh-swap' }),
+      })).json()
+      assert.equal(toCloudDuringWait.ok, true)
+      assert.equal(toCloudDuringWait.mode, 'cloud')
+
+      // 仍在同步等待中：isPerTaskPrompt 与 /interrupt 必须命中本机驱动，绝不误打 RunningHub
+      assert.equal(app.rt.isPerTaskPrompt('local-hot-2'), false, '同步等待期热切到 RunningHub 时，本机新任务仍应归属本机驱动')
+      const intSync = await (await fetch(`${base}/interrupt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ promptId: 'local-hot-2' }),
+      })).json()
+      assert.equal(intSync.ok, true)
+      assert.ok(
+        localHits.filter(h => h === 'POST /interrupt').length > localIntBefore,
+        '同步等待期热切后中断本机任务必须命中本机 /interrupt',
+      )
+      assert.equal(rhHits.slice(rhHitsBeforeSync).length, 0, '同步等待期中断本机任务绝不能打到 RunningHub')
+      const syncResult = parseToolResult(await syncRunPromise)
+      assert.equal(syncResult.ok, false)
+      assert.equal(syncResult.cancelled, true)
+    } finally {
+      await app.close()
+      if (fs.existsSync(cloudFile)) fs.unlinkSync(cloudFile)
+    }
+  })
+
   it('配置优先级（模板 + CWB_MODE/7 个 CWB_CLOUD_*）、新建唯一 ID 与 base=cloud 切回本机', () => {
     const tmp = fs.mkdtempSync(path.join(isoHome, 'cfg-e2e-'))
     const filePath = path.join(tmp, 'cloud-profiles.json')

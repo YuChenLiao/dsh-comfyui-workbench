@@ -202,6 +202,28 @@ export function attachPromptId<T>(error: T, promptId: string): T {
   return error
 }
 
+/** 从错误对象上取出提交阶段附带的备注（如 node_errors 警告）。 */
+export function submitNotesOf(error: unknown): string[] {
+  if (error === null || typeof error !== 'object') return []
+  const notes = (error as { submitNotes?: unknown }).submitNotes
+  return Array.isArray(notes) ? notes.filter((n): n is string => typeof n === 'string') : []
+}
+
+/** 将提交阶段已收集的备注附着在等待期抛出的错误对象上，避免瞬时降级 pending 时丢失警告。 */
+export function attachSubmitNotes<T>(error: T, notes: readonly string[]): T {
+  if (error !== null && typeof error === 'object' && notes.length > 0) {
+    try {
+      const bag = error as { submitNotes?: unknown }
+      if (!Array.isArray(bag.submitNotes) || bag.submitNotes.length === 0) {
+        bag.submitNotes = [...notes]
+      }
+    } catch {
+      // 冻结对象不可写时静默忽略
+    }
+  }
+  return error
+}
+
 export interface SettleErrorRegistry {
   update: (promptId: string, patch: object) => void
   upsert?: (
@@ -219,7 +241,7 @@ export type SettleErrorResult = 'active' | 'failed' | 'cancelled' | 'unknown'
  * - `output_timeout` / `timeout`：任务仍在后端运行，绝不标终态，返回 `'active'`；
  * - `execution_interrupted` / `cancelled`：记 `cancelled`；
  * - 确定失败（`execution_failed`、`auth_failed`、`no_output`、`output_unreadable`）：记 `failed`；
- * - 其余可重试网络/5xx 异常：默认记 `unknown`（不写 `finishedAt`），`keepActiveOnTransient: true` 时保持活跃。
+ * - 其余可重试网络/5xx 异常：默认记 `unknown`（同步写 `finishedAt` 冻结已用时长），`keepActiveOnTransient: true` 时保持活跃。
  */
 export function settleRunError(
   registry: SettleErrorRegistry | undefined,
@@ -242,7 +264,7 @@ export function settleRunError(
       : undefined
     const patch: Record<string, unknown> = {
       state: finalState,
-      ...(finalState === 'unknown' ? {} : { finishedAt: Date.now() }),
+      finishedAt: Date.now(),
       queuePosition: undefined,
       progress: undefined,
       error: {

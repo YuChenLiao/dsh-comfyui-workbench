@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { Icon } from '../../../client/icons.js'
+import { isImeComposing } from '../../../client/ime.js'
 import { API } from '../../../client/api.js'
 import { runAction } from '../../../client/actions.js'
 import { readPref, writePref } from '@cwb/core/foundation/prefs'
@@ -153,6 +154,7 @@ export function Gallery({ t, visible, embedded, goToConversation, openSidebar }:
   useEffect(() => {
     if (activePath === null) return undefined
     const onKey = (event: KeyboardEvent): void => {
+      if (isImeComposing(event)) return
       if (event.key === 'Escape') {
         // 上层弹层优先关闭，不连带关掉灯箱
         if (materialTarget !== null) setMaterialTarget(null)

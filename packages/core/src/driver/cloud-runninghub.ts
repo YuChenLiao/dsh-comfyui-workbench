@@ -332,6 +332,7 @@ export function createRunningHubDriver(deps: CloudDriverDeps): WorkbenchDriver {
           submittedAt,
         })
         runs.submit(taskId, input.workflowId, input.batchId, input.callId)
+        input.onSubmitted?.(taskId)
 
         const timeoutMs = input.timeoutMs ?? settings.timeoutMs
         if (timeoutMs <= 0) {
@@ -340,10 +341,11 @@ export function createRunningHubDriver(deps: CloudDriverDeps): WorkbenchDriver {
             pending: true,
             promptId: taskId,
             waitedMs: 0,
+            effective: built.effective,
             hint: '任务已提交到 RunningHub 并在云端后台执行，请不要重复调用 comfyui_run，请直接结束本回合（不要调用 wait_agent / sleep 或循环轮询挂起当前回合）；新回合可用 comfyui_runs 查看进度或传 promptId 续查。',
           }
         }
-        return await taskManager.poll(taskId, {
+        const outcome = await taskManager.poll(taskId, {
           outputDir: input.outputDir,
           workflowId: input.workflowId,
           workflowHash: input.workflowHash,
@@ -352,6 +354,9 @@ export function createRunningHubDriver(deps: CloudDriverDeps): WorkbenchDriver {
           ...(input.tags === undefined ? {} : { tags: input.tags }),
           signal: input.signal,
         })
+        return 'pending' in outcome && outcome.effective === undefined
+          ? { ...outcome, effective: built.effective }
+          : outcome
       },
       poll: taskManager.poll,
       cancel: taskManager.cancel,

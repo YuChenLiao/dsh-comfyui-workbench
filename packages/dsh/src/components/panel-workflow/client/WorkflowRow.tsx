@@ -5,6 +5,7 @@ import type { WorkflowAudit } from '../../../client/api.js'
 import type { WorkflowListItem, WorkflowSurface } from '../../../client/types.js'
 import type { Translate } from '../../../client/i18n.js'
 import { Icon } from '../../../client/icons.js'
+import { isImeComposing } from '../../../client/ime.js'
 
 export interface WorkflowRowProps {
   item: WorkflowListItem
@@ -179,6 +180,7 @@ export function WorkflowRow({
         <div
           className="cwa-card-body"
           onKeyDown={event => {
+            if (isImeComposing(event)) return
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
               event.preventDefault()
               if (!saving && dirty) void onSave(buildSaveBody())
