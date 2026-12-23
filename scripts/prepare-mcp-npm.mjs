@@ -64,7 +64,7 @@ const version = resolvePackageVersion(mcpPkg.version, args)
 const sdkRange = mcpPkg.dependencies?.['@modelcontextprotocol/sdk'] ?? rootPkg.devDependencies?.['@modelcontextprotocol/sdk']
 assert.ok(sdkRange, '缺少 @modelcontextprotocol/sdk 依赖版本声明')
 assert.ok(
-  typeof mcpPkg.mcpName === 'string' && /^io\.github\.[a-z0-9-]+\/[a-z0-9._-]+$/.test(mcpPkg.mcpName),
+  typeof mcpPkg.mcpName === 'string' && /^io\.github\.[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(mcpPkg.mcpName),
   'packages/mcp/package.json 缺少合法的 mcpName（官方 MCP Registry 归属校验用）',
 )
 

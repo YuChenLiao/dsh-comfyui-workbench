@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 0.11.5 — 2026-12-23
+
+`comfyui-workbench-mcp` 官方 MCP Registry 发布修正：以 `io.github.YuChenLiao/comfyui-workbench-mcp`（GitHub 命名空间大小写与 Registry OIDC 主体一致）发布 `0.11.5`；`server.json`、npm `mcpName` 与版本号同步对齐，并在 `mcp-v*` tag 工作流中通过 GitHub OIDC 自动发布官方 Registry。
+
 ## 0.11.4 — 2026-12-23
 
 安全加固（云端凭据白名单与目标变更防外泄、删档可靠回落本机）、本机↔云端热切统一 `driver.runs` 路由、外部宿主 `createStandaloneRuntime` 扩展与 DSH 前端浅/深色按钮对比度、双图对比滑块与全仓 IME 组合态修复；补充官方 MCP Registry 的 `mcpName` / `server.json` 元数据与 OIDC 自动化发布（四包统一对齐 `0.11.4`）。

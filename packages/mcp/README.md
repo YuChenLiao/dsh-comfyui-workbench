@@ -6,7 +6,7 @@ Standard MCP (Model Context Protocol) server for **ComfyUI Workbench** — drive
 - **15 tools + 2 MCP resources out of the box**: `comfyui_doctor`, `comfyui_workflow`, `comfyui_run`, `comfyui_run_batch`, `comfyui_rerun`, `comfyui_runs`, `comfyui_compose`, `comfyui_workflow_edit`, `comfyui_node_search`, `comfyui_material`, `danbooru_lookup`, `danbooru_sync`, `comfyui_pose`, `comfyui_costume`, `comfyui_character`.
 - **Dual transport**: `stdio` (default, zero stdout pollution) and `Streamable HTTP` (`--transport http --port 3188 --token ...`).
 - **No local GPU required**: Set `--mode cloud` or activate a cloud profile in `~/.dsh-comfyui-workbench/cloud-profiles.json` (or via `CWB_MODE=cloud` / `CWB_CLOUD_*` env vars).
-- **Official MCP Registry**: published as `io.github.yuchenliao/comfyui-workbench-mcp` (npm package `comfyui-workbench-mcp` carries the matching `mcpName` field).
+- **Official MCP Registry**: published as `io.github.YuChenLiao/comfyui-workbench-mcp` (npm package `comfyui-workbench-mcp` carries the matching `mcpName` field).
 
 ## Quick Start
 
