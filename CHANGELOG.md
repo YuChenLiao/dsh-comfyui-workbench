@@ -1,5 +1,28 @@
 # CHANGELOG
 
+## 0.11.4 — 2026-12-23
+
+安全加固（云端凭据白名单与目标变更防外泄、删档可靠回落本机）、本机↔云端热切统一 `driver.runs` 路由、外部宿主 `createStandaloneRuntime` 扩展与 DSH 前端浅/深色按钮对比度、双图对比滑块与全仓 IME 组合态修复（四包统一对齐 `0.11.4`）。
+
+### 安全加固与云端档案（含迁移提示）
+
+- **`apiKeyEnv` 默认白名单校验**：[cloud-store.ts](packages/core/src/foundation/cloud-store.ts) 与 [panel-cloud/server/routes.ts](packages/dsh/src/components/panel-cloud/server/routes.ts) 默认仅放行 `CWB_CLOUD_*` / `COMFY_*` / `COMFYUI_*` / `RUNNINGHUB_*`（支持外部宿主通过 `isAllowedApiKeyEnv` 自定义规则）；写入与 `POST /cloud/test` 拒绝任意敏感环境变量名，读取历史脏盘时静默忽略。
+  - **迁移提醒**：若既有档案使用未带白名单前缀的旧环境变量名（如 `RH_API_KEY`），升级后需改名为 `RUNNINGHUB_API_KEY` 或 `CWB_CLOUD_*`。
+- **目标变更不静默沿用旧凭据**：编辑档案或调用 `POST /cloud/test` 修改 `endpoint` / `provider` 时，不再自动继承旧内联 `apiKey` 或原 `apiKeyEnv`（前端 [CloudProfileModal.tsx](packages/dsh/src/components/panel-cloud/client/CloudProfileModal.tsx) 变更目标时同步清空旧 env 引用，仅用户显式重新输入 / 传 `confirmCredentialReuse: true` 才放行）。
+- **删除活跃云端档案可靠回落本机**：`prepareDeleteCloudProfile` 在 `resetToLocal === true` 时同步写入 `preferLocal: true`，避免基础配置为 `mode: 'cloud'` 时删档后仍回弹云端。
+
+### 统一驱动热切、批量一致性与 Standalone 宿主扩展
+
+- **本机 ↔ 云端双向热切统一走 `driver.runs` 与提前登记 `taskDrivers`**：[driver-bg.ts](packages/core/src/tools/generate/driver-bg.ts) 收敛 `shouldUseDriverRuns` 为 `deps.driver !== undefined` 并抽离 `executeDriverRun`；[driver/types.ts](packages/core/src/driver/types.ts) 新增 `DriverRunSubmitInput.onSubmitted`，[runtime.ts](packages/dsh/src/runtime.ts) 的 `liveRuns.submit` 在拿到 `promptId`/`taskId`、进入阻塞等待前即登记 `taskDrivers`，保证异步与同步 `wait: true` 期间热切后的续查、中断与 `isPerTaskPrompt` 均精准命中原驱动。
+- **批量运行与后台进度/告警一致性**：[run-batch.ts](packages/core/src/tools/generate/run-batch.ts) 在 `onSubmitted` 及带 `promptId` 的等待期异常中可靠清理一次性 `overrides`；`PendingRun` 补齐 `effective`（[runner.ts](packages/core/src/run/runner.ts)），默认异步批量返回同步对齐 `effectiveVars`、`outcome.notes` 与默认提示词告警；`attachDriverBackground` 补传 `progressStream`；[policy.ts](packages/core/src/run/policy.ts) 新增 `attachSubmitNotes` / `submitNotesOf` 保留瞬时降级 pending 告警，并在 `settleRunError` 落 `unknown` 时写入 `finishedAt` 冻结已用时长。
+- **外部宿主 Standalone 能力扩展**：[toggles.ts](packages/core/src/foundation/toggles.ts) `writeToggles` 补齐可选 `filePath` 与进程隔离临时文件；[standalone.ts](packages/core/src/standalone.ts) 开放 `toggles`（`'file' | 'disabled' | (() => Toggles)`，确立 `explicitOverrides > settings.json > baseSettings` 优先级）、`isAllowedApiKeyEnv` 与 `personalMaterialStore` 注入选项；[packages/core/README.md](packages/core/README.md) 新增 [`comfy-atelier`](https://github.com/YuChenLiao/comfy-atelier) 等真实消费用例。
+
+### 前端交互与视觉体验修复
+
+- **修复浅/深色主题下蓝底黑字与灯箱黑图标**：[packages/dsh/src/client/styles.css](packages/dsh/src/client/styles.css) 将高权重 `.cwb-root button,...` 复位改为零权重 `:where(.cwb-root) :where(button,input,select,textarea)`，解除对 `.cma-btn-primary`、`.cfa-lb-nav`、`.cfa-lb-zbtn`/`.cfa-lb-zvalue`、`.cfa-btn-solid-danger` 等按钮文字/图标颜色的覆盖；统一云端/素材/标签/双图对比蓝底主按钮与选中态为 `color:#fff`，并在 [tests/classes.mjs](tests/classes.mjs) 建立静态防回归守卫。
+- **双图对比滑块对称裁切与紧凑对齐**：[CompareModal.tsx](packages/dsh/src/components/panel-gallery/client/CompareModal.tsx) 与 [panel-gallery/client/styles.css](packages/dsh/src/components/panel-gallery/client/styles.css) 改为紧贴底图比例的紧凑参考框 + 左右对称 `clip-path` + 同步分割线，消除透明 PNG 渗色、异比例错位、空白死区与固定 `62vh` 垂直留白。
+- **全仓 IME 输入法组合态守卫**：新增 [packages/dsh/src/client/ime.ts](packages/dsh/src/client/ime.ts)（`isImeComposing`）并接入全部 16 个键盘监听与表单组件，避免中文/日文选词按回车或 Esc 误触发快捷键或提前提交。
+
 ## 0.11.3 — 2026-12-21
 
 切换至 `MITNC-1.0` 许可证并移除对 Claude Code 的全部支持（随 `mcp-v0.11.3` 发布）；同时包含 `core-v0.11.3` 的 `RunRegistry` 状态机、续查回填与同进程事件契约收敛。
