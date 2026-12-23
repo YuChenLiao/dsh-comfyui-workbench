@@ -4,6 +4,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -108,6 +109,19 @@ function startMockComfy() {
     })
   })
 }
+
+it('MCP Registry 元数据：server.json 与 npm 包 mcpName/version 对齐', () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  const server = JSON.parse(fs.readFileSync(path.join(root, 'server.json'), 'utf8'))
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'packages', 'mcp', 'package.json'), 'utf8'))
+  assert.equal(server.name, pkg.mcpName)
+  assert.equal(server.version, pkg.version)
+  assert.equal(server.packages?.[0]?.identifier, pkg.name)
+  assert.equal(server.packages?.[0]?.registryType, 'npm')
+  assert.equal(server.packages?.[0]?.version, pkg.version)
+  assert.equal(server.packages?.[0]?.transport?.type, 'stdio')
+  assert.ok(server.description.length <= 100, 'MCP Registry 的 description 上限为 100 字符')
+})
 
 describe('B3: comfyui-workbench-mcp 协议端到端验证', () => {
   const cleanups = []

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.yuchenliao/comfyui-workbench-mcp",
+  "title": "ComfyUI Workbench MCP",
+  "description": "Drive local or cloud ComfyUI workflows with IO inference, batch sweeps, progress and materials.",
+  "version": "0.11.4",
+  "repository": {
+    "url": "https://github.com/YuChenLiao/dsh-comfyui-workbench",
+    "source": "github",
+    "subfolder": "packages/mcp"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "comfyui-workbench-mcp",
+      "version": "0.11.4",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

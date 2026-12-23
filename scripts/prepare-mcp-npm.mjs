@@ -63,6 +63,10 @@ const mcpPkg = JSON.parse(fs.readFileSync(path.join(MCP_ROOT, 'package.json'), '
 const version = resolvePackageVersion(mcpPkg.version, args)
 const sdkRange = mcpPkg.dependencies?.['@modelcontextprotocol/sdk'] ?? rootPkg.devDependencies?.['@modelcontextprotocol/sdk']
 assert.ok(sdkRange, '缺少 @modelcontextprotocol/sdk 依赖版本声明')
+assert.ok(
+  typeof mcpPkg.mcpName === 'string' && /^io\.github\.[a-z0-9-]+\/[a-z0-9._-]+$/.test(mcpPkg.mcpName),
+  'packages/mcp/package.json 缺少合法的 mcpName（官方 MCP Registry 归属校验用）',
+)
 
 cleanStageDir(args.out)
 fs.mkdirSync(path.join(args.out, 'dist'), { recursive: true })
@@ -97,6 +101,7 @@ fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(args.out, 'LICENSE'))
 const publishPkg = {
   name: PKG_NAME,
   version,
+  mcpName: mcpPkg.mcpName,
   description: 'Model Context Protocol (MCP) server for ComfyUI workbench: drive local ComfyUI or hosted cloud GPUs (Comfy Cloud / RunningHub / reverse proxies) from any MCP host.',
   type: 'module',
   bin: {

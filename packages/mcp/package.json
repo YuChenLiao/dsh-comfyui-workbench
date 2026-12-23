@@ -1,6 +1,7 @@
 {
   "name": "comfyui-workbench-mcp",
   "version": "0.11.4",
+  "mcpName": "io.github.yuchenliao/comfyui-workbench-mcp",
   "private": true,
   "type": "module",
   "bin": {
