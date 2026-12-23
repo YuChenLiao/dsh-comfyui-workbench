@@ -179,6 +179,7 @@ Full configuration (all 39 `Settings` fields + env vars), tool contracts, 6 pane
 
 ## Community & Feedback
 
+- **Glama MCP Directory & Inspector**: Browse our MCP server listing on [Glama MCP Servers](https://glama.ai/mcp/servers) (`YuChenLiao/dsh-comfyui-workbench`) to review tools and quality scores, or test the server online with [Glama MCP Inspector](https://glama.ai/mcp/inspector).
 - **Issues & Suggestions**: Open a [GitHub Issue](https://github.com/YuChenLiao/dsh-comfyui-workbench/issues) for bug reports, MCP client integration notes, or feature ideas.
 - **QQ Group (中文交流群)**: [![QQ Group](https://img.shields.io/badge/QQ%20Group-868254738-12B7F5?logo=tencentqq&logoColor=white)](https://qm.qq.com/q/vEyF02dVtu)
 
