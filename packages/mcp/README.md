@@ -1,5 +1,7 @@
 # comfyui-workbench-mcp
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-yuchenliao-dsh-comfyui-workbench-70055a39/badge.svg)](https://www.tensorblock.co/mcp/servers/github-yuchenliao-dsh-comfyui-workbench-70055a39)
+
 Standard MCP (Model Context Protocol) server for **ComfyUI Workbench** — drive local ComfyUI or hosted clouds (Comfy Cloud, RunningHub, AutoDL / RunPod / custom reverse proxies) from **Cursor, Antigravity, Codex, and VS Code**.
 
 - **Zero ComfyUI-node guesswork**: Workflow IO inference v2 turns raw API JSON into typed variable slots (`vars`), presets, and per-workflow `.skill.md` guardrails.
